@@ -7,6 +7,7 @@ import { getProductName, getCompanyName } from '../app/package-info'
 import {
   getDistPath,
   getOSXZipPath,
+  getLinuxDebName,
   getWindowsIdentifierName,
   getWindowsStandaloneName,
   getWindowsInstallerName,
@@ -16,6 +17,7 @@ import {
   getBundleSizes,
   getDistRoot,
   getDistArchitecture,
+  getExecutableName,
   getIconDirectory,
 } from './dist-info'
 import { isGitHubActions } from './build-platforms'
@@ -39,6 +41,8 @@ if (process.platform === 'darwin') {
   packageOSX()
 } else if (process.platform === 'win32') {
   packageWindows()
+} else if (process.platform === 'linux') {
+  packageLinux()
 } else {
   console.error(`I don't know how to package for ${process.platform} :(`)
   process.exit(1)
@@ -149,4 +153,54 @@ function packageWindows() {
       console.error(`Error packaging: ${e}`)
       process.exit(1)
     })
+}
+
+async function packageLinux() {
+  const installer = require('electron-installer-debian')
+
+  const arch = getDistArchitecture() === 'arm64' ? 'arm64' : 'amd64'
+
+  const iconSource = path.resolve(
+    __dirname,
+    '../app/static/linux/icon-logo.png'
+  )
+
+  const options = {
+    src: distPath,
+    dest: outputDir,
+    arch,
+    icon: iconSource,
+    bin: getExecutableName(),
+    name: 'github-desktop-linux',
+    productName,
+    genericName: 'Git Client',
+    section: 'devel',
+    priority: 'optional',
+    categories: ['Development', 'RevisionControl'],
+    mimeType: ['x-scheme-handler/x-github-client'],
+    depends: [
+      'git',
+      'libgtk-3-0',
+      'libnss3',
+      'libxss1',
+      'libsecret-1-0',
+    ],
+    maintainer: 'GitHub Desktop Linux <noreply@github.com>',
+    description: productName,
+    productDescription:
+      'GitHub Desktop - Simple collaboration from your desktop',
+    homepage: 'https://desktop.github.com',
+    rename: (_dest: string) => {
+      return path.join(outputDir, getLinuxDebName())
+    },
+  }
+
+  console.log('Packaging for Linux…')
+  try {
+    await installer(options)
+    console.log(`Installers created in ${outputDir}`)
+  } catch (e) {
+    console.error(`Error packaging: ${e}`)
+    process.exit(1)
+  }
 }

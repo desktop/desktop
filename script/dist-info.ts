@@ -94,6 +94,14 @@ export function getWindowsDeltaNugetPackagePath() {
   )
 }
 
+export function getLinuxDebName() {
+  return `GitHubDesktop-linux-${getDistArchitecture()}.deb`
+}
+
+export function getLinuxDebPath() {
+  return Path.join(getDistRoot(), getLinuxDebName())
+}
+
 export function getWindowsIdentifierName() {
   return 'GitHubDesktop'
 }

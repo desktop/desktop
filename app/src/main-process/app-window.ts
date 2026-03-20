@@ -29,6 +29,7 @@ import {
 import { addTrustedIPCSender } from './trusted-ipc-sender'
 import { getUpdaterGUID } from '../lib/get-updater-guid'
 import { CLIAction } from '../lib/cli-action'
+import { LinuxUpdater } from './linux-updater'
 
 export class AppWindow {
   private window: Electron.BrowserWindow
@@ -37,6 +38,7 @@ export class AppWindow {
   private _loadTime: number | null = null
   private _rendererReadyTime: number | null = null
   private isDownloadingUpdate: boolean = false
+  private linuxUpdater: LinuxUpdater | null = null
 
   private minWidth = 960
   private minHeight = 660
@@ -394,12 +396,24 @@ export class AppWindow {
   }
 
   public setupAutoUpdater() {
-    autoUpdater.on('error', (error: Error) => {
+    if (__LINUX__) {
+      this.linuxUpdater = new LinuxUpdater()
+      this.setupUpdaterEvents(this.linuxUpdater)
+      return
+    }
+
+    this.setupUpdaterEvents(autoUpdater)
+  }
+
+  private setupUpdaterEvents(
+    updater: Electron.AutoUpdater | LinuxUpdater
+  ) {
+    updater.on('error', (error: Error) => {
       this.isDownloadingUpdate = false
       ipcWebContents.send(this.window.webContents, 'auto-updater-error', error)
     })
 
-    autoUpdater.on('checking-for-update', () => {
+    updater.on('checking-for-update', () => {
       this.isDownloadingUpdate = false
       ipcWebContents.send(
         this.window.webContents,
@@ -407,7 +421,7 @@ export class AppWindow {
       )
     })
 
-    autoUpdater.on('update-available', () => {
+    updater.on('update-available', () => {
       this.isDownloadingUpdate = true
       ipcWebContents.send(
         this.window.webContents,
@@ -415,7 +429,7 @@ export class AppWindow {
       )
     })
 
-    autoUpdater.on('update-not-available', () => {
+    updater.on('update-not-available', () => {
       this.isDownloadingUpdate = false
       ipcWebContents.send(
         this.window.webContents,
@@ -423,7 +437,7 @@ export class AppWindow {
       )
     })
 
-    autoUpdater.on('update-downloaded', () => {
+    updater.on('update-downloaded', () => {
       this.isDownloadingUpdate = false
       ipcWebContents.send(
         this.window.webContents,
@@ -434,8 +448,12 @@ export class AppWindow {
 
   public async checkForUpdates(url: string) {
     try {
-      autoUpdater.setFeedURL({ url: await trySetUpdaterGuid(url) })
-      autoUpdater.checkForUpdates()
+      if (__LINUX__ && this.linuxUpdater) {
+        await this.linuxUpdater.checkForUpdates(url)
+      } else {
+        autoUpdater.setFeedURL({ url: await trySetUpdaterGuid(url) })
+        autoUpdater.checkForUpdates()
+      }
     } catch (e) {
       return e
     }
@@ -443,6 +461,10 @@ export class AppWindow {
   }
 
   public quitAndInstallUpdate() {
+    if (__LINUX__ && this.linuxUpdater) {
+      this.linuxUpdater.quitAndInstall()
+      return
+    }
     autoUpdater.quitAndInstall()
   }
 

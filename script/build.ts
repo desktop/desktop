@@ -166,11 +166,16 @@ function packageApp() {
   }
 
   const iconPath = getIconDirectory()
-  const assetsCarPath = join(iconPath, 'Assets.car')
-  assert(
-    existsSync(assetsCarPath),
-    `Unable to find Assets.car at ${assetsCarPath}`
-  )
+
+  const extraResource: string[] = []
+  if (process.platform === 'darwin') {
+    const assetsCarPath = join(iconPath, 'Assets.car')
+    assert(
+      existsSync(assetsCarPath),
+      `Unable to find Assets.car at ${assetsCarPath}`
+    )
+    extraResource.push(assetsCarPath)
+  }
 
   return packager({
     name: getExecutableName(),
@@ -179,7 +184,7 @@ function packageApp() {
     asar: false, // TODO: Probably wanna enable this down the road.
     out: getDistRoot(),
     icon: join(iconPath, 'icon-logo'),
-    extraResource: [assetsCarPath],
+    extraResource,
     dir: outRoot,
     overwrite: true,
     tmpdir: false,

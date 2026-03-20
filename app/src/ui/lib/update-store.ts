@@ -1,4 +1,6 @@
 const lastSuccessfulCheckKey = 'last-successful-update-check'
+const linuxUpdateUrlKey = 'linux-update-server-url'
+const defaultLinuxUpdateUrl = 'http://localhost:5050'
 
 import { Emitter, Disposable } from 'event-kit'
 
@@ -224,6 +226,11 @@ class UpdateStore {
   }
 
   private async getUpdatesUrl(skipGuidCheck: boolean) {
+    // On Linux, use the configurable update server URL
+    if (__LINUX__) {
+      return this.getLinuxUpdateUrl()
+    }
+
     let url = null
 
     try {
@@ -371,6 +378,16 @@ class UpdateStore {
     }
 
     this._prioritizeUpdateInfoUrl = value
+  }
+
+  /** Get the configured Linux update server URL. */
+  public getLinuxUpdateUrl(): string {
+    return localStorage.getItem(linuxUpdateUrlKey) || defaultLinuxUpdateUrl
+  }
+
+  /** Set the Linux update server URL. */
+  public setLinuxUpdateUrl(url: string) {
+    localStorage.setItem(linuxUpdateUrlKey, url)
   }
 }
 

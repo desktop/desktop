@@ -2,8 +2,10 @@ import * as React from 'react'
 import { DialogContent } from '../dialog'
 import { Checkbox, CheckboxValue } from '../lib/checkbox'
 import { LinkButton } from '../lib/link-button'
+import { TextBox } from '../lib/text-box'
 import { SamplesURL } from '../../lib/stats'
 import { isWindowsOpenSSHAvailable } from '../../lib/ssh/ssh'
+import { updateStore } from '../lib/update-store'
 
 interface IAdvancedPreferencesProps {
   readonly useWindowsOpenSSH: boolean
@@ -20,6 +22,7 @@ interface IAdvancedPreferencesState {
   readonly optOutOfUsageTracking: boolean
   readonly canUseWindowsSSH: boolean
   readonly useExternalCredentialHelper: boolean
+  readonly linuxUpdateUrl: string
 }
 
 export class Advanced extends React.Component<
@@ -33,6 +36,7 @@ export class Advanced extends React.Component<
       optOutOfUsageTracking: this.props.optOutOfUsageTracking,
       canUseWindowsSSH: false,
       useExternalCredentialHelper: this.props.useExternalCredentialHelper,
+      linuxUpdateUrl: updateStore.getLinuxUpdateUrl(),
     }
   }
 
@@ -72,6 +76,42 @@ export class Advanced extends React.Component<
     event: React.FormEvent<HTMLInputElement>
   ) => {
     this.props.onUseWindowsOpenSSHChanged(event.currentTarget.checked)
+  }
+
+  private onLinuxUpdateUrlChanged = (value: string) => {
+    this.setState({ linuxUpdateUrl: value })
+    updateStore.setLinuxUpdateUrl(value)
+  }
+
+  private onResetLinuxUpdateUrl = () => {
+    const defaultUrl = 'http://localhost:5050'
+    this.setState({ linuxUpdateUrl: defaultUrl })
+    updateStore.setLinuxUpdateUrl(defaultUrl)
+  }
+
+  private renderLinuxUpdateSettings() {
+    if (!__LINUX__) {
+      return null
+    }
+
+    return (
+      <div className="advanced-section">
+        <h2>Update server</h2>
+        <TextBox
+          label="Update server URL"
+          value={this.state.linuxUpdateUrl}
+          onValueChanged={this.onLinuxUpdateUrlChanged}
+          placeholder="http://localhost:5050"
+        />
+        <div className="git-settings-description">
+          <p>
+            The URL of the update server that provides new versions. Change this
+            to point to your update server.
+          </p>
+        </div>
+        <button onClick={this.onResetLinuxUpdateUrl}>Reset to default</button>
+      </div>
+    )
   }
 
   private reportDesktopUsageLabel() {
@@ -153,6 +193,7 @@ export class Advanced extends React.Component<
             </p>
           </div>
         </div>
+        {this.renderLinuxUpdateSettings()}
       </DialogContent>
     )
   }
