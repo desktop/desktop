@@ -102,6 +102,14 @@ export function getLinuxDebPath() {
   return Path.join(getDistRoot(), getLinuxDebName())
 }
 
+export function getLinuxRpmName() {
+  return `GitHubDesktop-linux-${getDistArchitecture()}.rpm`
+}
+
+export function getLinuxRpmPath() {
+  return Path.join(getDistRoot(), getLinuxRpmName())
+}
+
 export function getWindowsIdentifierName() {
   return 'GitHubDesktop'
 }

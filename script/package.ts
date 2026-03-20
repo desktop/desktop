@@ -8,6 +8,7 @@ import {
   getDistPath,
   getOSXZipPath,
   getLinuxDebName,
+  getLinuxRpmName,
   getWindowsIdentifierName,
   getWindowsStandaloneName,
   getWindowsInstallerName,
@@ -156,28 +157,47 @@ function packageWindows() {
 }
 
 async function packageLinux() {
-  const installer = require('electron-installer-debian')
-
-  const arch = getDistArchitecture() === 'arm64' ? 'arm64' : 'amd64'
+  const debArch = getDistArchitecture() === 'arm64' ? 'arm64' : 'amd64'
+  const rpmArch = getDistArchitecture() === 'arm64' ? 'aarch64' : 'x86_64'
 
   const iconSource = path.resolve(
     __dirname,
     '../app/static/linux/icon-logo.png'
   )
 
-  const options = {
+  // Shared metadata used by both .deb and .rpm
+  const sharedOptions = {
     src: distPath,
     dest: outputDir,
-    arch,
     icon: iconSource,
     bin: getExecutableName(),
     name: 'github-desktop-linux',
     productName,
     genericName: 'Git Client',
-    section: 'devel',
-    priority: 'optional',
     categories: ['Development', 'RevisionControl'],
     mimeType: ['x-scheme-handler/x-github-client'],
+    maintainer: 'GitHub Desktop Linux <noreply@github.com>',
+    description: productName,
+    productDescription:
+      'GitHub Desktop - Simple collaboration from your desktop',
+    homepage: 'https://desktop.github.com',
+  }
+
+  await packageDeb(sharedOptions, debArch)
+  await packageRpm(sharedOptions, rpmArch)
+}
+
+async function packageDeb(
+  sharedOptions: Record<string, unknown>,
+  arch: string
+) {
+  const installer = require('electron-installer-debian')
+
+  const options = {
+    ...sharedOptions,
+    arch,
+    section: 'devel',
+    priority: 'optional',
     depends: [
       'git',
       'libgtk-3-0',
@@ -185,22 +205,58 @@ async function packageLinux() {
       'libxss1',
       'libsecret-1-0',
     ],
-    maintainer: 'GitHub Desktop Linux <noreply@github.com>',
-    description: productName,
-    productDescription:
-      'GitHub Desktop - Simple collaboration from your desktop',
-    homepage: 'https://desktop.github.com',
     rename: (_dest: string) => {
       return path.join(outputDir, getLinuxDebName())
     },
   }
 
-  console.log('Packaging for Linux…')
+  console.log('Creating .deb package…')
   try {
     await installer(options)
-    console.log(`Installers created in ${outputDir}`)
+    console.log(`  .deb created in ${outputDir}`)
   } catch (e) {
-    console.error(`Error packaging: ${e}`)
+    console.error(`Error creating .deb package: ${e}`)
+    process.exit(1)
+  }
+}
+
+async function packageRpm(
+  sharedOptions: Record<string, unknown>,
+  arch: string
+) {
+  let installer
+  try {
+    installer = require('electron-installer-redhat')
+  } catch (e) {
+    console.warn(
+      'electron-installer-redhat not found — skipping .rpm packaging.\n' +
+        'Install it with: yarn add --dev electron-installer-redhat'
+    )
+    return
+  }
+
+  const options = {
+    ...sharedOptions,
+    arch,
+    license: 'MIT',
+    requires: [
+      'git',
+      'gtk3',
+      'nss',
+      'libXScrnSaver',
+      'libsecret',
+    ],
+    rename: (_dest: string) => {
+      return path.join(outputDir, getLinuxRpmName())
+    },
+  }
+
+  console.log('Creating .rpm package…')
+  try {
+    await installer(options)
+    console.log(`  .rpm created in ${outputDir}`)
+  } catch (e) {
+    console.error(`Error creating .rpm package: ${e}`)
     process.exit(1)
   }
 }
