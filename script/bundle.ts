@@ -145,6 +145,11 @@ export function getBundleOptions(): ReadonlyArray<BuildOptions> {
       ['renderer', 'app/src/ui/index.tsx', 'ui'],
       ['crash', 'app/src/crash/index.tsx', 'crash'],
       ['cli', 'app/src/cli/main.ts', 'cli'],
+      [
+        'copilot-sdk-host',
+        'app/src/copilot-sdk-host/index.ts',
+        'copilot-sdk-host',
+      ],
     ].map(
       ([name, entry, kind]): BuildOptions => ({
         ...common,
