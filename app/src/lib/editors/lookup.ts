@@ -13,6 +13,14 @@ let editorCache: ReadonlyArray<IFoundEditor<string>> | null = null
 export async function getAvailableEditors(): Promise<
   ReadonlyArray<IFoundEditor<string>>
 > {
+  if (
+    __E2E__ &&
+    process.env.DESKTOP_E2E === '1' &&
+    process.env.DESKTOP_E2E_NO_EDITORS === '1'
+  ) {
+    return []
+  }
+
   if (editorCache && editorCache.length > 0) {
     return editorCache
   }
