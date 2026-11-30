@@ -62,8 +62,19 @@ async function getShellInfo(
   const bundleIds = getBundleIDs(shell)
   for (const id of bundleIds) {
     try {
-      const path = await appPath(id)
-      return { path, bundleID: id }
+      // app-path not finding the app isn't an error, it just means the
+      // bundle isn't registered on the machine. Avoid passing the expected
+      // Error to log.debug(), which triggers synchronous source-map parsing
+      // on the renderer thread and stalls opening Settings.
+      const path = await appPath(id).catch(e =>
+        e.message === "Couldn't find the app"
+          ? Promise.resolve(null)
+          : Promise.reject(e)
+      )
+      if (path) {
+        return { path, bundleID: id }
+      }
+      log.debug(`Unable to locate ${shell} installation with bundle id ${id}`)
     } catch (error) {
       log.debug(
         `Unable to locate ${shell} installation with bundle id ${id}`,
