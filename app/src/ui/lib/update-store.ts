@@ -352,6 +352,7 @@ class UpdateStore {
     }
 
     this.isX64ToARM64ImmediateAutoUpdate = value
+    this.emitDidChange()
   }
 
   /** This method has only been added for ease of testing the update banner in
@@ -365,6 +366,7 @@ class UpdateStore {
     }
 
     this._prioritizeUpdate = value
+    this.emitDidChange()
   }
 
   /** This method has only been added for ease of testing the update banner in
@@ -378,6 +380,7 @@ class UpdateStore {
     }
 
     this._prioritizeUpdateInfoUrl = value
+    this.emitDidChange()
   }
 }
 
