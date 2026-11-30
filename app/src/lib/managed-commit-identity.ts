@@ -13,10 +13,12 @@ export interface IManagedCommitIdentity extends IAccountIdentity {
   readonly emailOverridden: boolean
 }
 
-/** Persisted Desktop-only authorship preferences. */
+/** Persisted authorship preferences, independent of account credentials. */
 export interface ICommitIdentitySettings {
   readonly mode: CommitIdentityMode
   readonly identities: ReadonlyArray<IManagedCommitIdentity>
+  /** Opt-in global Git defaults; suspended, but remembered, in Git mode. */
+  readonly manageExternalApplications?: boolean
 }
 
 /** Only explicitly edited fields become overrides. */
@@ -91,6 +93,8 @@ export function isCommitIdentitySettings(
     value !== null &&
     'mode' in value &&
     (value.mode === 'git' || value.mode === 'desktop') &&
+    (!('manageExternalApplications' in value) ||
+      typeof value.manageExternalApplications === 'boolean') &&
     'identities' in value &&
     Array.isArray(value.identities) &&
     value.identities.every(

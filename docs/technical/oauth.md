@@ -172,9 +172,56 @@ identity error instead of silently falling back to Git configuration. A complete
 caller-supplied author/committer environment bypasses live identity resolution,
 including explicit unset values captured by an assisted run.
 
-Managed identities do not write `user.name` or `user.email` to Git configuration.
-External applications remain unaffected. The optional external-application
-authorship management described in the multi-account epic is separate work.
+### External applications
+
+**Manage authorship for external applications** is an additional, off-by-default
+checkbox shown when Desktop manages identities, not a third identity mode.
+Preferences Save applies it and Cancel discards the draft. Selecting **Use Git
+configuration** suspends external management while remembering the checkbox;
+returning to Desktop management reactivates the saved choice.
+
+When enabled, Desktop appends a marked include after the existing contents of
+the global Git configuration. The relative include points to
+`.gitconfig-desktop-managed-identities` beside that global config, whether it is
+the usual home-directory file, an XDG config, or Git's configured global path.
+Symlinked global configuration stays symlinked; relative paths resolve beside the
+logical config path, as they do in Git. A sibling
+`.gitconfig-desktop-managed-identities.d` directory contains generated identity
+files referenced by the router's `includeIf` conditions. Files are credential-free
+and have an ownership header. Desktop refuses to overwrite unrecognized files or
+directories at these locations.
+
+The conditions match repository Git metadata directories, including linked
+worktrees. A separately tracked checkout's account assignment takes precedence
+over an inherited worktree assignment. When a group includes an explicitly
+unassigned checkout, Desktop generates exact routes to avoid assigning it another
+checkout's identity; newly created external worktrees in that group are picked up
+on the next synchronization. Worktree metadata matching does not extend to nested
+repositories or submodules.
+
+The included `user.name` and `user.email` are **global defaults**. Repository-local
+and worktree-specific configuration, explicit `author.*`/`committer.*` settings,
+and environment or command-line overrides keep normal Git precedence. Desktop
+does not move the include to defeat later global edits. Consequently external
+applications may intentionally use a different identity from Desktop, whose own
+author/committer environment variables continue to work independently.
+
+Desktop synchronizes the generated routing when identities or assignments change,
+profiles refresh, repositories are added, removed or relocated, and worktrees are
+refreshed. Retained identities continue working after sign-out. Cached metadata
+paths preserve routing for tracked repositories marked unavailable; a repository
+without known metadata must be located before management can be enabled for it.
+Synchronization requires Desktop to be running; it does not watch or rewrite
+configuration while closed.
+
+Disabling external management or switching to Git mode empties the router,
+revealing the user's current configuration without restoring stale backups or
+accessing repositories. The marked global include remains harmlessly installed.
+Lock conflicts, unrecognized files, and synchronization errors are surfaced
+rather than reported as success. Retry after resolving the error; the desired
+preference and installation location are retained across restart. To deactivate
+manually, remove the marked global include block or empty the managed routing file.
+Do not delete referenced identity files while the routing file is active.
 
 The commit-author popover checks the effective managed email against the assigned
 account's verified and noreply addresses, just as it checks Git-configured emails.

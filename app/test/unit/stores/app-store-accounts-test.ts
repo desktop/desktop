@@ -598,6 +598,35 @@ describe('AppStore repository accounts', () => {
     )
   })
 
+  it('synchronizes external authorship after settings, profile, and repository changes', async t => {
+    const calls: string[] = []
+    t.mock.method(appStore['externalAuthorship'], 'synchronize', async () => {
+      calls.push(stores.accountsStore.getCommitIdentitySettings().mode)
+    })
+    appStore['externalAuthorshipReady'] = true
+    t.after(() => {
+      appStore['externalAuthorshipReady'] = false
+      stores.accountsStore.updateCommitIdentitySettings('git', [], false)
+    })
+    await appStore._updateCommitIdentitySettings('desktop', [], true)
+    assert.deepEqual(calls, ['desktop'])
+    await stores.accountsStore.addAccount(alice)
+    assert.equal(calls.length, 2)
+    const { setupEmptyRepository } = await import('../../helpers/repositories')
+    const local = await setupEmptyRepository(t)
+    const repository = await addRepository(local.path, 'alice')
+    const before = calls.length
+    await appStore._updateRepositoryAccount(repository, 'bob')
+    assert.ok(calls.length > before)
+    t.mock.method(appStore['externalAuthorship'], 'synchronize', async () => {
+      throw new Error('External config is locked')
+    })
+    await assert.rejects(
+      appStore._updateCommitIdentitySettings('git', []),
+      /External config is locked/
+    )
+  })
+
   for (const [description, login, fetchType] of [
     ['an unassigned repository', null, 'user'],
     ['a signed-out assigned account', 'carol', 'user'],

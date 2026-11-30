@@ -2,6 +2,7 @@ import { storePushAfterCommit } from './helpers/commit-push-storage'
 import { verifyRepositoryGitSpawnFence } from '../git/repository-operation'
 import { AssistedCommitCoordinator } from '../assisted-commit/coordinator'
 import { recordAssistedCommitMetric } from '../assisted-commit/metrics'
+import { createExternalAuthorshipManager } from '../external-authorship'
 import { getStatus } from '../git/status'
 import * as Path from 'path'
 import {
@@ -635,6 +636,14 @@ export const showChangesFilterDefault = true
 export class AppStore extends TypedBaseStore<IAppState> {
   private readonly gitStoreCache: GitStoreCache
   private readonly assistedCommits: AssistedCommitCoordinator
+  private externalAuthorshipReady = false
+  private readonly externalAuthorship = createExternalAuthorshipManager(
+    localStorage,
+    () => ({
+      settings: this.accountsStore.getCommitIdentitySettings(),
+      repositories: this.repositories,
+    })
+  )
 
   private accounts: ReadonlyArray<Account> = new Array<Account>()
   private repositories: ReadonlyArray<Repository> = new Array<Repository>()
@@ -1157,6 +1166,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       updateAccounts(endpointTokens)
 
       this.refreshSelectedRepositoryAfterAccountChange()
+      this.requestExternalAuthorshipUpdate()
 
       this.emitUpdate()
     })
@@ -2689,6 +2699,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     this.accounts = accounts
     this.setRepositories(repositories)
+    this.externalAuthorshipReady = true
+    this.requestExternalAuthorshipUpdate()
     this.statsStore.setUsesShortLivedToken(
       accounts.some(account => this.accountsStore.isRefreshable(account))
     )
@@ -4817,9 +4829,15 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /** This shouldn't be called directly. See 'Dispatcher'. */
   public async _updateCommitIdentitySettings(
     mode: CommitIdentityMode,
-    edits: ReadonlyArray<ICommitIdentityEdit>
+    edits: ReadonlyArray<ICommitIdentityEdit>,
+    manageExternalApplications?: boolean
   ): Promise<void> {
-    this.accountsStore.updateCommitIdentitySettings(mode, edits)
+    this.accountsStore.updateCommitIdentitySettings(
+      mode,
+      edits,
+      manageExternalApplications
+    )
+    await this.externalAuthorship.synchronize()
     if (this.selectedRepository instanceof Repository) {
       await this._refreshAuthor(this.selectedRepository)
     }
@@ -4838,6 +4856,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.accountsStore.updateCommitIdentitySettings('desktop', [
         { endpoint: identity.endpoint, login: identity.login, email },
       ])
+      await this.externalAuthorship.synchronize()
     }
     await this._refreshAuthor(repository)
   }
@@ -4846,6 +4865,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     try {
       const worktrees = await listWorktrees(repository)
       this.repositoryStateCache.update(repository, () => ({ worktrees }))
+      this.requestExternalAuthorshipUpdate()
       this.statsStore.recordWorktreeCount(worktrees.length)
 
       // The presence of linked worktrees determines whether the worktree
@@ -5637,6 +5657,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
     for (const repository of repositories) {
       this.adoptRepository(repository)
     }
+    this.requestExternalAuthorshipUpdate()
+  }
+
+  private requestExternalAuthorshipUpdate() {
+    if (!this.externalAuthorshipReady) {
+      return
+    }
+    void this.externalAuthorship.synchronize().catch(error => {
+      log.error('Unable to synchronize external Git authorship', error)
+      this.emitError(error)
+    })
   }
 
   /**
@@ -9656,6 +9687,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
     this.adoptRepository(updated)
     this.setRepositories(await this.repositoriesStore.getAll())
+    await this.externalAuthorship.synchronize()
     this.updateRepositorySelectionAfterRepositoriesChanged()
     if (this.isSelectedRepository(updated)) {
       await this._refreshAuthor(updated)

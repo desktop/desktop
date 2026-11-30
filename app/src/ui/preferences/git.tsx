@@ -36,6 +36,8 @@ import {
 
 interface IGitProps {
   readonly commitIdentityMode: CommitIdentityMode
+  readonly manageExternalApplications: boolean
+  readonly onManageExternalApplicationsChanged: (enabled: boolean) => void
   readonly managedIdentities: ReadonlyArray<IManagedCommitIdentity>
   readonly onCommitIdentityModeChanged: (mode: CommitIdentityMode) => void
   readonly onManagedIdentityChanged: (edit: ICommitIdentityEdit) => void
@@ -229,11 +231,36 @@ export class Git extends React.Component<IGitProps, IGitState> {
   private renderIdentityModeDescription = (mode: CommitIdentityMode) =>
     mode === 'git'
       ? 'Commits use your Git name and email, including any repository-specific settings. Changes here update your global Git config, which other apps also use.'
-      : "Commits use the identity configured for the repository's assigned account. GitHub Desktop doesn't change your Git config. Other apps and unassigned repositories keep using Git configuration."
+      : "Commits use the identity configured for the repository's assigned account. Unassigned repositories keep using Git configuration."
+
+  private onManageExternalApplicationsChanged = (
+    event: React.FormEvent<HTMLInputElement>
+  ) => {
+    this.props.onManageExternalApplicationsChanged(event.currentTarget.checked)
+  }
 
   private renderManagedIdentities() {
     return (
       <>
+        <Checkbox
+          label="Manage authorship for external applications"
+          value={
+            this.props.manageExternalApplications
+              ? CheckboxValue.On
+              : CheckboxValue.Off
+          }
+          onChange={this.onManageExternalApplicationsChanged}
+          ariaDescribedBy="external-authorship-description"
+        />
+        <p
+          id="external-authorship-description"
+          className="settings-description"
+        >
+          Use these identities as Git defaults for repositories tracked by
+          GitHub Desktop, including linked worktrees. Repository-specific Git
+          settings still take precedence. When off, only GitHub Desktop uses
+          these identities.
+        </p>
         {this.props.managedIdentities.length === 0 ? (
           <p>Sign in to an account to configure its commit identity.</p>
         ) : (

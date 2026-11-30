@@ -1368,9 +1368,14 @@ export class Dispatcher {
   /** Save Desktop's authorship mode and explicitly edited account identity fields. */
   public updateCommitIdentitySettings(
     mode: CommitIdentityMode,
-    edits: ReadonlyArray<ICommitIdentityEdit>
+    edits: ReadonlyArray<ICommitIdentityEdit>,
+    manageExternalApplications?: boolean
   ): Promise<void> {
-    return this.appStore._updateCommitIdentitySettings(mode, edits)
+    return this.appStore._updateCommitIdentitySettings(
+      mode,
+      edits,
+      manageExternalApplications
+    )
   }
 
   /** Update the identity supplying this repository's future commit email. */
