@@ -113,7 +113,7 @@ export class EmojiAutocompletionProvider
       : emoji?.description ?? sanitizedEmoji
     return emojiDescription === sanitizedEmoji
       ? emojiDescription
-      : `${emojiDescription}, ${sanitizedEmoji}`
+      : `${emojiDescription} ${sanitizedEmoji}`
   }
 
   public renderItem(hit: IEmojiHit) {
