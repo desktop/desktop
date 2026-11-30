@@ -36,11 +36,11 @@
         margin: 0;
 
         .failure {
-          color: $red-500;
+          color: #cf222e;
         }
 
         .pending {
-          color: darken($yellow-700, 10%);
+          color: #8a5a00;
         }
       }
 
