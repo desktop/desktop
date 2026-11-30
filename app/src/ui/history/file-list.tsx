@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { mapStatus } from '../../lib/status'
 
-import { CommittedFileChange } from '../../models/status'
+import { AppFileStatusKind, CommittedFileChange } from '../../models/status'
 import { ClickSource, List } from '../lib/list'
 import { CommittedFileItem } from './committed-file-item'
 
@@ -65,6 +65,12 @@ export class FileList extends React.Component<IFileListProps, IFileListState> {
     const file = this.props.files[row]
     const { path, status } = file
     const fileStatus = mapStatus(status)
+    if (
+      status.kind === AppFileStatusKind.Renamed ||
+      status.kind === AppFileStatusKind.Copied
+    ) {
+      return `${status.oldPath} ${path} ${fileStatus}`
+    }
     return `${path} ${fileStatus}`
   }
 
