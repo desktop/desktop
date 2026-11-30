@@ -209,9 +209,19 @@ export function showTestUI(
     }
 
     if (updateStore.state.newReleases === null) {
-      void generateDevReleaseSummary().then(releases =>
-        updateStore.setNewReleasesForTesting(releases)
-      )
+      updateStore.setNewReleasesForTesting([
+        {
+          latestVersion: getVersion(),
+          datePublished: new Date().toISOString(),
+          pretext: [],
+          enhancements: [
+            { kind: 'new', message: 'Simulated release note for QA testing' },
+          ],
+          bugfixes: [],
+          other: [],
+          thankYous: [],
+        },
+      ])
     }
 
     updateStore.setPrioritizeUpdateInfoUrl(options.priorityInfoUrl)
