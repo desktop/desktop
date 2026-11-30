@@ -52,6 +52,8 @@ import {
   showNotification,
 } from 'desktop-notifications'
 import { initializeDesktopNotifications } from './notifications'
+import * as ipcWebContents from './ipc-webcontents'
+import { MenuEvent } from './menu'
 import parseCommandLineArgs from 'minimist'
 import { CLIAction } from '../lib/cli-action'
 
@@ -292,6 +294,37 @@ async function handleCommandLineArguments(argv: string[]) {
   }
 
   if (__E2E__ && process.env.DESKTOP_E2E === '1') {
+    let handledE2E = false
+    const rawSeedAccount = args['test-seed-account']
+    if (typeof rawSeedAccount === 'string' && rawSeedAccount.length > 0) {
+      try {
+        const parsed = JSON.parse(rawSeedAccount) as {
+          login?: string
+          endpoint?: string
+          token?: string
+          name?: string
+          id?: number
+          email?: string
+          plan?: string
+        }
+        if (parsed.login && parsed.token) {
+          handleCLIAction({
+            kind: 'test-seed-account',
+            login: parsed.login,
+            endpoint: parsed.endpoint,
+            token: parsed.token,
+            name: parsed.name,
+            id: parsed.id,
+            email: parsed.email,
+            plan: parsed.plan,
+          })
+          handledE2E = true
+        }
+      } catch (e) {
+        log.error('Failed to parse --test-seed-account JSON', e)
+      }
+    }
+
     const rawTestRepos = args['test-add-repositories']
     const testRepoPaths = (
       Array.isArray(rawTestRepos)
@@ -306,6 +339,10 @@ async function handleCommandLineArguments(argv: string[]) {
         kind: 'test-add-repositories',
         paths: testRepoPaths,
       })
+      handledE2E = true
+    }
+
+    if (handledE2E) {
       return
     }
   }
@@ -726,6 +763,13 @@ app.on('ready', () => {
    * Note: This will return null when not running on Darwin
    */
   ipcMain.handle('is-in-application-folder', async () => {
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_SHOW_MOVE_TO_APPLICATIONS !== '1'
+    ) {
+      return true
+    }
     // Contrary to what the types tell you the `isInApplicationsFolder` will be undefined
     // when not on macOS
     return app.isInApplicationsFolder?.() ?? null
@@ -786,12 +830,68 @@ app.on('ready', () => {
     showNotification(title, body, userInfo)
   )
 
-  ipcMain.handle('get-notifications-permission', async () =>
-    getNotificationsPermission()
-  )
-  ipcMain.handle('request-notifications-permission', async () =>
-    requestNotificationsPermission()
-  )
+  type E2ENotificationPermission = Awaited<
+    ReturnType<typeof getNotificationsPermission>
+  >
+  let e2eNotificationsPermission: E2ENotificationPermission | null =
+    __E2E__ &&
+    process.env.DESKTOP_E2E === '1' &&
+    process.env.DESKTOP_E2E_NOTIFICATIONS_PERMISSION
+      ? (process.env
+          .DESKTOP_E2E_NOTIFICATIONS_PERMISSION as E2ENotificationPermission)
+      : null
+
+  if (__E2E__ && process.env.DESKTOP_E2E === '1') {
+    ;(globalThis as Record<string, unknown>).__desktopE2E = {
+      sendMenuEvent: (event: MenuEvent) => {
+        onDidLoad(window => window.sendMenuEvent(event))
+      },
+      handleAppURL: (url: string) => {
+        handleAppURL(url)
+      },
+      triggerNotification: (
+        event: 'click',
+        id: string,
+        userInfo: Record<string, unknown>
+      ) => {
+        onDidLoad(window => {
+          ipcWebContents.send(
+            window.webContents,
+            'notification-event',
+            event,
+            id,
+            userInfo as never
+          )
+        })
+      },
+      setNotificationsPermission: (
+        permission: E2ENotificationPermission | null
+      ) => {
+        e2eNotificationsPermission = permission
+      },
+    }
+  }
+
+  ipcMain.handle('get-notifications-permission', async () => {
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      e2eNotificationsPermission
+    ) {
+      return e2eNotificationsPermission
+    }
+    return getNotificationsPermission()
+  })
+  ipcMain.handle('request-notifications-permission', async () => {
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      e2eNotificationsPermission
+    ) {
+      return e2eNotificationsPermission === 'granted'
+    }
+    return requestNotificationsPermission()
+  })
 })
 
 app.on('activate', () => {
