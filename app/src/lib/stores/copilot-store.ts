@@ -833,6 +833,9 @@ export class CopilotStore extends BaseStore {
         GITHUB_COPILOT_INTEGRATION_ID: `copilot-desktop${
           __DEV__ ? '-dev' : ''
         }`,
+        ...(__E2E__ && process.env.DESKTOP_E2E === '1'
+          ? { COPILOT_DISABLE_KEYTAR: '1' }
+          : {}),
       },
       workingDirectory: repositoryPath,
       logLevel: options.logLevel,
@@ -1700,6 +1703,14 @@ export class CopilotStore extends BaseStore {
   }
 
   private async fetchModels(account: Account): Promise<ReadonlyArray<Model>> {
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_COPILOT_MOCK_URL
+    ) {
+      return []
+    }
+
     const client = await this.createClient(account)
 
     try {
@@ -1720,6 +1731,14 @@ export class CopilotStore extends BaseStore {
   private async fetchQuotaSnapshots(
     account: Account
   ): Promise<CopilotQuotaSnapshots> {
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_COPILOT_MOCK_URL
+    ) {
+      return new Map()
+    }
+
     const credentials = this.createCredentialContext(account)
     const client = await this.createClient(account, undefined, credentials)
 
