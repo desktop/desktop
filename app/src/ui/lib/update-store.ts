@@ -224,13 +224,20 @@ class UpdateStore {
   }
 
   private async getUpdatesUrl(skipGuidCheck: boolean) {
+    const rawUpdatesUrl =
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_UPDATES_URL
+        ? process.env.DESKTOP_E2E_UPDATES_URL
+        : __UPDATES_URL__
+
     let url = null
 
     try {
-      url = new URL(__UPDATES_URL__)
+      url = new URL(rawUpdatesUrl)
     } catch (e) {
       log.error('Error parsing updates url', e)
-      return __UPDATES_URL__
+      return rawUpdatesUrl
     }
 
     if (skipGuidCheck) {
