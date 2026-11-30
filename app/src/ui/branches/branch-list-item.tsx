@@ -122,17 +122,21 @@ export class BranchListItem extends React.Component<
         >
           <HighlightText text={name} highlight={this.props.matches.title} />
         </TooltippedContent>
-        {authorDate &&
-          (getPreferAbsoluteDates() ? (
-            <span className="description">{formatDate(authorDate)}</span>
-          ) : (
-            <RelativeTime
-              className="description"
-              date={authorDate}
-              onlyRelative={true}
-              tooltip={!enableAccessibleListToolTips()}
-            />
-          ))}
+        {authorDate && (
+          <>
+            {' '}
+            {getPreferAbsoluteDates() ? (
+              <span className="description">{formatDate(authorDate)}</span>
+            ) : (
+              <RelativeTime
+                className="description"
+                date={authorDate}
+                onlyRelative={true}
+                tooltip={!enableAccessibleListToolTips()}
+              />
+            )}
+          </>
+        )}
       </div>
     )
   }
