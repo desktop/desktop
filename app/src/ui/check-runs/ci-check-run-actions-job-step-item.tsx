@@ -42,20 +42,13 @@ export class CICheckRunActionsJobStepListItem extends React.PureComponent<ICIChe
 
   public render() {
     const { step } = this.props
+    const longDuration = getFormattedCheckRunLongDuration(step)
+    const statusName = getClassNameForCheck(step)
     return (
-      <li
-        className="ci-check-run-job-step"
-        ref={this.onStepHeaderRef(step)}
-        aria-label={`${step.name}, ${getFormattedCheckRunLongDuration(
-          step
-        )}, ${getClassNameForCheck(step)}`}
-      >
-        <div className="job-step-status-symbol">
+      <li className="ci-check-run-job-step" ref={this.onStepHeaderRef(step)}>
+        <div className="job-step-status-symbol" aria-hidden="true">
           <Octicon
-            className={classNames(
-              'ci-status',
-              `ci-status-${getClassNameForCheck(step)}`
-            )}
+            className={classNames('ci-status', `ci-status-${statusName}`)}
             symbol={getSymbolForLogStep(step)}
           />
         </div>
@@ -70,9 +63,10 @@ export class CICheckRunActionsJobStepListItem extends React.PureComponent<ICIChe
           {step.name}
         </TooltippedContent>
 
-        <div className="job-step-duration">
+        <div className="job-step-duration" aria-hidden="true">
           {getFormattedCheckRunDuration(step)}
         </div>
+        <span className="sr-only">{`, ${longDuration}, ${statusName}`}</span>
         <Button
           role="link"
           className="view-check-externally"
