@@ -160,7 +160,7 @@ export class AccountPicker extends React.Component<
           user={this.getAvatarUser(account)}
         />
         <div className="info">
-          <div className="title">@{item.account.login}</div>
+          <div className="title">@{item.account.login}</div>{' '}
           <div className="subtitle">{item.account.friendlyEndpoint}</div>
         </div>
       </div>
