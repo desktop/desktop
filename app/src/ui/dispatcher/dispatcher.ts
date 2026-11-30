@@ -2197,6 +2197,34 @@ export class Dispatcher {
   }
 
   public async dispatchCLIAction(action: CLIAction) {
+    if (__E2E__ && action.kind === 'test-seed-account') {
+      const endpoint = action.endpoint ?? getDotComAPIEndpoint()
+      const email = action.email ?? `${action.login}@users.noreply.github.com`
+      const account = new Account(
+        action.login,
+        endpoint,
+        action.token,
+        [
+          {
+            email,
+            verified: true,
+            primary: true,
+            visibility: 'public',
+          },
+        ],
+        '',
+        action.id ?? 1,
+        action.name ?? action.login,
+        action.plan ?? 'pro',
+        undefined,
+        true,
+        ['desktop_copilot_assisted_commits'],
+        'pro'
+      )
+      await this.appStore._seedE2EAccount(account)
+      return
+    }
+
     if (__E2E__ && action.kind === 'test-add-repositories') {
       await this.endWelcomeFlow()
       const added = await this.addRepositories(action.paths)

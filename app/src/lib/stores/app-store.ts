@@ -10907,6 +10907,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /** This shouldn't be called directly. See 'Dispatcher'. */
+  public async _seedE2EAccount(account: Account) {
+    if (!__E2E__) {
+      return
+    }
+    await this.accountsStore.addAccount(account)
+  }
+
+  /** This shouldn't be called directly. See 'Dispatcher'. */
   public _getAccountTokenExpirationForTesting(account: Account) {
     return this.accountsStore.getTokenExpirationForTesting(account)
   }
