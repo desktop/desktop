@@ -451,6 +451,19 @@ export class CompareSidebar extends React.Component<
   }
 
   private getBranchAriaLabel = (item: IBranchListItem): string => {
+    const { currentBranch, repository, aheadBehindStore } = this.props
+    const from = currentBranch?.tip.sha
+    const to = item.branch.tip.sha
+    if (from !== undefined && to !== undefined) {
+      const aheadBehind = aheadBehindStore.tryGetAheadBehind(
+        repository,
+        from,
+        to
+      )
+      if (aheadBehind !== undefined) {
+        return `${item.branch.name} ${aheadBehind.behind} behind ${aheadBehind.ahead} ahead`
+      }
+    }
     return item.branch.name
   }
 
