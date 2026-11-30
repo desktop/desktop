@@ -74,7 +74,11 @@ export class CustomIntegrationForm extends React.Component<
             ref={this.pathInputRef}
             onValueChanged={this.onPathChanged}
             placeholder="Path to executable"
-            ariaDescribedBy={`${this.props.id}-custom-integration-path-error`}
+            ariaDescribedBy={
+              !this.state.isValidPath && this.state.showNonValidPathWarning
+                ? `${this.props.id}-custom-integration-path-error`
+                : undefined
+            }
           />
           <Button onClick={this.onChoosePath}>Choose…</Button>
         </div>
@@ -84,7 +88,13 @@ export class CustomIntegrationForm extends React.Component<
           value={this.state.arguments}
           onValueChanged={this.onParamsChanged}
           placeholder="Command line arguments"
-          ariaDescribedBy={`${this.props.id}-custom-integration-args-error`}
+          ariaDescribedBy={
+            !this.state.isValidArgs &&
+            (this.state.showNoRepoPathArgError ||
+              this.state.showNonValidArgsError)
+              ? `${this.props.id}-custom-integration-args-error`
+              : undefined
+          }
         />
         {this.renderArgsErrors()}
       </div>

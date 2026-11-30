@@ -213,6 +213,14 @@ export class GitConfigUserForm extends React.Component<
     // If there is not a label, provide a screen reader announcement.
     const ariaLabel = label ? undefined : 'Email'
 
+    const hasWarningElement =
+      this.state.emailIsOther &&
+      this.props.accounts.length > 0 &&
+      this.props.email.trim().length > 0
+    const warningId = hasWarningElement
+      ? 'git-email-not-found-warning-for-screen-readers'
+      : undefined
+
     return (
       <Row>
         <TextBox
@@ -223,8 +231,8 @@ export class GitConfigUserForm extends React.Component<
           disabled={this.props.disabled}
           onValueChanged={this.props.onEmailChanged}
           ariaLabel={ariaLabel}
-          ariaDescribedBy="git-email-not-found-warning-for-screen-readers"
-          ariaControls="git-email-not-found-warning-for-screen-readers"
+          ariaDescribedBy={warningId}
+          ariaControls={warningId}
         />
       </Row>
     )
