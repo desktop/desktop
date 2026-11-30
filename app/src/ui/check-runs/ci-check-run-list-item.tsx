@@ -178,7 +178,7 @@ export class CICheckRunListItem extends React.PureComponent<ICICheckRunListItemP
         className={classes}
         onClick={this.toggleCheckRunExpansion}
         ariaExpanded={!selectable ? this.props.isCheckRunExpanded : undefined}
-        ariaControls={`checkRun-${checkRun.id}`}
+        ariaControls={`checkrun-${checkRun.id}`}
       >
         {content}
       </Button>
