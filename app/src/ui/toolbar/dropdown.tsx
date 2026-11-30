@@ -426,14 +426,20 @@ export class ToolbarDropdown extends React.Component<
         active={this.props.enableFocusTrap ?? true}
         focusTrapOptions={this.focusTrapOptions}
       >
-        <div id="foldout-container" style={this.getFoldoutContainerStyle()}>
+        <div
+          id="foldout-container"
+          role="presentation"
+          style={this.getFoldoutContainerStyle()}
+        >
           <div
             className="overlay"
+            role="presentation"
             tabIndex={-1}
             onClick={this.handleOverlayClick}
           />
           <div
             className="foldout"
+            role="presentation"
             style={this.getFoldoutStyle()}
             tabIndex={-1}
             onKeyDown={this.onFoldoutKeyDown}

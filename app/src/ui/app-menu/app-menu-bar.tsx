@@ -161,6 +161,10 @@ export class AppMenuBar extends React.Component<
   }
 
   public render() {
+    if (this.state.menuItems.length === 0) {
+      return null
+    }
+
     return (
       <div
         id="app-menu-bar"

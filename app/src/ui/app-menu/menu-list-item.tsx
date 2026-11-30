@@ -198,7 +198,7 @@ export class MenuListItem extends React.Component<IMenuListItemProps, {}> {
         onClick={this.onClick}
         ref={this.wrapperRef}
         role={role}
-        tabIndex={-1}
+        tabIndex={this.props.hasNoRole ? undefined : -1}
         aria-checked={ariaChecked}
         aria-disabled={!item.enabled ? true : undefined}
       >
