@@ -200,6 +200,7 @@ export class MenuListItem extends React.Component<IMenuListItemProps, {}> {
         role={role}
         tabIndex={-1}
         aria-checked={ariaChecked}
+        aria-disabled={!item.enabled ? true : undefined}
       >
         {this.getIcon(item)}
         <div className="label">{this.renderLabel()}</div>
