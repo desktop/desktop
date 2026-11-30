@@ -382,6 +382,22 @@ class UpdateStore {
     this._prioritizeUpdateInfoUrl = value
     this.emitDidChange()
   }
+
+  /** This method has only been added for ease of testing the update banner in
+   * this state and as such is limited to dev and test environments */
+  public setNewReleasesForTesting(
+    releases: ReadonlyArray<ReleaseSummary> | null
+  ) {
+    if (
+      __RELEASE_CHANNEL__ !== 'development' &&
+      __RELEASE_CHANNEL__ !== 'test'
+    ) {
+      return
+    }
+
+    this.newReleases = releases
+    this.emitDidChange()
+  }
 }
 
 /** The store which contains the current state of the auto updater. */

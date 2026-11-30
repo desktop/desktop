@@ -208,6 +208,12 @@ export function showTestUI(
       updateStore.setPrioritizeUpdate(options.isPriority)
     }
 
+    if (updateStore.state.newReleases === null) {
+      void generateDevReleaseSummary().then(releases =>
+        updateStore.setNewReleasesForTesting(releases)
+      )
+    }
+
     updateStore.setPrioritizeUpdateInfoUrl(options.priorityInfoUrl)
 
     dispatcher.setUpdateBannerVisibility(true)
