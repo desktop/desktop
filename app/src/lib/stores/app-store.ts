@@ -5540,7 +5540,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
     const freshRepo = await this.setRefreshedGitHubRepository(
       repository,
-      ghRepo
+      ghRepo,
+      repository.login ?? account.login
     )
 
     await this.refreshBranchProtectionState(freshRepo)
@@ -5559,11 +5560,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /** Set refreshed GitHub metadata, keeping the repository's in-memory state. */
   private async setRefreshedGitHubRepository(
     repository: Repository,
-    gitHubRepository: GitHubRepository
+    gitHubRepository: GitHubRepository,
+    assignLogin?: string | null
   ) {
     const updated = await this.repositoriesStore.setGitHubRepository(
       repository,
-      gitHubRepository
+      gitHubRepository,
+      assignLogin
     )
     this.adoptRepository(updated)
     return updated
