@@ -447,6 +447,50 @@ export class AppWindow {
   }
 
   public async checkForUpdates(url: string) {
+    if (
+      __E2E__ &&
+      __WIN32__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_UPDATES_URL
+    ) {
+      // Unsigned Windows E2E builds do not bundle Squirrel's Update.exe, so
+      // Electron's autoUpdater throws "missing a dependency". Probe the local
+      // mock update feed directly and emit the corresponding auto-updater IPC.
+      try {
+        ipcWebContents.send(
+          this.window.webContents,
+          'auto-updater-checking-for-update'
+        )
+        const resp = await fetch(url)
+        if (resp.status === 204) {
+          ipcWebContents.send(
+            this.window.webContents,
+            'auto-updater-update-not-available'
+          )
+        } else if (resp.ok) {
+          ipcWebContents.send(
+            this.window.webContents,
+            'auto-updater-update-available'
+          )
+          ipcWebContents.send(
+            this.window.webContents,
+            'auto-updater-update-downloaded'
+          )
+        } else {
+          const err = new Error(`Update server returned ${resp.status}`)
+          ipcWebContents.send(
+            this.window.webContents,
+            'auto-updater-error',
+            err
+          )
+          return err
+        }
+      } catch (e) {
+        return e
+      }
+      return undefined
+    }
+
     try {
       autoUpdater.setFeedURL({ url: await trySetUpdaterGuid(url) })
       autoUpdater.checkForUpdates()
