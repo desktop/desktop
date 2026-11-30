@@ -30,16 +30,26 @@ interface ITutorialStepInstructionsProps {
 /** A step (summary and expandable description) in the tutorial side panel */
 export class TutorialStepInstructions extends React.Component<ITutorialStepInstructionsProps> {
   public render() {
+    const shouldShowSkipLink =
+      this.props.skipLinkButton !== undefined &&
+      this.props.currentlyOpenSectionId === this.props.sectionId &&
+      this.props.isNextStepTodo(this.props.sectionId)
+
     return (
-      <li key={this.props.sectionId}>
+      <li key={this.props.sectionId} className="tutorial-step-item">
         <details
           name={'tutorial-step'}
           open={this.props.sectionId === this.props.currentlyOpenSectionId}
           onToggle={this.onToggle}
         >
-          {this.renderSummary()}
+          {this.renderSummary(shouldShowSkipLink)}
           <div className="contents">{this.props.children}</div>
         </details>
+        {shouldShowSkipLink && (
+          <span className="tutorial-skip-link">
+            {this.props.skipLinkButton}
+          </span>
+        )}
       </li>
     )
   }
@@ -50,22 +60,16 @@ export class TutorialStepInstructions extends React.Component<ITutorialStepInstr
     }
   }
 
-  private renderSummary = () => {
-    const shouldShowSkipLink =
-      this.props.skipLinkButton !== undefined &&
-      this.props.currentlyOpenSectionId === this.props.sectionId &&
-      this.props.isNextStepTodo(this.props.sectionId)
+  private renderSummary = (shouldShowSkipLink: boolean) => {
     return (
       <summary>
         {this.renderTutorialStepIcon()}
         <span className="summary-text">{this.props.summaryText}</span>
-        <span className="hang-right">
-          {shouldShowSkipLink ? (
-            this.props.skipLinkButton
-          ) : (
+        {!shouldShowSkipLink && (
+          <span className="hang-right">
             <Octicon symbol={octicons.chevronDown} />
-          )}
-        </span>
+          </span>
+        )}
       </summary>
     )
   }

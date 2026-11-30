@@ -152,6 +152,17 @@
       }
     }
   }
+  .tutorial-step-item {
+    position: relative;
+
+    .tutorial-skip-link {
+      position: absolute;
+      top: var(--spacing-double);
+      right: var(--spacing-double);
+      z-index: 1;
+    }
+  }
+
   details[open] summary {
     padding-bottom: var(--spacing);
     .summary-text {
