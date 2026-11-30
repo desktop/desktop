@@ -165,6 +165,7 @@ export type ErrorHandler = (
  */
 export class Dispatcher {
   private readonly errorHandlers = new Array<ErrorHandler>()
+  private e2eSeedAccountPromise: Promise<void> = Promise.resolve()
   public incrementMetric: StatsStore['increment']
 
   public constructor(
@@ -2221,11 +2222,13 @@ export class Dispatcher {
         ['desktop_copilot_assisted_commits'],
         'pro'
       )
-      await this.appStore._seedE2EAccount(account)
+      this.e2eSeedAccountPromise = this.appStore._seedE2EAccount(account)
+      await this.e2eSeedAccountPromise
       return
     }
 
     if (__E2E__ && action.kind === 'test-add-repositories') {
+      await this.e2eSeedAccountPromise
       await this.endWelcomeFlow()
       const added = await this.addRepositories(action.paths)
       if (added.length > 0) {
