@@ -251,6 +251,9 @@ export class SideBySideDiffRow extends React.Component<
   ISideBySideDiffRowProps,
   ISideBySideDiffRowState
 > {
+  private hunkCheckboxRef: HTMLInputElement | null = null
+  private isHunkPartiallySelected = false
+
   public constructor(props: ISideBySideDiffRowProps) {
     super(props)
     this.state = { showWhitespaceHint: undefined }
@@ -657,16 +660,19 @@ export class SideBySideDiffRow extends React.Component<
       </label>
     )
 
+    const isPartial = selectionState === DiffSelectionType.Partial
+    this.isHunkPartiallySelected = isPartial
+    if (this.hunkCheckboxRef) {
+      this.hunkCheckboxRef.indeterminate = isPartial
+    }
     const checkAllControl = (
       <input
+        ref={this.onHunkCheckboxRef}
         className="sr-only"
         id={checkAllId}
         type="checkbox"
         checked={selectionState === DiffSelectionType.All}
         aria-controls={lineNumbersIdentifiers.join(' ')}
-        aria-checked={
-          selectionState === DiffSelectionType.Partial ? 'mixed' : undefined
-        }
         onChange={this.onClickHunk}
         onFocus={this.onHunkFocus}
         onBlur={this.onHunkBlur}
@@ -969,6 +975,13 @@ export class SideBySideDiffRow extends React.Component<
   private onMouseLeaveHunk = () => {
     if ('hunkStartLine' in this.props.row) {
       this.props.onMouseLeaveHunk(this.props.row.hunkStartLine)
+    }
+  }
+
+  private onHunkCheckboxRef = (el: HTMLInputElement | null) => {
+    this.hunkCheckboxRef = el
+    if (el) {
+      el.indeterminate = this.isHunkPartiallySelected
     }
   }
 
