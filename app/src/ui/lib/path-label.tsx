@@ -49,8 +49,8 @@ export class PathLabel extends React.Component<IPathLabelProps, {}> {
         : undefined
       return (
         <span {...props} aria-hidden={this.props.ariaHidden}>
-          <PathText path={status.oldPath} availableWidth={segmentWidth} />
-          <Octicon className="rename-arrow" symbol={octicons.arrowRight} />
+          <PathText path={status.oldPath} availableWidth={segmentWidth} />{' '}
+          <Octicon className="rename-arrow" symbol={octicons.arrowRight} />{' '}
           <PathText
             path={this.props.path}
             availableWidth={segmentWidth}
