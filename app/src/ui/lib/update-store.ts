@@ -318,10 +318,10 @@ class UpdateStore {
     ) {
       // On prod or with test manual check for updates, we are doing this during
       // the automatic check for updates
-      this.newReleases = await generateReleaseSummary()
+      this.newReleases = await generateReleaseSummary().catch(() => null)
     }
 
-    if (this.newReleases === null) {
+    if (this.newReleases === null || this.newReleases.length === 0) {
       return false
     }
 
