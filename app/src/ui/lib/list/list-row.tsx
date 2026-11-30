@@ -278,15 +278,18 @@ export class ListRow extends React.Component<IListRowProps, {}> {
     }
 
     const isSectionHeader = sectionHasHeader && rowIndex.row === 0
+    const effectiveRole = isSectionHeader ? 'presentation' : role ?? 'option'
 
     return (
       <div
         id={id}
-        role={isSectionHeader ? 'presentation' : role ?? 'option'}
+        role={effectiveRole}
         aria-hidden={isSectionHeader ? true : undefined}
         aria-setsize={ariaSetSize}
         aria-posinset={ariaPosInSet}
-        aria-selected={selectable ? selected : undefined}
+        aria-selected={
+          effectiveRole === 'option' && selectable ? selected : undefined
+        }
         aria-label={isSectionHeader ? undefined : this.props.ariaLabel}
         className={rowClassName}
         tabIndex={tabIndex}
