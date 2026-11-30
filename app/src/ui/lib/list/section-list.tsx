@@ -1408,7 +1408,7 @@ export class SectionList extends React.Component<
             overflowY: 'hidden',
           }}
           tabIndex={-1}
-          aria-label={this.props.getSectionAriaLabel?.(section)}
+          aria-label={this.props.getSectionAriaLabel?.(section) || 'Items'}
         />
       )
     }

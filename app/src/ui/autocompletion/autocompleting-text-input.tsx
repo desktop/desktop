@@ -315,6 +315,7 @@ export abstract class AutocompletingTextInput<
         isDialog={false}
       >
         <List
+          ariaLabel="Suggestions"
           accessibleListId={this.state.autocompleteContainerId}
           ref={this.onAutocompletionListRef}
           rowCount={items.length}

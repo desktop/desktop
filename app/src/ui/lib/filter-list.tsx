@@ -382,6 +382,7 @@ export class FilterList<
     } else {
       return (
         <List
+          ariaLabel={this.props.placeholderText || 'Items'}
           ref={this.onListRef}
           rowCount={this.state.rows.length}
           rowRenderer={this.renderRow}
