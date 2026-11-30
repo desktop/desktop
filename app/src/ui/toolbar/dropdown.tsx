@@ -474,7 +474,10 @@ export class ToolbarDropdown extends React.Component<
       <div
         className={className}
         onKeyDown={this.props.onKeyDown}
-        role={this.props.role}
+        role={
+          this.props.role ??
+          (this.props.buttonRole === 'menuitem' ? 'none' : undefined)
+        }
         onDragOver={this.props.onDragOver}
         ref={this.rootDiv}
       >
