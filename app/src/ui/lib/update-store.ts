@@ -120,14 +120,14 @@ class UpdateStore {
 
   private onUpdateNotAvailable = async () => {
     // This is so we can check for pretext changelog for showcasing a recent update
-    this.newReleases = await generateReleaseSummary()
+    this.newReleases = await generateReleaseSummary().catch(() => null)
     this.touchLastChecked()
     this.status = UpdateStatus.UpdateNotAvailable
     this.emitDidChange()
   }
 
   private onUpdateDownloaded = async () => {
-    this.newReleases = await generateReleaseSummary()
+    this.newReleases = await generateReleaseSummary().catch(() => null)
     // We know it's an "immediate" auto-update from x64 to arm64 if the app is
     // running on arm64 under x64 emulation and there is only one new release
     // and it's the same version we have right now (which means we spoofed
