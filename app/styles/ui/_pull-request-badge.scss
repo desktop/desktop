@@ -1,6 +1,9 @@
 .toolbar-dropdown .pr-badge {
   border: 1px solid var(--toolbar-badge-background-color);
   background: var(--toolbar-background-color);
+  align-self: center;
+  flex-shrink: 0;
+  margin-right: var(--spacing-half);
 
   &:hover {
     background-color: var(--toolbar-button-hover-background-color);

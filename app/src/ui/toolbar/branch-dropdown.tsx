@@ -260,9 +260,8 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
             onlyShowTooltipWhenOverflowed={true}
             isOverflowed={isDescriptionOverflowed}
             enableFocusTrap={enableFocusTrap}
-          >
-            {this.renderPullRequestInfo()}
-          </ToolbarDropdown>
+            accessory={this.renderPullRequestInfo()}
+          />
           {this.props.showCIStatusPopover && this.renderPopover()}
         </Resizable>
       </>

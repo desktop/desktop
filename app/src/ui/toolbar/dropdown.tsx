@@ -231,6 +231,13 @@ export interface IToolbarDropdownProps {
 
   /** Callback fro when the focus trap deactivates */
   readonly onDropdownFocusTrapDeactivate?: () => void
+
+  /**
+   * Optional interactive accessory rendered as a sibling of the main toolbar
+   * button (outside `<button>`) to avoid nested-interactive accessibility
+   * violations (e.g. PullRequestBadge).
+   */
+  readonly accessory?: JSX.Element | null
 }
 
 interface IToolbarDropdownState {
@@ -513,6 +520,7 @@ export class ToolbarDropdown extends React.Component<
           {this.props.dropdownStyle !== ToolbarDropdownStyle.MultiOption &&
             this.renderDropdownArrow()}
         </ToolbarButton>
+        {this.props.accessory}
         {this.props.dropdownStyle === ToolbarDropdownStyle.MultiOption &&
           this.renderDropdownArrow()}
       </div>
