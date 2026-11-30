@@ -449,13 +449,12 @@ export class AppWindow {
   public async checkForUpdates(url: string) {
     if (
       __E2E__ &&
-      __WIN32__ &&
       process.env.DESKTOP_E2E === '1' &&
       process.env.DESKTOP_E2E_UPDATES_URL
     ) {
-      // Unsigned Windows E2E builds do not bundle Squirrel's Update.exe, so
-      // Electron's autoUpdater throws "missing a dependency". Probe the local
-      // mock update feed directly and emit the corresponding auto-updater IPC.
+      // Unsigned E2E builds cannot run Squirrel/ShipIt update verification on
+      // macOS or Windows. Probe the local mock update feed directly and emit
+      // the corresponding auto-updater IPC events.
       try {
         ipcWebContents.send(
           this.window.webContents,
