@@ -1409,7 +1409,7 @@ export class CommitMessage extends React.Component<
     }
 
     const buttonAriaLabel = shouldShowGenerateCommitMessageCallOut
-      ? `${ariaLabel} (New)`
+      ? `${ariaLabel}, New`
       : ariaLabel
 
     return (
