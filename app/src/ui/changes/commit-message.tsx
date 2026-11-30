@@ -1408,13 +1408,17 @@ export class CommitMessage extends React.Component<
       ariaLabel = 'Generating commit details…'
     }
 
+    const buttonAriaLabel = shouldShowGenerateCommitMessageCallOut
+      ? `${ariaLabel} (New)`
+      : ariaLabel
+
     return (
       <>
         {this.isCoAuthorInputEnabled && <div className="separator" />}
         <Button
           className="copilot-button"
           onClick={this.onCopilotButtonClick}
-          ariaLabel={ariaLabel}
+          ariaLabel={buttonAriaLabel}
           tooltip={ariaLabel}
           disabled={
             isCommitting === true ||
