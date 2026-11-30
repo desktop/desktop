@@ -944,6 +944,35 @@ export class CopilotStore extends BaseStore {
     repositoryPath: string,
     options: ICopilotAssistedCommitPlanningOptions = {}
   ): Promise<CopilotAssistedCommitResponse> {
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_COPILOT_MOCK_URL
+    ) {
+      options.onPlanningStarted?.()
+      const mockUrl = `${process.env.DESKTOP_E2E_COPILOT_MOCK_URL.replace(
+        /\/+$/,
+        ''
+      )}/e2e/copilot/assisted-commit`
+      const resp = await fetch(mockUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          analysis,
+          repositoryPath,
+          mode: options.mode ?? 'plan',
+          commitMessageRules: options.commitMessageRules ?? [],
+          accountLogin: account.login,
+        }),
+        signal: options.signal,
+      })
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => resp.statusText)
+        throw new Error(`E2E Copilot mock returned ${resp.status}: ${text}`)
+      }
+      return (await resp.json()) as CopilotAssistedCommitResponse
+    }
+
     return runAssistedCommitPlanningRequest(analysis, repositoryPath, options, {
       createClient: () =>
         this.createAssistedCommitClient(account, repositoryPath),
