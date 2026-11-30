@@ -1162,6 +1162,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
       })
     })
     this.accountsStore.onTokenInvalidated(account => {
+      if (
+        __E2E__ &&
+        process.env.DESKTOP_E2E === '1' &&
+        process.env.DESKTOP_E2E_SKIP_ACCOUNT_REFRESH === '1'
+      ) {
+        return
+      }
       this._showPopup({ type: PopupType.InvalidatedToken, account })
     })
 
