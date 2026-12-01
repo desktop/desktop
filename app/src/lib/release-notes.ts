@@ -128,6 +128,10 @@ export async function generateReleaseSummary(
   // We should only be pulling release notes when a release just happened, so
   // there should be one within the past 90 days. Thus, this is just precaution
   // to ensure we always show at least the last set of release notes.
+  if (lastTenReleases.length === 0) {
+    return []
+  }
+
   return recentReleases.length > 0
     ? recentReleases.map(getReleaseSummary)
     : [getReleaseSummary(lastTenReleases[0])]
@@ -142,6 +146,20 @@ export async function generateDevReleaseSummary(): Promise<
 > {
   // Remove version if want to use latest version in your dev build
   const releases = [...(await generateReleaseSummary('3.0.0'))]
+
+  if (releases.length === 0) {
+    releases.push({
+      latestVersion: getVersion(),
+      datePublished: formatDate(new Date(), { time: false }),
+      pretext: [],
+      enhancements: [
+        { kind: 'new', message: 'Latest GitHub Desktop improvements' },
+      ],
+      bugfixes: [{ kind: 'fixed', message: 'Stability and accessibility fixes' }],
+      other: [],
+      thankYous: [],
+    })
+  }
 
   const pretextDraft = await readFile(
     Path.join(__dirname, 'static', 'pretext-draft.md'),

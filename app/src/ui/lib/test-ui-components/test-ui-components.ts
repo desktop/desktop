@@ -208,7 +208,10 @@ export function showTestUI(
       updateStore.setPrioritizeUpdate(options.isPriority)
     }
 
-    if (updateStore.state.newReleases === null) {
+    if (
+      updateStore.state.newReleases === null ||
+      updateStore.state.newReleases.length === 0
+    ) {
       updateStore.setNewReleasesForTesting([
         {
           latestVersion: getVersion(),

@@ -1258,13 +1258,20 @@ export class FilterChangesList extends React.Component<
   }
 
   private onItemKeyDown = (
-    _item: IChangesListItem,
+    item: IChangesListItem,
     event: React.KeyboardEvent<HTMLDivElement>
   ) => {
-    // The commit is already in-flight but this check prevents the
-    // user from changing selection.
+    const file = item.change
+    const { submoduleStatus } = file.status
+    const isUncommittableSubmodule =
+      submoduleStatus !== undefined &&
+      file.status.kind === AppFileStatusKind.Modified &&
+      !submoduleStatus.commitChanged
+
+    // The commit is already in-flight or the submodule has uncommitted changes;
+    // prevent the user from toggling inclusion via keyboard.
     if (
-      this.isSelectionDisabled &&
+      (this.isSelectionDisabled || isUncommittableSubmodule) &&
       (event.key === 'Enter' || event.key === ' ')
     ) {
       event.preventDefault()
