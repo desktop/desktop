@@ -4865,7 +4865,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
     try {
       const worktrees = await listWorktrees(repository)
       this.repositoryStateCache.update(repository, () => ({ worktrees }))
-      this.requestExternalAuthorshipUpdate()
       this.statsStore.recordWorktreeCount(worktrees.length)
 
       // The presence of linked worktrees determines whether the worktree

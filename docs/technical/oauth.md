@@ -194,13 +194,13 @@ do not re-hide a directory the user has chosen to unhide. Files are credential-f
 and have an ownership header. Desktop refuses to overwrite unrecognized files or
 directories at these locations.
 
-The conditions match repository Git metadata directories, including linked
-worktrees. A separately tracked checkout's account assignment takes precedence
-over an inherited worktree assignment. When a group includes an explicitly
-unassigned checkout, Desktop generates exact routes to avoid assigning it another
-checkout's identity; newly created external worktrees in that group are picked up
-on the next synchronization. Worktree metadata matching does not extend to nested
-repositories or submodules.
+Each assigned repository emits conditions for its common Git directory and linked
+worktree metadata directories. New worktrees inherit the defaults automatically,
+without synchronization. If separately tracked checkouts share a common directory
+but have different account assignments, the last matching entry in the generated
+file supplies defaults for the entire worktree network. Unassigned checkouts emit
+no conditions and do not block inheritance from another tracked checkout.
+Worktree metadata matching does not extend to nested repositories or submodules.
 
 The included `user.name` and `user.email` are **global defaults**. Repository-local
 and worktree-specific configuration, explicit `author.*`/`committer.*` settings,
@@ -210,8 +210,9 @@ applications may intentionally use a different identity from Desktop, whose own
 author/committer environment variables continue to work independently.
 
 Desktop synchronizes the generated routing when identities or assignments change,
-profiles refresh, repositories are added, removed or relocated, and worktrees are
-refreshed. Retained identities continue working after sign-out. Cached metadata
+profiles refresh, and repositories are added, removed or relocated. Refreshing or
+changing the worktree list does not trigger synchronization. Retained identities
+continue working after sign-out. Cached metadata
 paths preserve routing for tracked repositories marked unavailable; a repository
 without known metadata must be located before management can be enabled for it.
 Synchronization requires Desktop to be running; it does not watch or rewrite

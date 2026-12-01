@@ -627,6 +627,40 @@ describe('AppStore repository accounts', () => {
     )
   })
 
+  it('does not synchronize external authorship when worktrees are refreshed or added', async t => {
+    const { setupEmptyRepository } = await import('../../helpers/repositories')
+    const local = await setupEmptyRepository(t)
+    const repository = await addRepository(local.path, 'alice')
+    await waitForRepositorySnapshot(repository)
+    const synchronize = t.mock.method(
+      appStore['externalAuthorship'],
+      'synchronize',
+      async () => {}
+    )
+    appStore['externalAuthorshipReady'] = true
+    t.after(() => {
+      appStore['externalAuthorshipReady'] = false
+    })
+    await appStore['_refreshWorktrees'](repository)
+    await appStore['_refreshWorktrees'](repository)
+    const commit = await exec(
+      ['commit', '--allow-empty', '-m', 'Initial commit'],
+      local.path
+    )
+    assert.equal(commit.exitCode, 0, commit.stderr)
+    const result = await exec(
+      ['worktree', 'add', '--detach', `${local.path}/linked`, 'HEAD'],
+      local.path
+    )
+    assert.equal(result.exitCode, 0, result.stderr)
+    await appStore['_refreshWorktrees'](repository)
+    assert.equal(
+      stores.repositoryStateCache.get(repository).worktrees.length,
+      2
+    )
+    assert.equal(synchronize.mock.callCount(), 0)
+  })
+
   for (const [description, login, fetchType] of [
     ['an unassigned repository', null, 'user'],
     ['a signed-out assigned account', 'carol', 'user'],

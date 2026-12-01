@@ -489,7 +489,7 @@ describe('external authorship', () => {
 
   it('matches literal glob characters in repository paths without affecting a neighbor', async t => {
     const { manager, state, home, initial, git } = await setup(t)
-    const special = join(home, 'repo [a]*?')
+    const special = join(home, __WIN32__ ? 'repo [a]' : 'repo [a]*?')
     await rename(initial.path, special)
     await mkdir(initial.path)
     state.repositories = [assigned(special)]
@@ -499,7 +499,7 @@ describe('external authorship', () => {
     assert.equal(await git(['config', 'user.name'], neighbor.path), 'Original')
   })
 
-  it('covers future linked worktrees and gives separately tracked assignments priority', async t => {
+  it('covers future linked worktrees and uses the last assigned entry for the entire network', async t => {
     const { manager, state, home, initial, git } = await setup(t)
     await manager.synchronize()
     await git(['commit', '--allow-empty', '-m', 'initial'])
@@ -509,11 +509,22 @@ describe('external authorship', () => {
     state.repositories = [...state.repositories, assigned(linked, 2, 'bob')]
     await manager.synchronize()
     assert.equal(await git(['config', 'user.name'], linked), bob.name)
-    assert.equal(await git(['config', 'user.name'], initial.path), alice.name)
-    state.repositories = [state.repositories[0], assigned(linked, 2, null)]
+    assert.equal(await git(['config', 'user.name'], initial.path), bob.name)
+    state.repositories = [state.repositories[1], state.repositories[0]]
     await manager.synchronize()
-    assert.equal(await git(['config', 'user.name'], linked), 'Original')
+    assert.equal(await git(['config', 'user.name'], linked), alice.name)
     assert.equal(await git(['config', 'user.name'], initial.path), alice.name)
+    state.repositories = [assigned(initial.path), assigned(linked, 2, null)]
+    await manager.synchronize()
+    assert.equal(await git(['config', 'user.name'], linked), alice.name)
+    assert.equal(await git(['config', 'user.name'], initial.path), alice.name)
+    const future = join(home, 'future')
+    await git(['worktree', 'add', '-b', 'future', future])
+    assert.equal(await git(['config', 'user.name'], future), alice.name)
+    state.repositories = [assigned(linked, 2, 'bob')]
+    await manager.synchronize()
+    assert.equal(await git(['config', 'user.name'], initial.path), bob.name)
+    assert.equal(await git(['config', 'user.name'], future), bob.name)
     await git(['config', 'extensions.worktreeConfig', 'true'])
     await git(
       ['config', '--worktree', 'user.name', 'Worktree override'],

@@ -38,7 +38,6 @@ const stateKey = 'external-authorship-installation'
 interface IRoute {
   readonly id: number
   readonly path: string
-  readonly gitDir: string
   readonly commonDir: string
 }
 
@@ -90,9 +89,6 @@ function isInstallation(value: unknown): value is IInstallation {
         typeof r.id === 'number' &&
         'path' in r &&
         typeof r.path === 'string' &&
-        'gitDir' in r &&
-        typeof r.gitDir === 'string' &&
-        Path.isAbsolute(r.gitDir) &&
         'commonDir' in r &&
         typeof r.commonDir === 'string' &&
         Path.isAbsolute(r.commonDir)
@@ -337,11 +333,6 @@ async function resolveRoute(
     }
     return { ...previous, id: repository.id, path: repository.path }
   }
-  const directory = await git(
-    ['rev-parse', '--absolute-git-dir'],
-    repository.path,
-    'externalAuthorshipGitDirectory'
-  )
   const common = await git(
     ['rev-parse', '--path-format=absolute', '--git-common-dir'],
     repository.path,
@@ -350,7 +341,6 @@ async function resolveRoute(
   return {
     id: repository.id,
     path: repository.path,
-    gitDir: Path.normalize(directory.stdout.replace(/\r?\n$/, '')),
     commonDir: Path.normalize(common.stdout.replace(/\r?\n$/, '')),
   }
 }
@@ -433,81 +423,35 @@ export function createExternalAuthorshipManager(
       )
     }
     const routes: IRoute[] = []
-    const files = new Map<IRoute, string | undefined>()
+    let contents = ''
     for (const repository of repositories) {
       const account = getRepositoryAccountIdentity(repository)
-      const previous = installation.routes.find(r => r.id === repository.id)
-      if (account === null && previous === undefined && repository.missing) {
+      if (account === null) {
         continue
       }
+      const previous = installation.routes.find(r => r.id === repository.id)
       const route = await resolveRoute(repository, previous)
       routes.push(route)
-      const identity =
-        account === null
-          ? undefined
-          : settings.identities.find(i => isSameAccount(i, account))
-      if (account !== null && identity === undefined) {
+      const identity = settings.identities.find(i => isSameAccount(i, account))
+      if (identity === undefined) {
         throw new Error(
           `Sign in to @${account.login} once to initialize its managed commit identity.`
         )
       }
-      const identityFile =
-        identity === undefined
-          ? undefined
-          : identityFiles.get(
-              JSON.stringify([
-                identity.endpoint.toLowerCase(),
-                identity.login.toLowerCase(),
-              ])
-            )
-      files.set(route, identityFile)
-    }
-
-    let contents = ''
-    const groups = new Map<string, IRoute[]>()
-    for (const route of routes) {
-      const group = groups.get(route.commonDir) ?? []
-      group.push(route)
-      groups.set(route.commonDir, group)
-    }
-    for (const [commonDir, group] of groups) {
-      // An unassigned tracked checkout must not inherit another checkout's
-      // managed identity. Enumerate existing metadata directories in that case.
-      const fallback = group.find(r => r.gitDir === commonDir) ?? group[0]
-      const fallbackFile = files.get(fallback)
-      const hasUnassignedCheckout = group.some(r => files.get(r) === undefined)
-      if (fallbackFile !== undefined && !hasUnassignedCheckout) {
-        contents += condition(literalPattern(commonDir), fallbackFile)
-        contents += condition(
-          `${literalPattern(commonDir)}/worktrees/*`,
-          fallbackFile
-        )
-      } else if (fallbackFile !== undefined) {
-        const explicit = new Set(group.map(r => r.gitDir))
-        let entries: string[]
-        try {
-          entries = await readdir(Path.join(commonDir, 'worktrees'))
-        } catch (error) {
-          if (!isErrnoException(error) || error.code !== 'ENOENT') {
-            throw error
-          }
-          entries = []
-        }
-        for (const gitDir of [
-          commonDir,
-          ...entries.map(entry => Path.join(commonDir, 'worktrees', entry)),
-        ]) {
-          if (!explicit.has(gitDir)) {
-            contents += condition(literalPattern(gitDir), fallbackFile)
-          }
-        }
+      const identityFile = identityFiles.get(
+        JSON.stringify([
+          identity.endpoint.toLowerCase(),
+          identity.login.toLowerCase(),
+        ])
+      )
+      if (identityFile === undefined) {
+        throw new Error('Unable to find the generated managed identity file.')
       }
-      for (const route of group) {
-        const identityFile = files.get(route)
-        if (identityFile !== undefined) {
-          contents += condition(literalPattern(route.gitDir), identityFile)
-        }
-      }
+      contents += condition(literalPattern(route.commonDir), identityFile)
+      contents += condition(
+        `${literalPattern(route.commonDir)}/worktrees/*`,
+        identityFile
+      )
     }
 
     // Content-addressed account files make publication of the router the one
