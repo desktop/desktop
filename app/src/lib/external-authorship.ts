@@ -189,8 +189,13 @@ async function ensureIdentityDirectory(path: string) {
   await writeOwnedFile(Path.join(path, '.owner'), '')
 }
 
-function includeBlock(path: string) {
-  return `${beginInclude}\n[include]\n\tpath = ${quote(path)}\n${endInclude}`
+function includeBlock(path: string, newline = '\n') {
+  return [
+    beginInclude,
+    '[include]',
+    `\tpath = ${quote(path)}`,
+    endInclude,
+  ].join(newline)
 }
 
 async function updateGlobalInclude(globalPath: string, enabled: boolean) {
@@ -216,11 +221,13 @@ async function updateGlobalInclude(globalPath: string, enabled: boolean) {
     previous => {
       const contents = previous?.toString('utf8') ?? ''
       if (contents.includes(beginInclude) || contents.includes(endInclude)) {
-        const block = includeBlock(includePath)
+        const block = ['\n', '\r\n']
+          .map(newline => includeBlock(includePath, newline))
+          .find(candidate => contents.includes(candidate))
         if (
           contents.split(beginInclude).length !== 2 ||
           contents.split(endInclude).length !== 2 ||
-          !contents.includes(block)
+          block === undefined
         ) {
           throw new Error(
             'The GitHub Desktop global config include was modified. Repair or remove its marked block before changing external authorship.'
@@ -231,7 +238,14 @@ async function updateGlobalInclude(globalPath: string, enabled: boolean) {
         }
         const start = previous.indexOf(block)
         const end = start + Buffer.byteLength(block)
-        const suffix = previous.subarray(previous[end] === 0x0a ? end + 1 : end)
+        const newline = block.includes('\r\n') ? '\r\n' : '\n'
+        const trailingNewline =
+          previous[end] === 0x0d && previous[end + 1] === 0x0a
+            ? 2
+            : previous[end] === 0x0a
+            ? 1
+            : 0
+        const suffix = previous.subarray(end + trailingNewline)
         // Later user-added paths still need their containing include section.
         const nextSetting = suffix
           .toString('utf8')
@@ -241,7 +255,7 @@ async function updateGlobalInclude(globalPath: string, enabled: boolean) {
           nextSetting !== undefined && !/^\s*\[/.test(nextSetting)
         return Buffer.concat([
           previous.subarray(0, start),
-          Buffer.from(keepSection ? '[include]\n' : ''),
+          Buffer.from(keepSection ? `[include]${newline}` : ''),
           suffix,
         ])
       }

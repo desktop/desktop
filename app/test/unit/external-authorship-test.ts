@@ -599,26 +599,74 @@ describe('external authorship', () => {
     await assert.rejects(lstat(directory), { code: 'ENOENT' })
   })
 
-  it('preserves user include paths appended to the managed include section', async t => {
-    const { manager, state, home, globalPath, git } = await setup(t)
-    await manager.synchronize()
-    await writeFile(
-      join(home, 'user-config'),
-      '[user]\n\tname = User include\n'
-    )
-    await writeFile(
-      globalPath,
-      (await readFile(globalPath, 'utf8')) +
-        '# User include\n\tpath = user-config\n'
-    )
-    state.settings = { ...state.settings, manageExternalApplications: false }
-    await manager.synchronize()
-    assert.equal(await git(['config', 'user.name']), 'User include')
-    assert.ok(!(await readFile(globalPath, 'utf8')).includes(managedFile))
-    await assert.rejects(lstat(join(home, managedDirectory)), {
-      code: 'ENOENT',
+  for (const trailingNewline of [true, false]) {
+    it(`updates and removes a CRLF managed include ${
+      trailingNewline ? 'with' : 'without'
+    } a trailing newline`, async t => {
+      const { manager, state, home, globalPath, createManager, git, initial } =
+        await setup(t)
+      const original =
+        '# Caf\u00e9\r\n' +
+        (await readFile(globalPath, 'utf8')).replace(/\n/g, '\r\n')
+      await writeFile(globalPath, original)
+      await manager.synchronize()
+      const installed = (await readFile(globalPath, 'utf8'))
+        .replace(/\r?\n/g, '\r\n')
+        .replace(/\r\n$/, trailingNewline ? '\r\n' : '')
+      await writeFile(globalPath, installed)
+      state.repositories = [assigned(initial.path, 1, 'bob')]
+      await createManager().synchronize()
+      assert.equal(await git(['config', 'user.name']), bob.name)
+      assert.equal(await readFile(globalPath, 'utf8'), installed)
+      const later = trailingNewline
+        ? '# User edit\r\n[user]\r\n\tname = Later choice\r\n'
+        : ''
+      await writeFile(globalPath, installed + later)
+      state.settings = { ...state.settings, manageExternalApplications: false }
+      await createManager().synchronize()
+      assert.equal(await readFile(globalPath, 'utf8'), original + later)
+      assert.equal(
+        await git(['config', 'user.name']),
+        trailingNewline ? 'Later choice' : 'Original'
+      )
+      await assert.rejects(lstat(join(home, managedDirectory)), {
+        code: 'ENOENT',
+      })
     })
-  })
+  }
+
+  for (const newline of ['\n', '\r\n']) {
+    it(`preserves user include paths appended to the managed include section with ${JSON.stringify(
+      newline
+    )} line endings`, async t => {
+      const { manager, state, home, globalPath, git } = await setup(t)
+      await manager.synchronize()
+      await writeFile(
+        join(home, 'user-config'),
+        '[user]\n\tname = User include\n'
+      )
+      await writeFile(
+        globalPath,
+        (
+          (await readFile(globalPath, 'utf8')) +
+          '# User include\n\tpath = user-config\n'
+        ).replace(/\n/g, newline)
+      )
+      state.settings = { ...state.settings, manageExternalApplications: false }
+      await manager.synchronize()
+      assert.equal(await git(['config', 'user.name']), 'User include')
+      assert.ok(!(await readFile(globalPath, 'utf8')).includes(managedFile))
+      await assert.rejects(lstat(join(home, managedDirectory)), {
+        code: 'ENOENT',
+      })
+      const remaining = await readFile(globalPath, 'utf8')
+      assert.ok(
+        remaining.endsWith(
+          `[include]${newline}# User include${newline}\tpath = user-config${newline}`
+        )
+      )
+    })
+  }
 
   it('removes the include but preserves an unexpected file and retries cleanup after it is moved', async t => {
     const { manager, state, home, globalPath, git } = await setup(t)
@@ -715,21 +763,24 @@ describe('external authorship', () => {
     assert.match(await readFile(globalPath, 'utf8'), /identities\.gitconfig/)
   })
 
-  it('preserves a modified include and its referenced files rather than guessing what to remove', async t => {
-    const { manager, state, home, globalPath } = await setup(t)
-    await manager.synchronize()
-    const modified = (await readFile(globalPath, 'utf8')).replace(
-      managedFile,
-      'user-config'
-    )
-    await writeFile(globalPath, modified)
-    const directory = join(home, managedDirectory)
-    const files = await readdir(directory)
-    state.settings = { ...state.settings, manageExternalApplications: false }
-    await assert.rejects(manager.synchronize(), /include was modified/)
-    assert.equal(await readFile(globalPath, 'utf8'), modified)
-    assert.deepEqual(await readdir(directory), files)
-  })
+  for (const newline of ['\n', '\r\n']) {
+    it(`preserves a modified include and its referenced files with ${JSON.stringify(
+      newline
+    )} line endings`, async t => {
+      const { manager, state, home, globalPath } = await setup(t)
+      await manager.synchronize()
+      const modified = (await readFile(globalPath, 'utf8'))
+        .replace(managedFile, 'user-config')
+        .replace(/\n/g, newline)
+      await writeFile(globalPath, modified)
+      const directory = join(home, managedDirectory)
+      const files = await readdir(directory)
+      state.settings = { ...state.settings, manageExternalApplications: false }
+      await assert.rejects(manager.synchronize(), /include was modified/)
+      assert.equal(await readFile(globalPath, 'utf8'), modified)
+      assert.deepEqual(await readdir(directory), files)
+    })
+  }
 
   it('cleans up when the global include or config was already removed externally', async t => {
     const { manager, state, home, globalPath } = await setup(t)

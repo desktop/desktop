@@ -244,6 +244,8 @@ Disabling external management or switching to Git mode first removes the marked
 global include, then deletes the entire managed directory, including old generated
 identity files. This reveals the user's current configuration without restoring
 stale backups or accessing repositories. Other global configuration is preserved.
+The marked include can use LF or CRLF line endings; converting the global file's
+line endings does not prevent synchronization or removal.
 If the include cannot be safely removed, Desktop leaves the referenced files intact.
 If unexpected files, symlinks, or directories are present in the managed directory,
 Desktop removes its include but preserves the directory and reports the cleanup
