@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { Account } from '../../src/models/account'
-import { Repository } from '../../src/models/repository'
+import {
+  Repository,
+  getRepositoryAccountIdentity,
+} from '../../src/models/repository'
 import { GitHubRepository } from '../../src/models/github-repository'
 import { Owner } from '../../src/models/owner'
 import {
@@ -53,6 +56,30 @@ describe('Repository account resolution', () => {
     assert.equal(
       getAccountForRepository([enterprise, bob, alice], repository('ALICE')),
       alice
+    )
+  })
+
+  it('resolves a local repository through its assigned account endpoint', async () => {
+    const local = new Repository(
+      '/test/local',
+      2,
+      null,
+      false,
+      null,
+      {},
+      false,
+      undefined,
+      undefined,
+      'alice',
+      enterprise.endpoint
+    )
+    assert.deepEqual(getRepositoryAccountIdentity(local), {
+      endpoint: enterprise.endpoint,
+      login: 'alice',
+    })
+    assert.equal(
+      getAccountForRepository([alice, enterprise], local),
+      enterprise
     )
   })
 
@@ -404,5 +431,65 @@ describe('Repository account persistence', () => {
     )
     assert.equal(updated.login, null)
     assert.equal((await store.getAll())[0].login, null)
+  })
+
+  it('persists and clears an account for a local repository', async t => {
+    const { db, store } = await setup()
+    t.after(async () => {
+      await setImmediate()
+      db.close()
+    })
+    const added = await store.addRepository('/local', undefined)
+    const assigned = await store.updateRepositoryAccount(
+      added,
+      'alice',
+      enterprise.endpoint
+    )
+    assert.equal(assigned.accountEndpoint, enterprise.endpoint)
+    const [persisted] = await store.getAll()
+    assert.deepEqual(getRepositoryAccountIdentity(persisted), {
+      endpoint: enterprise.endpoint,
+      login: 'alice',
+    })
+
+    await store.clearAccountAssignments(alice)
+    assert.equal((await store.getAll())[0].login, 'alice')
+    await store.clearAccountAssignments(enterprise)
+    const [cleared] = await store.getAll()
+    assert.equal(cleared.login, null)
+    assert.equal(cleared.accountEndpoint, null)
+  })
+
+  it('keeps a local assignment only for a GitHub repository on its host', async t => {
+    const { db, store, github } = await setup()
+    t.after(async () => {
+      await setImmediate()
+      db.close()
+    })
+    const sameHost = await store.updateRepositoryAccount(
+      await store.addRepository('/same', undefined),
+      'alice',
+      endpoint
+    )
+    const otherHost = await store.updateRepositoryAccount(
+      await store.addRepository('/other', undefined),
+      'alice',
+      enterprise.endpoint
+    )
+    const kept = await store.setGitHubRepository(sameHost, github)
+    assert.equal(kept.login, 'alice')
+    assert.equal(kept.accountEndpoint, null)
+    assert.deepEqual(getRepositoryAccountIdentity(kept), {
+      endpoint,
+      login: 'alice',
+    })
+
+    const cleared = await store.setGitHubRepository(otherHost, github)
+    assert.equal(cleared.login, null)
+    assert.equal(cleared.accountEndpoint, null)
+
+    const removed = await store.clearGitHubRepository(kept)
+    assert.equal(removed.login, null)
+    assert.equal(removed.accountEndpoint, null)
   })
 })

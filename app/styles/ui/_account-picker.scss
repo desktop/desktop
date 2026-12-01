@@ -40,6 +40,11 @@
         height: 32px;
       }
 
+      // Align "No account" with the logins next to the avatars
+      &.no-account .info {
+        margin-left: calc(32px + var(--spacing));
+      }
+
       .icon {
         margin-left: var(--spacing-half);
         margin-right: var(--spacing);

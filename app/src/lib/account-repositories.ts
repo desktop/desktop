@@ -11,6 +11,11 @@ export interface IRepositoryAccountChange {
   readonly repository: Repository
   /** The login to assign, or null to clear the assignment. */
   readonly login: string | null
+  /**
+   * The endpoint of the account to assign. Required to assign an account to a
+   * repository without a GitHub repository, and ignored otherwise.
+   */
+  readonly endpoint?: string
 }
 
 /**

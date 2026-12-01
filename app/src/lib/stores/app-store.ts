@@ -9627,10 +9627,19 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.signInStore.beginSignInForAccount(endpoint, login, resultCallback)
   }
 
-  /** This shouldn't be called directly. See 'Dispatcher'. */
+  /**
+   * Assign an account to a repository, or clear its assignment.
+   *
+   * @param endpoint The endpoint of the account to assign. Required when
+   *                 assigning an account to a repository without a GitHub
+   *                 repository, and ignored otherwise.
+   *
+   * This shouldn't be called directly. See 'Dispatcher'.
+   */
   public async _updateRepositoryAccount(
     repository: Repository,
-    login: string | null
+    login: string | null,
+    endpoint?: string
   ): Promise<Repository> {
     const current = (await this.repositoriesStore.getAll()).find(
       r => r.id === repository.id
@@ -9644,20 +9653,20 @@ export class AppStore extends TypedBaseStore<IAppState> {
         'The repository changed while choosing its account. Please try again.'
       )
     }
-    const { gitHubRepository } = current
+    const accountEndpoint = current.gitHubRepository?.endpoint ?? endpoint
     if (
       login !== null &&
-      !this.accounts.some(
-        a =>
-          gitHubRepository !== null &&
-          isSameAccount(a, { endpoint: gitHubRepository.endpoint, login })
-      )
+      (accountEndpoint === undefined ||
+        !this.accounts.some(a =>
+          isSameAccount(a, { endpoint: accountEndpoint, login })
+        ))
     ) {
       throw new Error('The selected repository account is not signed in.')
     }
     const updated = await this.repositoriesStore.updateRepositoryAccount(
       current,
-      login
+      login,
+      accountEndpoint
     )
     this.adoptRepository(updated)
     this.setRepositories(await this.repositoriesStore.getAll())
@@ -10321,8 +10330,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // If we don't have a user association, it might be because we haven't yet
     // tried to associate the repository with a GitHub repository, or that
     // association is out of date. So try again before we bail on providing an
-    // authenticating user.
-    if (!account) {
+    // authenticating user. A repository without a GitHub repository may still
+    // have an assigned account, and may have gained a remote since.
+    if (!account || updatedRepository.gitHubRepository === null) {
       updatedRepository = await this.repositoryWithRefreshedGitHubRepository(
         repository
       )
