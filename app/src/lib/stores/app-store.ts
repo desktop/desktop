@@ -5594,6 +5594,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private adoptRepository(repository: Repository) {
     this.gitStoreCache.setRepository(repository)
 
+    if (
+      this.selectedRepository instanceof Repository &&
+      this.selectedRepository.id === repository.id
+    ) {
+      this.notificationsStore.selectRepository(repository)
+    }
+
     const key = getRepositoryStateKey(repository)
     const association = getRepositoryAssociation(repository)
     const previous = this.repositoryAssociations.get(key)
