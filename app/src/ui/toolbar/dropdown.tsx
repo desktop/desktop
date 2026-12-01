@@ -252,6 +252,7 @@ export class ToolbarDropdown extends React.Component<
   IToolbarDropdownState
 > {
   private innerButton = React.createRef<ToolbarButton>()
+  private dropdownArrowButton = React.createRef<ToolbarButton>()
   private rootDiv = React.createRef<HTMLDivElement>()
   private focusTrapOptions: FocusTrapOptions
 
@@ -299,6 +300,7 @@ export class ToolbarDropdown extends React.Component<
 
     return this.props.dropdownStyle === ToolbarDropdownStyle.MultiOption ? (
       <ToolbarButton
+        ref={this.dropdownArrowButton}
         className="toolbar-dropdown-arrow-button"
         onClick={this.onToggleDropdownClick}
         ariaExpanded={this.isOpen}
@@ -416,6 +418,13 @@ export class ToolbarDropdown extends React.Component<
     if (!event.defaultPrevented && this.isOpen && event.key === 'Escape') {
       event.preventDefault()
       this.props.onDropdownStateChanged('closed', 'keyboard')
+      window.requestAnimationFrame(() => {
+        if (this.props.dropdownStyle === ToolbarDropdownStyle.MultiOption) {
+          this.dropdownArrowButton.current?.focusButton()
+        } else {
+          this.focusButton()
+        }
+      })
     }
   }
 

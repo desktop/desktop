@@ -258,7 +258,19 @@ export async function git(
       globalThis as { __desktopE2EGitDelays?: Record<string, number> }
     ).__desktopE2EGitDelays
     if (delays) {
-      const subcmd = args.find(a => !a.startsWith('-')) ?? ''
+      let subcmd = ''
+      for (let i = 0; i < args.length; i++) {
+        const a = args[i]
+        if (a === '-c' || a === '-C' || a === '--git-dir' || a === '--work-tree') {
+          i++
+          continue
+        }
+        if (a.startsWith('-')) {
+          continue
+        }
+        subcmd = a
+        break
+      }
       const delayMs = delays[name] ?? delays[subcmd] ?? delays['*'] ?? 0
       if (delayMs > 0) {
         await new Promise(resolve => setTimeout(resolve, delayMs))
