@@ -5,6 +5,11 @@
     @include textboxish-disabled-styles;
   }
 
+  &:focus-within {
+    border-color: var(--focus-color);
+    box-shadow: 0 0 0 1px var(--text-field-focus-shadow-color);
+  }
+
   input {
     border: none;
     background: none;
