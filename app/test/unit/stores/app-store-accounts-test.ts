@@ -150,7 +150,9 @@ describe('AppStore repository accounts', () => {
     assert.fail(`No ${type} popup`)
   }
 
-  async function waitForRepositorySnapshot(repository: Repository) {
+  async function waitForRepositorySnapshot(
+    repository: Pick<Repository, 'id' | 'path' | 'login' | 'mainWorktreePath'>
+  ) {
     for (let attempts = 0; attempts < 100; attempts++) {
       const current = appStore['repositories'].find(r => r.id === repository.id)
       if (
@@ -618,13 +620,115 @@ describe('AppStore repository accounts', () => {
     const before = calls.length
     await appStore._updateRepositoryAccount(repository, 'bob')
     assert.ok(calls.length > before)
-    t.mock.method(appStore['externalAuthorship'], 'synchronize', async () => {
-      throw new Error('External config is locked')
-    })
-    await assert.rejects(
-      appStore._updateCommitIdentitySettings('git', []),
-      /External config is locked/
+  })
+
+  it('reports failed external synchronization without rejecting saved identity preferences or skipping author refresh', async t => {
+    const repository = await addRepository(
+      '/external-identity-failure',
+      'alice'
     )
+    await waitForRepositorySnapshot(repository)
+    const selected = appStore['selectedRepository']
+    appStore['selectedRepository'] = repository
+    t.after(() => {
+      appStore['selectedRepository'] = selected
+      stores.accountsStore.updateCommitIdentitySettings('git', [], false)
+    })
+    const error = new Error('External config is locked')
+    const errors: Error[] = []
+    const subscription = appStore.onDidError(error => errors.push(error))
+    t.after(() => subscription.dispose())
+    const logger = t.mock.method(log, 'error')
+    const refreshed = t.mock.method(
+      appStore,
+      '_refreshAuthor',
+      async (_repository: Repository) => {}
+    )
+    t.mock.method(appStore['externalAuthorship'], 'synchronize', async () => {
+      throw error
+    })
+
+    await appStore._updateCommitIdentitySettings(
+      'desktop',
+      [{ endpoint, login: 'alice', name: 'Updated Alice' }],
+      true
+    )
+
+    assert.equal(
+      stores.accountsStore.getCommitIdentitySettings().mode,
+      'desktop'
+    )
+    assert.equal(
+      appStore.getManagedCommitIdentityForPath(repository.path)?.name,
+      'Updated Alice'
+    )
+    assert.deepEqual(
+      refreshed.mock.calls.map(call => call.arguments),
+      [[repository]]
+    )
+    assert.deepEqual(errors, [error])
+    assert.equal(logger.mock.callCount(), 1)
+
+    await appStore._updateCommitEmail(repository, 'updated@example.com')
+    assert.equal(
+      appStore.getManagedCommitIdentityForPath(repository.path)?.email,
+      'updated@example.com'
+    )
+    assert.equal(refreshed.mock.callCount(), 2)
+    assert.deepEqual(errors, [error, error])
+  })
+
+  it('reports shared synchronization failures once and completes repository account reassignment', async t => {
+    const repository = await addRepository(
+      '/external-assignment-failure',
+      'alice'
+    )
+    await waitForRepositorySnapshot(repository)
+    const selected = appStore['selectedRepository']
+    appStore['selectedRepository'] = repository
+    appStore['externalAuthorshipReady'] = true
+    t.after(() => {
+      appStore['selectedRepository'] = selected
+      appStore['externalAuthorshipReady'] = false
+    })
+    const error = new Error('External config is locked')
+    let reject = (_error: Error) => {}
+    const synchronization = new Promise<void>((_resolve, fail) => {
+      reject = fail
+    })
+    const synchronize = t.mock.method(
+      appStore['externalAuthorship'],
+      'synchronize',
+      () => synchronization
+    )
+    const errors: Error[] = []
+    const subscription = appStore.onDidError(error => errors.push(error))
+    t.after(() => subscription.dispose())
+    t.mock.method(log, 'error')
+    const refreshed = t.mock.method(
+      appStore,
+      '_refreshAuthor',
+      async (_repository: Repository) => {}
+    )
+    const reassignment = appStore._updateRepositoryAccount(repository, 'bob')
+    await waitForRepositorySnapshot({ ...repository, login: 'bob' })
+    reject(error)
+    const updated = await reassignment
+    await setImmediate()
+
+    assert.equal(updated.login, 'bob')
+    assert.equal(
+      (await stores.repositoriesStore.getAll()).find(
+        r => r.id === repository.id
+      )?.login,
+      'bob'
+    )
+    assert.equal(appStore['selectedRepository']?.id, repository.id)
+    assert.ok(
+      refreshed.mock.calls.some(call => call.arguments[0].login === 'bob')
+    )
+    assert.ok(synchronize.mock.callCount() > 1)
+    assert.deepEqual(errors, [error])
   })
 
   it('does not synchronize external authorship when worktrees are refreshed or added', async t => {

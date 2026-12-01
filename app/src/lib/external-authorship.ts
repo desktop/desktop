@@ -10,6 +10,7 @@ import {
   unlink,
 } from 'fs/promises'
 import * as Path from 'path'
+import { z } from 'zod'
 import { Repository, getRepositoryAccountIdentity } from '../models/repository'
 import { getAccountKey } from '../models/account'
 import {
@@ -18,7 +19,7 @@ import {
 } from './managed-commit-identity'
 import { isErrnoException } from './errno-exception'
 import { git } from './git/core'
-import { getGlobalConfigPath } from './git/config'
+import { getGlobalConfigPathForIncludes } from './git/config'
 import { execFile } from './exec-file'
 import {
   acquireOwnedFileLock,
@@ -41,10 +42,18 @@ interface IRoute {
   readonly commonDir: string
 }
 
-interface IInstallation {
-  readonly globalPath: string
-  readonly routes: ReadonlyArray<IRoute>
-}
+const installationSchema = z.object({
+  globalPath: z.string().refine(Path.isAbsolute),
+  routes: z.array(
+    z.object({
+      id: z.number(),
+      path: z.string(),
+      commonDir: z.string().refine(Path.isAbsolute),
+    })
+  ),
+})
+
+type IInstallation = z.infer<typeof installationSchema>
 
 interface IExternalAuthorshipSnapshot {
   readonly settings: ICommitIdentitySettings
@@ -65,35 +74,11 @@ function readInstallation(
   if (saved == null) {
     return undefined
   }
-  const value: unknown = JSON.parse(saved)
-  if (!isInstallation(value)) {
+  const result = installationSchema.safeParse(JSON.parse(saved))
+  if (!result.success) {
     throw new Error('Unable to read the external authorship installation.')
   }
-  return value
-}
-
-function isInstallation(value: unknown): value is IInstallation {
-  return !(
-    typeof value !== 'object' ||
-    value === null ||
-    !('globalPath' in value) ||
-    typeof value.globalPath !== 'string' ||
-    !Path.isAbsolute(value.globalPath) ||
-    !('routes' in value) ||
-    !Array.isArray(value.routes) ||
-    !value.routes.every(
-      (r: unknown) =>
-        typeof r === 'object' &&
-        r !== null &&
-        'id' in r &&
-        typeof r.id === 'number' &&
-        'path' in r &&
-        typeof r.path === 'string' &&
-        'commonDir' in r &&
-        typeof r.commonDir === 'string' &&
-        Path.isAbsolute(r.commonDir)
-    )
-  )
+  return result.data
 }
 
 function quote(value: string) {
@@ -197,8 +182,7 @@ async function ensureIdentityDirectory(path: string) {
         { windowsHide: true }
       )
     } catch (error) {
-      await rmdir(path)
-      throw error
+      log.warn('Unable to hide the external authorship directory', error)
     }
   }
   await writeOwnedFile(Path.join(path, '.owner'), '')
@@ -339,7 +323,9 @@ async function resolveDirectories(
     repository.path,
     'externalAuthorshipDirectories'
   )
-  // Line breaks in paths cannot be represented in our include conditions.
+  // Newlines in paths are exceedingly rare. Rejecting them lets us read both
+  // directories in one Git invocation rather than two, since rev-parse separates
+  // these paths with newlines. Revisit if rev-parse supports NUL-delimited output.
   const paths = /^([^\r\n]+)\r?\n([^\r\n]+)\r?\n$/.exec(result.stdout)
   if (
     paths === null ||
@@ -372,7 +358,7 @@ function condition(pattern: string, identityPath: string) {
 export function createExternalAuthorshipManager(
   storage: IInstallationStorage,
   snapshot: () => IExternalAuthorshipSnapshot,
-  locateGlobalConfig = getGlobalConfigPath
+  locateGlobalConfig = getGlobalConfigPathForIncludes
 ) {
   let queue = Promise.resolve()
   let pending: Promise<void> | undefined

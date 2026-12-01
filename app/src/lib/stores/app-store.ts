@@ -644,6 +644,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
       repositories: this.repositories,
     })
   )
+  private readonly externalAuthorshipUpdates = new WeakMap<
+    Promise<void>,
+    Promise<void>
+  >()
 
   private accounts: ReadonlyArray<Account> = new Array<Account>()
   private repositories: ReadonlyArray<Repository> = new Array<Repository>()
@@ -4837,11 +4841,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
       edits,
       manageExternalApplications
     )
-    await this.externalAuthorship.synchronize()
+    const synchronization = this.synchronizeExternalAuthorship()
     if (this.selectedRepository instanceof Repository) {
       await this._refreshAuthor(this.selectedRepository)
     }
     this.emitUpdate()
+    await synchronization
   }
 
   /** This shouldn't be called directly. See 'Dispatcher'. */
@@ -4856,7 +4861,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.accountsStore.updateCommitIdentitySettings('desktop', [
         { endpoint: identity.endpoint, login: identity.login, email },
       ])
-      await this.externalAuthorship.synchronize()
+      await this.synchronizeExternalAuthorship()
     }
     await this._refreshAuthor(repository)
   }
@@ -5663,10 +5668,23 @@ export class AppStore extends TypedBaseStore<IAppState> {
     if (!this.externalAuthorshipReady) {
       return
     }
-    void this.externalAuthorship.synchronize().catch(error => {
+    void this.synchronizeExternalAuthorship()
+  }
+
+  private synchronizeExternalAuthorship(): Promise<void> {
+    const update = this.externalAuthorship.synchronize()
+    const existing = this.externalAuthorshipUpdates.get(update)
+    if (existing !== undefined) {
+      return existing
+    }
+    // Background publications and explicit saves can share one reconciliation.
+    // Report its failure once, without rejecting an already-persisted edit.
+    const handled = update.catch(error => {
       log.error('Unable to synchronize external Git authorship', error)
       this.emitError(error)
     })
+    this.externalAuthorshipUpdates.set(update, handled)
+    return handled
   }
 
   /**
@@ -9686,12 +9704,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
     this.adoptRepository(updated)
     this.setRepositories(await this.repositoriesStore.getAll())
-    await this.externalAuthorship.synchronize()
+    const synchronization = this.synchronizeExternalAuthorship()
     this.updateRepositorySelectionAfterRepositoriesChanged()
     if (this.isSelectedRepository(updated)) {
       await this._refreshAuthor(updated)
     }
     this.emitUpdate()
+    await synchronization
     return updated
   }
 

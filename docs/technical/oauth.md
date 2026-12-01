@@ -186,10 +186,14 @@ the global Git configuration. The relative include points to
 whether it is the usual home-directory file, an XDG config, or Git's configured
 global path.
 Symlinked global configuration stays symlinked; relative paths resolve beside the
-logical config path, as they do in Git. All generated files, including the router,
+logical config path, as they do in Git. Desktop obtains candidate paths from
+`git var GIT_CONFIG_GLOBAL` and matches the file selected by Git's config editor,
+which otherwise returns the resolved symlink target. All generated files, including the router,
 its relative identity includes, and the `.owner` directory marker, stay inside
 that one `.github-desktop-identities` directory. The dot prefix hides it on POSIX;
-Desktop also sets the Hidden attribute when creating it on Windows. Subsequent updates
+Desktop also attempts to set the Hidden attribute when creating it on Windows;
+failures are logged without preventing external authorship from being configured.
+Subsequent updates
 do not re-hide a directory the user has chosen to unhide. Files are credential-free
 and have an ownership header. Desktop refuses to overwrite unrecognized files or
 directories at these locations.
@@ -240,7 +244,10 @@ If unexpected files, symlinks, or directories are present in the managed directo
 Desktop removes its include but preserves the directory and reports the cleanup
 failure instead of deleting unrecognized data.
 Lock conflicts, unrecognized files, and synchronization errors are surfaced
-rather than reported as success. Retry after resolving the error; the desired
+rather than reported as success. An external synchronization failure does not
+roll back saved account identities or assignments, skip author refreshes, or
+abort saving unrelated preferences. Callers sharing a reconciliation report its
+failure once. Retry after resolving the error; the desired
 preference and installation location are retained across restart. To deactivate
 manually, remove the marked global include block or empty the managed routing file.
 Do not delete referenced identity files while the routing file is active.
