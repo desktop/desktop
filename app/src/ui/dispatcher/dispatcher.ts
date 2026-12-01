@@ -928,16 +928,17 @@ export class Dispatcher {
       }
 
       const addedRepository = addedRepositories[0]
-      await this.selectRepository(addedRepository)
+      const selectedRepository =
+        (await this.selectRepository(addedRepository)) ?? addedRepository
 
-      if (isRepositoryWithForkedGitHubRepository(addedRepository)) {
+      if (isRepositoryWithForkedGitHubRepository(selectedRepository)) {
         this.showPopup({
           type: PopupType.ChooseForkSettings,
-          repository: addedRepository,
+          repository: selectedRepository,
         })
       }
 
-      return addedRepository
+      return selectedRepository
     })
   }
 
