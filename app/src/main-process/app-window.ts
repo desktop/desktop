@@ -471,7 +471,7 @@ export class AppWindow {
             this.window.webContents,
             'auto-updater-update-available'
           )
-          await new Promise(r => setTimeout(r, 400))
+          await new Promise(r => setTimeout(r, 2500))
           ipcWebContents.send(
             this.window.webContents,
             'auto-updater-update-downloaded'
