@@ -194,7 +194,10 @@ export class CommitMessageAvatar extends React.Component<
         break
 
       case 'disallowedEmail':
-        ariaLabel = 'Email address is disallowed. View warning.'
+        ariaLabel =
+          this.props.emailRuleFailures?.status === 'fail'
+            ? 'Email address is disallowed. View error.'
+            : 'Email address is disallowed. View warning.'
         break
     }
 

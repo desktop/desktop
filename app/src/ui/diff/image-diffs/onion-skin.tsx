@@ -35,6 +35,7 @@ export class OnionSkin extends React.Component<
           }}
           className="slider"
           type="range"
+          aria-label="Opacity"
           max={100}
           min={0}
           value={this.state.crossfade}

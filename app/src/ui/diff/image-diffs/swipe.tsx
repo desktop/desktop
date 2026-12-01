@@ -61,6 +61,7 @@ export class Swipe extends React.Component<
           }}
           className="slider"
           type="range"
+          aria-label="Swipe divider"
           max={100}
           min={0}
           value={this.state.percentage}
