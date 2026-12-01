@@ -2,11 +2,13 @@ import assert from 'node:assert/strict'
 import { describe, it, mock } from 'node:test'
 import type { TestContext } from 'node:test'
 import {
+  lstat,
   mkdir,
   readFile,
   readdir,
   rename,
   symlink,
+  unlink,
   writeFile,
 } from 'fs/promises'
 import { join } from 'path'
@@ -41,7 +43,7 @@ const alice = {
   emailOverridden: true,
 }
 const bob = { ...alice, login: 'bob', name: 'Bob', email: 'bob@example.com' }
-const managedDirectory = '.github-desktop'
+const managedDirectory = '.github-desktop-identities'
 const managedFile = `${managedDirectory}/identities.gitconfig`
 
 function assigned(
@@ -181,7 +183,7 @@ describe('external authorship', () => {
     )
     assert.match(
       await readFile(globalPath, 'utf8'),
-      /path = "\.github-desktop\/identities\.gitconfig"/
+      /path = "\.github-desktop-identities\/identities\.gitconfig"/
     )
     const directory = join(home, managedDirectory)
     const files = await readdir(directory)
@@ -292,6 +294,169 @@ describe('external authorship', () => {
     assert.equal(await git(['config', 'user.email']), 'original@example.com')
   })
 
+  it('removes its include and every generated identity on disable while preserving other global edits', async t => {
+    const { manager, state, home, globalPath, createManager, git } =
+      await setup(t)
+    const original = await readFile(globalPath)
+    await manager.synchronize()
+    state.settings = {
+      ...state.settings,
+      identities: [{ ...alice, name: 'Updated' }, bob],
+    }
+    await manager.synchronize()
+    const directory = join(home, managedDirectory)
+    assert.equal((await readdir(directory)).length, 5)
+    const later = Buffer.from('# User edit\n[user]\n\tname = Later choice\n')
+    await writeFile(
+      globalPath,
+      Buffer.concat([await readFile(globalPath), later])
+    )
+    state.settings = { ...state.settings, manageExternalApplications: false }
+    await createManager().synchronize()
+    assert.deepEqual(
+      await readFile(globalPath),
+      Buffer.concat([original, later])
+    )
+    await assert.rejects(lstat(directory), { code: 'ENOENT' })
+    assert.equal(await git(['config', 'user.name']), 'Later choice')
+    await writeFile(`${globalPath}.lock`, 'unrelated operation after uninstall')
+    await createManager().synchronize()
+    assert.equal(
+      await readFile(`${globalPath}.lock`, 'utf8'),
+      'unrelated operation after uninstall'
+    )
+    await unlink(`${globalPath}.lock`)
+    assert.deepEqual(await readdir(home), ['.gitconfig'])
+    state.settings = { ...state.settings, manageExternalApplications: true }
+    await createManager().synchronize()
+    assert.equal(await git(['config', 'user.name']), 'Updated')
+  })
+
+  it('does not delete any generated files until the global include has been removed', async t => {
+    const { manager, state, home, globalPath, git } = await setup(t)
+    await manager.synchronize()
+    const installed = await readFile(globalPath)
+    const directory = join(home, managedDirectory)
+    const files = await readdir(directory)
+    await writeFile(`${globalPath}.lock`, 'another process')
+    state.settings = { ...state.settings, manageExternalApplications: false }
+    await assert.rejects(manager.synchronize(), /EEXIST/)
+    assert.deepEqual(await readFile(globalPath), installed)
+    assert.deepEqual(await readdir(directory), files)
+    assert.equal(await git(['config', 'user.name']), alice.name)
+    assert.equal(
+      await readFile(`${globalPath}.lock`, 'utf8'),
+      'another process'
+    )
+    await unlink(`${globalPath}.lock`)
+    await manager.synchronize()
+    await assert.rejects(lstat(directory), { code: 'ENOENT' })
+  })
+
+  it('preserves user include paths appended to the managed include section', async t => {
+    const { manager, state, home, globalPath, git } = await setup(t)
+    await manager.synchronize()
+    await writeFile(
+      join(home, 'user-config'),
+      '[user]\n\tname = User include\n'
+    )
+    await writeFile(
+      globalPath,
+      (await readFile(globalPath, 'utf8')) +
+        '# User include\n\tpath = user-config\n'
+    )
+    state.settings = { ...state.settings, manageExternalApplications: false }
+    await manager.synchronize()
+    assert.equal(await git(['config', 'user.name']), 'User include')
+    assert.ok(!(await readFile(globalPath, 'utf8')).includes(managedFile))
+    await assert.rejects(lstat(join(home, managedDirectory)), {
+      code: 'ENOENT',
+    })
+  })
+
+  it('removes the include but preserves an unexpected file and retries cleanup after it is moved', async t => {
+    const { manager, state, home, globalPath, git } = await setup(t)
+    const original = await readFile(globalPath)
+    await manager.synchronize()
+    const directory = join(home, managedDirectory)
+    const files = await readdir(directory)
+    const userFile = join(directory, 'notes.txt')
+    await writeFile(userFile, 'preserve me')
+    state.settings = { ...state.settings, manageExternalApplications: false }
+    await assert.rejects(manager.synchronize(), /unrecognized file/)
+    assert.deepEqual(await readFile(globalPath), original)
+    assert.equal(await git(['config', 'user.name']), 'Original')
+    assert.equal(await readFile(userFile, 'utf8'), 'preserve me')
+    assert.deepEqual(
+      (await readdir(directory)).sort(),
+      [...files, 'notes.txt'].sort()
+    )
+    await rename(userFile, join(home, 'notes.txt'))
+    await manager.synchronize()
+    await assert.rejects(lstat(directory), { code: 'ENOENT' })
+  })
+
+  it('preserves a modified include and its referenced files rather than guessing what to remove', async t => {
+    const { manager, state, home, globalPath } = await setup(t)
+    await manager.synchronize()
+    const modified = (await readFile(globalPath, 'utf8')).replace(
+      managedFile,
+      'user-config'
+    )
+    await writeFile(globalPath, modified)
+    const directory = join(home, managedDirectory)
+    const files = await readdir(directory)
+    state.settings = { ...state.settings, manageExternalApplications: false }
+    await assert.rejects(manager.synchronize(), /include was modified/)
+    assert.equal(await readFile(globalPath, 'utf8'), modified)
+    assert.deepEqual(await readdir(directory), files)
+  })
+
+  it('cleans up when the global include or config was already removed externally', async t => {
+    const { manager, state, home, globalPath } = await setup(t)
+    const original = await readFile(globalPath)
+    await manager.synchronize()
+    await writeFile(globalPath, original)
+    state.settings = { ...state.settings, manageExternalApplications: false }
+    await manager.synchronize()
+    await assert.rejects(lstat(join(home, managedDirectory)), {
+      code: 'ENOENT',
+    })
+    state.settings = { ...state.settings, manageExternalApplications: true }
+    await manager.synchronize()
+    await unlink(globalPath)
+    state.settings = { ...state.settings, manageExternalApplications: false }
+    await manager.synchronize()
+    assert.deepEqual(await readdir(home), [])
+  })
+
+  it('uninstalls the previous global target before installing in a new location', async t => {
+    const { createExternalAuthorshipManager } = await import(
+      '../../src/lib/external-authorship'
+    )
+    const { manager, state, storage, home, globalPath } = await setup(t)
+    const original = await readFile(globalPath)
+    await manager.synchronize()
+    const nextHome = await createTempDirectory(t)
+    const nextGlobalPath = join(nextHome, '.gitconfig')
+    await writeFile(nextGlobalPath, original)
+    const nextManager = createExternalAuthorshipManager(
+      storage,
+      () => state,
+      async () => nextGlobalPath
+    )
+    await nextManager.synchronize()
+    assert.deepEqual(await readFile(globalPath), original)
+    await assert.rejects(lstat(join(home, managedDirectory)), {
+      code: 'ENOENT',
+    })
+    assert.ok((await readFile(nextGlobalPath, 'utf8')).includes(managedFile))
+    state.settings = { ...state.settings, manageExternalApplications: false }
+    await nextManager.synchronize()
+    assert.deepEqual(await readdir(nextHome), ['.gitconfig'])
+    assert.deepEqual(await readFile(nextGlobalPath), original)
+  })
+
   it('retains offline routing after restart but disables without accessing the repository', async t => {
     const { manager, state, createManager, home, initial, git } = await setup(t)
     await manager.synchronize()
@@ -381,6 +546,7 @@ describe('external authorship', () => {
       await readFile(`${globalPath}.lock`, 'utf8'),
       'another process'
     )
+    await unlink(`${globalPath}.lock`)
     state.settings = { ...state.settings, manageExternalApplications: false }
     await createManager().synchronize()
     assert.equal(await git(['config', 'user.name']), 'Original')
@@ -430,7 +596,8 @@ describe('external authorship', () => {
   })
 
   it('rejects generated-file symlinks and unowned identity directories', async t => {
-    const { manager, home, globalPath } = await setup(t)
+    const { manager, home, globalPath, state } = await setup(t)
+    const original = await readFile(globalPath)
     await manager.synchronize()
     const userFile = join(home, 'user-owned')
     await writeFile(userFile, 'original')
@@ -440,6 +607,11 @@ describe('external authorship', () => {
     await assert.rejects(manager.synchronize(), /regular configuration file/)
     assert.equal(await readFile(userFile, 'utf8'), 'original')
     assert.ok((await readFile(globalPath, 'utf8')).includes(managedFile))
+    state.settings = { ...state.settings, manageExternalApplications: false }
+    await assert.rejects(manager.synchronize(), /regular configuration file/)
+    assert.deepEqual(await readFile(globalPath), original)
+    assert.equal(await readFile(userFile, 'utf8'), 'original')
+    assert.ok((await lstat(router)).isSymbolicLink())
   })
 
   it('refuses to use an existing unowned directory', async t => {
@@ -457,7 +629,8 @@ describe('external authorship', () => {
   })
 
   it('preserves a symlinked global config and resolves its include from the logical directory', async t => {
-    const { manager, home, globalPath, git } = await setup(t)
+    const { manager, home, globalPath, git, state } = await setup(t)
+    const original = await readFile(globalPath)
     const physicalDirectory = join(home, 'dotfiles')
     await mkdir(physicalDirectory)
     const physical = join(physicalDirectory, 'config')
@@ -466,5 +639,12 @@ describe('external authorship', () => {
     await manager.synchronize()
     assert.equal(await git(['config', 'user.name']), alice.name)
     assert.ok((await readFile(physical, 'utf8')).includes(managedFile))
+    state.settings = { ...state.settings, manageExternalApplications: false }
+    await manager.synchronize()
+    assert.ok((await lstat(globalPath)).isSymbolicLink())
+    assert.deepEqual(await readFile(physical), original)
+    await assert.rejects(lstat(join(home, managedDirectory)), {
+      code: 'ENOENT',
+    })
   })
 })

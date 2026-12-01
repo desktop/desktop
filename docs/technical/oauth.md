@@ -182,13 +182,14 @@ returning to Desktop management reactivates the saved choice.
 
 When enabled, Desktop appends a marked include after the existing contents of
 the global Git configuration. The relative include points to
-`.github-desktop/identities.gitconfig` beside that global config, whether it is
-the usual home-directory file, an XDG config, or Git's configured global path.
+`.github-desktop-identities/identities.gitconfig` beside that global config,
+whether it is the usual home-directory file, an XDG config, or Git's configured
+global path.
 Symlinked global configuration stays symlinked; relative paths resolve beside the
 logical config path, as they do in Git. All generated files, including the router,
 its relative identity includes, and the `.owner` directory marker, stay inside
-that one `.github-desktop` directory. The dot prefix hides it on POSIX; Desktop
-also sets the Hidden attribute when creating it on Windows. Subsequent updates
+that one `.github-desktop-identities` directory. The dot prefix hides it on POSIX;
+Desktop also sets the Hidden attribute when creating it on Windows. Subsequent updates
 do not re-hide a directory the user has chosen to unhide. Files are credential-free
 and have an ownership header. Desktop refuses to overwrite unrecognized files or
 directories at these locations.
@@ -216,9 +217,14 @@ without known metadata must be located before management can be enabled for it.
 Synchronization requires Desktop to be running; it does not watch or rewrite
 configuration while closed.
 
-Disabling external management or switching to Git mode empties the router,
-revealing the user's current configuration without restoring stale backups or
-accessing repositories. The marked global include remains harmlessly installed.
+Disabling external management or switching to Git mode first removes the marked
+global include, then deletes the entire managed directory, including old generated
+identity files. This reveals the user's current configuration without restoring
+stale backups or accessing repositories. Other global configuration is preserved.
+If the include cannot be safely removed, Desktop leaves the referenced files intact.
+If unexpected files, symlinks, or directories are present in the managed directory,
+Desktop removes its include but preserves the directory and reports the cleanup
+failure instead of deleting unrecognized data.
 Lock conflicts, unrecognized files, and synchronization errors are surfaced
 rather than reported as success. Retry after resolving the error; the desired
 preference and installation location are retained across restart. To deactivate

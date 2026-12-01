@@ -7,6 +7,7 @@ import {
   realpath,
   rename,
   rmdir,
+  unlink,
 } from 'fs/promises'
 import * as Path from 'path'
 import { Repository, getRepositoryAccountIdentity } from '../models/repository'
@@ -24,7 +25,7 @@ import {
   releaseOwnedFileLock,
 } from './git/owned-file-lock'
 
-const directoryName = '.github-desktop'
+const directoryName = '.github-desktop-identities'
 const fileName = 'identities.gitconfig'
 const includePath = `${directoryName}/${fileName}`
 const header =
@@ -55,6 +56,7 @@ interface IExternalAuthorshipSnapshot {
 interface IInstallationStorage {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
+  removeItem(key: string): void
 }
 
 function readInstallation(
@@ -210,10 +212,18 @@ function includeBlock(path: string) {
   return `${beginInclude}\n[include]\n\tpath = ${quote(path)}\n${endInclude}`
 }
 
-async function installGlobalInclude(globalPath: string) {
+async function updateGlobalInclude(globalPath: string, enabled: boolean) {
   // Git resolves relative includes against the logical containing path, even
   // when the global config is a symlink. Preserve that symlink when writing.
-  const target = await realpath(globalPath)
+  let target: string
+  try {
+    target = await realpath(globalPath)
+  } catch (error) {
+    if (!enabled && isErrnoException(error) && error.code === 'ENOENT') {
+      return
+    }
+    throw error
+  }
   await replaceFile(
     target,
     previous => {
@@ -226,9 +236,29 @@ async function installGlobalInclude(globalPath: string) {
           !contents.includes(block)
         ) {
           throw new Error(
-            'The GitHub Desktop global config include was modified. Repair or remove its marked block before enabling external authorship.'
+            'The GitHub Desktop global config include was modified. Repair or remove its marked block before changing external authorship.'
           )
         }
+        if (enabled || previous === undefined) {
+          return previous ?? Buffer.alloc(0)
+        }
+        const start = previous.indexOf(block)
+        const end = start + Buffer.byteLength(block)
+        const suffix = previous.subarray(previous[end] === 0x0a ? end + 1 : end)
+        // Later user-added paths still need their containing include section.
+        const nextSetting = suffix
+          .toString('utf8')
+          .split(/\r?\n/)
+          .find(line => !/^\s*(?:[#;]|$)/.test(line))
+        const keepSection =
+          nextSetting !== undefined && !/^\s*\[/.test(nextSetting)
+        return Buffer.concat([
+          previous.subarray(0, start),
+          Buffer.from(keepSection ? '[include]\n' : ''),
+          suffix,
+        ])
+      }
+      if (!enabled) {
         return previous ?? Buffer.alloc(0)
       }
       return Buffer.concat([
@@ -244,7 +274,8 @@ async function installGlobalInclude(globalPath: string) {
   )
 }
 
-async function deactivateRouter(globalPath: string) {
+async function uninstallExternalAuthorship(globalPath: string) {
+  await updateGlobalInclude(globalPath, false)
   const directory = Path.join(Path.dirname(globalPath), directoryName)
   try {
     const stat = await lstat(directory)
@@ -263,9 +294,35 @@ async function deactivateRouter(globalPath: string) {
     }
     throw error
   }
-  if ((await optionalFile(Path.join(directory, fileName))) !== undefined) {
-    await writeOwnedFile(Path.join(directory, fileName), '')
+  const entries = await readdir(directory)
+  for (const entry of entries) {
+    const path = Path.join(directory, entry)
+    if (
+      entry !== '.owner' &&
+      entry !== fileName &&
+      !/^[a-f0-9]{64}\.gitconfig$/.test(entry)
+    ) {
+      throw new Error(
+        `GitHub Desktop will not delete an unrecognized file: ${path}`
+      )
+    }
+    const contents = await optionalFile(path)
+    if (
+      contents === undefined ||
+      !contents.toString('utf8').startsWith(header)
+    ) {
+      throw new Error(
+        `GitHub Desktop will not delete an unrecognized file: ${path}`
+      )
+    }
   }
+  for (const entry of entries) {
+    if (entry !== '.owner') {
+      await unlink(Path.join(directory, entry))
+    }
+  }
+  await unlink(Path.join(directory, '.owner'))
+  await rmdir(directory)
 }
 
 async function resolveRoute(
@@ -326,14 +383,15 @@ export function createExternalAuthorshipManager(
       settings.manageExternalApplications === true
     if (!enabled) {
       if (installation !== undefined) {
-        await deactivateRouter(installation.globalPath)
+        await uninstallExternalAuthorship(installation.globalPath)
+        storage.removeItem(stateKey)
       }
       return
     }
 
     const globalPath = Path.resolve(await locateGlobalConfig())
     if (installation !== undefined && installation.globalPath !== globalPath) {
-      await deactivateRouter(installation.globalPath)
+      await uninstallExternalAuthorship(installation.globalPath)
     }
     installation = {
       globalPath,
@@ -455,7 +513,7 @@ export function createExternalAuthorshipManager(
     // Content-addressed account files make publication of the router the one
     // activation point, even when several account identities change together.
     await writeOwnedFile(routerPath, contents)
-    await installGlobalInclude(globalPath)
+    await updateGlobalInclude(globalPath, true)
     storage.setItem(stateKey, JSON.stringify({ globalPath, routes }))
   }
 
