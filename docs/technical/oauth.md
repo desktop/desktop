@@ -182,12 +182,14 @@ returning to Desktop management reactivates the saved choice.
 
 When enabled, Desktop appends a marked include after the existing contents of
 the global Git configuration. The relative include points to
-`.gitconfig-desktop-managed-identities` beside that global config, whether it is
+`.github-desktop/identities.gitconfig` beside that global config, whether it is
 the usual home-directory file, an XDG config, or Git's configured global path.
 Symlinked global configuration stays symlinked; relative paths resolve beside the
-logical config path, as they do in Git. A sibling
-`.gitconfig-desktop-managed-identities.d` directory contains generated identity
-files referenced by the router's `includeIf` conditions. Files are credential-free
+logical config path, as they do in Git. All generated files, including the router,
+its relative identity includes, and the `.owner` directory marker, stay inside
+that one `.github-desktop` directory. The dot prefix hides it on POSIX; Desktop
+also sets the Hidden attribute when creating it on Windows. Subsequent updates
+do not re-hide a directory the user has chosen to unhide. Files are credential-free
 and have an ownership header. Desktop refuses to overwrite unrecognized files or
 directories at these locations.
 

@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { describe, it, mock } from 'node:test'
 import type { TestContext } from 'node:test'
-import { mkdir, readFile, rename, symlink, writeFile } from 'fs/promises'
+import {
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  symlink,
+  writeFile,
+} from 'fs/promises'
 import { join } from 'path'
 import { exec } from 'dugite'
-import { createExternalAuthorshipManager } from '../../src/lib/external-authorship'
 import type { ICommitIdentitySettings } from '../../src/lib/managed-commit-identity'
 import { Repository } from '../../src/models/repository'
 import { GitHubRepository } from '../../src/models/github-repository'
@@ -12,6 +18,18 @@ import { Owner } from '../../src/models/owner'
 import { createTempDirectory } from '../helpers/temp'
 import { InMemoryStore } from '../helpers/stores'
 import { setupEmptyRepository } from '../helpers/repositories'
+import { execFile } from '../../src/lib/exec-file'
+
+const executeFile = mock.fn(
+  async (
+    file: string,
+    args: ReadonlyArray<string>,
+    options: { windowsHide: boolean }
+  ) => execFile(file, args, options)
+)
+mock.module('../../src/lib/exec-file', {
+  namedExports: { execFile: executeFile },
+})
 
 const endpoint = 'https://api.github.com'
 const alice = {
@@ -23,7 +41,8 @@ const alice = {
   emailOverridden: true,
 }
 const bob = { ...alice, login: 'bob', name: 'Bob', email: 'bob@example.com' }
-const managedFile = '.gitconfig-desktop-managed-identities'
+const managedDirectory = '.github-desktop'
+const managedFile = `${managedDirectory}/identities.gitconfig`
 
 function assigned(
   path: string,
@@ -46,6 +65,9 @@ function assigned(
 }
 
 async function setup(t: TestContext) {
+  const { createExternalAuthorshipManager } = await import(
+    '../../src/lib/external-authorship'
+  )
   const home = await createTempDirectory(t)
   const initial = await setupEmptyRepository(t)
   const globalPath = join(home, '.gitconfig')
@@ -100,6 +122,9 @@ async function setup(t: TestContext) {
 
 describe('external authorship', () => {
   it('does not discover or create configuration until explicitly enabled', async () => {
+    const { createExternalAuthorshipManager } = await import(
+      '../../src/lib/external-authorship'
+    )
     let discoveries = 0
     const manager = createExternalAuthorshipManager(
       new InMemoryStore(),
@@ -145,6 +170,103 @@ describe('external authorship', () => {
       await git(['var', 'GIT_AUTHOR_IDENT']),
       /<explicit@example.com>/
     )
+  })
+
+  it('contains every generated file in one directory and resolves includes relative to it', async t => {
+    const { home, globalPath, manager, git } = await setup(t)
+    await manager.synchronize()
+    assert.deepEqual(
+      (await readdir(home)).sort(),
+      ['.gitconfig', managedDirectory].sort()
+    )
+    assert.match(
+      await readFile(globalPath, 'utf8'),
+      /path = "\.github-desktop\/identities\.gitconfig"/
+    )
+    const directory = join(home, managedDirectory)
+    const files = await readdir(directory)
+    assert.ok(files.includes('.owner'))
+    assert.ok(files.includes('identities.gitconfig'))
+    assert.equal(
+      files.filter(file => /^[a-f0-9]{64}\.gitconfig$/.test(file)).length,
+      2
+    )
+    const router = await readFile(join(home, managedFile), 'utf8')
+    assert.match(router, /path = "[a-f0-9]{64}\.gitconfig"/)
+    assert.equal(await git(['config', 'user.name']), alice.name)
+  })
+
+  it(
+    'hides a newly created directory on Windows without re-hiding it on later updates',
+    { skip: !__WIN32__ },
+    async t => {
+      const { home, manager } = await setup(t)
+      const directory = join(home, managedDirectory)
+      const attrib = join(
+        process.env.SystemRoot || 'C:\\Windows',
+        'System32',
+        'attrib.exe'
+      )
+      await manager.synchronize()
+      assert.match((await execFile(attrib, [directory])).stdout, /^.{0,12}H/)
+      await execFile(attrib, ['-H', directory])
+      await manager.synchronize()
+      assert.doesNotMatch(
+        (await execFile(attrib, [directory])).stdout,
+        /^.{0,12}H/
+      )
+    }
+  )
+
+  it('invokes the system attrib executable only when creating the Windows directory', async t => {
+    const { home, manager, state } = await setup(t)
+    state.repositories = []
+    const windows = __WIN32__
+    Object.assign(globalThis, { __WIN32__: true })
+    t.after(() => Object.assign(globalThis, { __WIN32__: windows }))
+    const calls: unknown[][] = []
+    executeFile.mock.mockImplementation(async (...args) => {
+      calls.push(args)
+      return { stdout: '', stderr: '' }
+    })
+    t.after(() => executeFile.mock.mockImplementation(execFile))
+    await manager.synchronize()
+    await manager.synchronize()
+    assert.deepEqual(calls, [
+      [
+        join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'attrib.exe'),
+        ['+H', join(home, managedDirectory)],
+        { windowsHide: true },
+      ],
+    ])
+  })
+
+  it('surfaces attribute failures without activating the include and permits a retry or disable', async t => {
+    const { home, globalPath, manager, state } = await setup(t)
+    const original = await readFile(globalPath)
+    state.repositories = []
+    const windows = __WIN32__
+    Object.assign(globalThis, { __WIN32__: true })
+    t.after(() => Object.assign(globalThis, { __WIN32__: windows }))
+    executeFile.mock.mockImplementation(async () => {
+      throw new Error('Unable to set Hidden attribute')
+    })
+    t.after(() => executeFile.mock.mockImplementation(execFile))
+    await assert.rejects(
+      manager.synchronize(),
+      /Unable to set Hidden attribute/
+    )
+    assert.deepEqual(await readFile(globalPath), original)
+    assert.deepEqual(await readdir(home), ['.gitconfig'])
+    state.settings = { ...state.settings, manageExternalApplications: false }
+    await manager.synchronize()
+    state.settings = { ...state.settings, manageExternalApplications: true }
+    executeFile.mock.mockImplementation(async () => ({
+      stdout: '',
+      stderr: '',
+    }))
+    await manager.synchronize()
+    assert.match(await readFile(globalPath, 'utf8'), /identities\.gitconfig/)
   })
 
   it('updates identities and assignments, suspends in Git mode, restores defaults, and remembers opt-in', async t => {
@@ -242,10 +364,13 @@ describe('external authorship', () => {
     const { manager, home, globalPath } = await setup(t)
     const original = await readFile(globalPath)
     const router = join(home, managedFile)
+    await manager.synchronize()
+    const installed = await readFile(globalPath)
     await writeFile(router, 'user-owned file')
     await assert.rejects(manager.synchronize(), /unrecognized file/)
     assert.equal(await readFile(router, 'utf8'), 'user-owned file')
-    assert.deepEqual(await readFile(globalPath), original)
+    assert.deepEqual(await readFile(globalPath), installed)
+    assert.ok(installed.subarray(0, original.length).equals(original))
   })
 
   it('fails safely on a global lock and can retry or disable after failure', async t => {
@@ -274,6 +399,9 @@ describe('external authorship', () => {
   })
 
   it('a queued disable cannot be overtaken by an older identity synchronization', async t => {
+    const { createExternalAuthorshipManager } = await import(
+      '../../src/lib/external-authorship'
+    )
     const { state, storage, globalPath, git } = await setup(t)
     let release = () => {}
     let entered = () => {}
@@ -303,12 +431,29 @@ describe('external authorship', () => {
 
   it('rejects generated-file symlinks and unowned identity directories', async t => {
     const { manager, home, globalPath } = await setup(t)
+    await manager.synchronize()
     const userFile = join(home, 'user-owned')
     await writeFile(userFile, 'original')
-    await symlink(userFile, join(home, managedFile))
+    const router = join(home, managedFile)
+    await rename(router, join(home, 'saved-router'))
+    await symlink(userFile, router)
     await assert.rejects(manager.synchronize(), /regular configuration file/)
     assert.equal(await readFile(userFile, 'utf8'), 'original')
-    assert.ok(!(await readFile(globalPath, 'utf8')).includes(managedFile))
+    assert.ok((await readFile(globalPath, 'utf8')).includes(managedFile))
+  })
+
+  it('refuses to use an existing unowned directory', async t => {
+    const { manager, home, globalPath } = await setup(t)
+    const original = await readFile(globalPath)
+    const directory = join(home, managedDirectory)
+    await mkdir(directory)
+    await writeFile(join(directory, 'user-file'), 'preserve me')
+    await assert.rejects(manager.synchronize(), /unrecognized directory/)
+    assert.equal(
+      await readFile(join(directory, 'user-file'), 'utf8'),
+      'preserve me'
+    )
+    assert.deepEqual(await readFile(globalPath), original)
   })
 
   it('preserves a symlinked global config and resolves its include from the logical directory', async t => {
