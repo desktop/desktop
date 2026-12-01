@@ -2450,7 +2450,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     // The selected repository could have changed while we were refreshing.
-    if (this.selectedRepository !== repository) {
+    if (
+      !(this.selectedRepository instanceof Repository) ||
+      this.selectedRepository.id !== repository.id
+    ) {
       return null
     }
 
@@ -5594,10 +5597,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private adoptRepository(repository: Repository) {
     this.gitStoreCache.setRepository(repository)
 
-    if (
+    const isSelected =
       this.selectedRepository instanceof Repository &&
       this.selectedRepository.id === repository.id
-    ) {
+
+    if (isSelected) {
+      this.selectedRepository = repository
       this.notificationsStore.selectRepository(repository)
     }
 
@@ -5607,7 +5612,21 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.repositoryAssociations.set(key, association)
     this.assistedCommits.context.abortUnauthorized()
 
-    if (previous === undefined || previous === association) {
+    if (previous === undefined) {
+      if (
+        isSelected &&
+        isRepositoryWithGitHubRepository(repository) &&
+        repository.login !== null
+      ) {
+        this._refreshPullRequests(repository)
+        this.updateBranchProtectionsFromAPI(repository)
+        this._refreshIssues(repository)
+        this.emitUpdate()
+      }
+      return
+    }
+
+    if (previous === association) {
       return
     }
 
@@ -5618,6 +5637,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
         isLoadingPullRequests: false,
       }))
       this.clearBranchProtectionState(repository)
+    }
+
+    if (
+      isSelected &&
+      isRepositoryWithGitHubRepository(repository) &&
+      repository.login !== null
+    ) {
+      this._refreshPullRequests(repository)
+      this.updateBranchProtectionsFromAPI(repository)
+      this._refreshIssues(repository)
+      this.emitUpdate()
     }
   }
 
@@ -10933,6 +10963,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return
     }
     await this.accountsStore.addAccount(account)
+    this.accounts = await this.accountsStore.getAll()
+    this.emitUpdate()
   }
 
   /** This shouldn't be called directly. See 'Dispatcher'. */
