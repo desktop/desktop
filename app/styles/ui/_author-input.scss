@@ -103,7 +103,8 @@
       }
     }
 
-    > button {
+    > button,
+    > .remove-button {
       -webkit-appearance: none;
       font-family: inherit;
       background: transparent;

@@ -151,14 +151,13 @@ export class AuthorHandle extends React.Component<IAuthorHandleProps> {
             symbol={author.state === 'error' ? octicons.stop : syncClockwise}
           />
         )}
-        <button
-          onClick={this.onRemoveClick}
-          tabIndex={-1}
-          disabled={this.props.readOnly}
-          aria-label={`Remove ${getDisplayTextForAuthor(author)}`}
+        <span
+          className="remove-button"
+          aria-hidden="true"
+          onClick={this.props.readOnly ? undefined : this.onRemoveClick}
         >
           <Octicon className="delete" symbol={octicons.x} />
-        </button>
+        </span>
       </div>
     )
   }
