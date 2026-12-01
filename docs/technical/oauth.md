@@ -209,12 +209,25 @@ does not move the include to defeat later global edits. Consequently external
 applications may intentionally use a different identity from Desktop, whose own
 author/committer environment variables continue to work independently.
 
-Desktop synchronizes the generated routing when identities or assignments change,
-profiles refresh, and repositories are added, removed or relocated. Refreshing or
-changing the worktree list does not trigger synchronization. Retained identities
-continue working after sign-out. Cached metadata
+Desktop synchronizes routing when the ordered list of repository paths and
+assigned accounts changes, including additions, removals, relocations and
+reordering. Pending requests are coalesced and unrelated account or repository
+updates do no configuration I/O. Refreshing or changing the worktree list does
+not trigger synchronization.
+
+Git resolves each repository's Git directory and common directory once per path
+during a Desktop session. These paths are assumed stable until the repository
+path changes; Desktop resolves them again after restart. Persisted common-directory
 paths preserve routing for tracked repositories marked unavailable; a repository
 without known metadata must be located before management can be enabled for it.
+Retained identities continue working after sign-out.
+
+Identity filenames are derived from the account endpoint and login, not its name
+or email. Editing an identity or refreshing its effective profile fields replaces
+only that account's file, without resolving Git directories, rebuilding routing
+or editing the global include. Each identity file is replaced atomically, but
+edits to multiple accounts take effect independently rather than as one transaction.
+Failed writes can be retried; unchanged identities are left alone.
 Synchronization requires Desktop to be running; it does not watch or rewrite
 configuration while closed.
 

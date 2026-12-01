@@ -21,6 +21,18 @@ import { createTempDirectory } from '../helpers/temp'
 import { InMemoryStore } from '../helpers/stores'
 import { setupEmptyRepository } from '../helpers/repositories'
 import { execFile } from '../../src/lib/exec-file'
+import * as gitCore from '../../src/lib/git/core'
+
+const executeGit = mock.fn(gitCore.git)
+mock.module('../../src/lib/git/core', {
+  namedExports: { ...gitCore, git: executeGit },
+})
+
+function directoryLookups() {
+  return executeGit.mock.calls.filter(call =>
+    call.arguments[2].startsWith('externalAuthorship')
+  ).length
+}
 
 const executeFile = mock.fn(
   async (
@@ -89,12 +101,9 @@ async function setup(t: TestContext) {
     repositories: [assigned(initial.path)],
   }
   const storage = new InMemoryStore()
+  const locateGlobalConfig = mock.fn(async () => globalPath)
   const createManager = () =>
-    createExternalAuthorshipManager(
-      storage,
-      () => state,
-      async () => globalPath
-    )
+    createExternalAuthorshipManager(storage, () => state, locateGlobalConfig)
   const manager = createManager()
   const git = async (args: string[], path = initial.path) => {
     const result = await exec(args, path, {
@@ -119,6 +128,7 @@ async function setup(t: TestContext) {
     createManager,
     git,
     initial,
+    locateGlobalConfig,
   }
 }
 
@@ -196,6 +206,200 @@ describe('external authorship', () => {
     const router = await readFile(join(home, managedFile), 'utf8')
     assert.match(router, /path = "[a-f0-9]{64}\.gitconfig"/)
     assert.equal(await git(['config', 'user.name']), alice.name)
+  })
+
+  it('ignores unchanged routing and effective identities without accessing configuration', async t => {
+    const { manager, home, globalPath, state, locateGlobalConfig } =
+      await setup(t)
+    await manager.synchronize()
+    const lookups = directoryLookups()
+    await writeFile(`${globalPath}.lock`, 'busy')
+    const directory = join(home, managedDirectory)
+    for (const file of await readdir(directory)) {
+      await writeFile(join(directory, `${file}.lock`), 'busy')
+    }
+    state.repositories = [assigned(state.repositories[0].path, 99)]
+    state.settings = {
+      ...state.settings,
+      identities: [...state.settings.identities].reverse().map(identity => ({
+        ...identity,
+        nameOverridden: !identity.nameOverridden,
+      })),
+    }
+    await manager.synchronize()
+    assert.equal(directoryLookups(), lookups)
+    assert.equal(locateGlobalConfig.mock.callCount(), 1)
+  })
+
+  it('updates only the changed stable identity file without resolving Git directories or touching routing', async t => {
+    const { manager, home, globalPath, state, git, locateGlobalConfig } =
+      await setup(t)
+    await manager.synchronize()
+    const directory = join(home, managedDirectory)
+    const before = await readdir(directory)
+    const router = await readFile(join(home, managedFile))
+    const lookups = directoryLookups()
+    const identityFiles = before.filter(file =>
+      /^[a-f0-9]{64}\.gitconfig$/.test(file)
+    )
+    const aliceFile = identityFiles.find(file => router.includes(file))
+    assert.ok(aliceFile)
+    const bobFile = identityFiles.find(file => file !== aliceFile)
+    assert.ok(bobFile)
+    await writeFile(`${globalPath}.lock`, 'busy')
+    await writeFile(join(home, `${managedFile}.lock`), 'busy')
+    await writeFile(join(directory, `${bobFile}.lock`), 'busy')
+    state.settings = {
+      ...state.settings,
+      identities: [{ ...alice, name: 'Updated Alice' }, bob],
+    }
+    await manager.synchronize()
+    assert.equal(await git(['config', 'user.name']), 'Updated Alice')
+    assert.match(
+      await readFile(join(directory, aliceFile), 'utf8'),
+      /Updated Alice/
+    )
+    assert.deepEqual(await readFile(join(home, managedFile)), router)
+    assert.equal(directoryLookups(), lookups)
+    assert.equal(locateGlobalConfig.mock.callCount(), 1)
+    assert.deepEqual(
+      (await readdir(directory)).filter(file => !file.endsWith('.lock')).sort(),
+      before.sort()
+    )
+  })
+
+  it('looks up directories only for new paths, not reassignment, reordering, or removal', async t => {
+    const { manager, state, home, initial, git } = await setup(t)
+    await manager.synchronize()
+    const lookups = directoryLookups()
+    const second = await setupEmptyRepository(t)
+    state.repositories = [
+      assigned(initial.path),
+      assigned(second.path, 2, 'bob'),
+    ]
+    await manager.synchronize()
+    assert.equal(directoryLookups(), lookups + 1)
+    state.repositories = [
+      assigned(second.path, 2),
+      assigned(initial.path, 1, 'bob'),
+    ]
+    await manager.synchronize()
+    assert.equal(directoryLookups(), lookups + 1)
+    assert.equal(await git(['config', 'user.name']), bob.name)
+    const moved = join(home, 'moved')
+    await rename(initial.path, moved)
+    await mkdir(initial.path)
+    state.repositories = [assigned(second.path, 2), assigned(moved, 1, 'bob')]
+    await manager.synchronize()
+    assert.equal(directoryLookups(), lookups + 2)
+    assert.equal(await git(['config', 'user.name'], moved), bob.name)
+    state.repositories = [state.repositories[1]]
+    await manager.synchronize()
+    assert.equal(directoryLookups(), lookups + 2)
+    assert.equal(await git(['config', 'user.name'], second.path), 'Original')
+  })
+
+  it('retries failed identity writes without rebuilding routing or marking the identity synchronized', async t => {
+    const { manager, state, home, globalPath, git } = await setup(t)
+    await manager.synchronize()
+    const router = await readFile(join(home, managedFile), 'utf8')
+    const identityFile = router.match(/path = "([a-f0-9]{64}\.gitconfig)"/)?.[1]
+    assert.ok(identityFile)
+    const lockPath = join(home, managedDirectory, `${identityFile}.lock`)
+    await writeFile(lockPath, 'busy')
+    state.settings = {
+      ...state.settings,
+      identities: [{ ...alice, name: 'Retry' }, bob],
+    }
+    await assert.rejects(manager.synchronize(), /EEXIST/)
+    assert.equal(await git(['config', 'user.name']), alice.name)
+    await unlink(lockPath)
+    await writeFile(`${globalPath}.lock`, 'unrelated global edit')
+    await manager.synchronize()
+    assert.equal(await git(['config', 'user.name']), 'Retry')
+  })
+
+  it('coalesces requests into one pending reconciliation and reads its latest snapshot', async t => {
+    const { createExternalAuthorshipManager } = await import(
+      '../../src/lib/external-authorship'
+    )
+    const { storage, state, globalPath, git } = await setup(t)
+    let entered = () => {}
+    let release = () => {}
+    const started = new Promise<void>(resolve => {
+      entered = resolve
+    })
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const snapshot = mock.fn(() => state)
+    const manager = createExternalAuthorshipManager(
+      storage,
+      snapshot,
+      async () => {
+        entered()
+        await gate
+        return globalPath
+      }
+    )
+    const first = manager.synchronize()
+    await started
+    const pending = Array.from({ length: 10 }, () => manager.synchronize())
+    state.settings = {
+      ...state.settings,
+      identities: [{ ...alice, name: 'Latest' }, bob],
+    }
+    release()
+    await Promise.all([first, ...pending])
+    assert.equal(snapshot.mock.callCount(), 2)
+    assert.equal(await git(['config', 'user.name']), 'Latest')
+  })
+
+  it('can revert a partially published identity edit after a later account file fails', async t => {
+    const { manager, state, home, git } = await setup(t)
+    await manager.synchronize()
+    const directory = join(home, managedDirectory)
+    const files = (await readdir(directory)).filter(file =>
+      /^[a-f0-9]{64}\.gitconfig$/.test(file)
+    )
+    const bobFile = (
+      await Promise.all(
+        files.map(async file => ({
+          file,
+          contents: await readFile(join(directory, file), 'utf8'),
+        }))
+      )
+    ).find(({ contents }) => contents.includes('bob@example.com'))?.file
+    assert.ok(bobFile)
+    const lockPath = join(directory, `${bobFile}.lock`)
+    await writeFile(lockPath, 'busy')
+    state.settings = {
+      ...state.settings,
+      identities: [
+        { ...alice, name: 'Partial Alice' },
+        { ...bob, name: 'Partial Bob' },
+      ],
+    }
+    await assert.rejects(manager.synchronize(), /EEXIST/)
+    assert.equal(await git(['config', 'user.name']), 'Partial Alice')
+    state.settings = { ...state.settings, identities: [alice, bob] }
+    await manager.synchronize()
+    assert.equal(await git(['config', 'user.name']), alice.name)
+  })
+
+  it('rediscovers Git directories after restart and retries failed discovery', async t => {
+    const { manager, createManager, state, home, git } = await setup(t)
+    await manager.synchronize()
+    const lookups = directoryLookups()
+    await createManager().synchronize()
+    assert.equal(directoryLookups(), lookups + 1)
+    const path = join(home, 'new')
+    await mkdir(path)
+    state.repositories = [assigned(path)]
+    await assert.rejects(manager.synchronize(), /not a git repository/)
+    await git(['init'], path)
+    await manager.synchronize()
+    assert.equal(await git(['config', 'user.name'], path), alice.name)
   })
 
   it(
@@ -284,13 +488,14 @@ describe('external authorship', () => {
     await manager.synchronize()
     assert.equal(await git(['config', 'user.name']), bob.name)
     state.settings = { ...state.settings, mode: 'git' }
-    await createManager().synchronize()
+    const restarted = createManager()
+    await restarted.synchronize()
     assert.equal(await git(['config', 'user.name']), 'Original')
     state.settings = { ...state.settings, mode: 'desktop' }
-    await manager.synchronize()
+    await restarted.synchronize()
     assert.equal(await git(['config', 'user.name']), bob.name)
     state.settings = { ...state.settings, manageExternalApplications: false }
-    await manager.synchronize()
+    await restarted.synchronize()
     assert.equal(await git(['config', 'user.email']), 'original@example.com')
   })
 
@@ -305,7 +510,7 @@ describe('external authorship', () => {
     }
     await manager.synchronize()
     const directory = join(home, managedDirectory)
-    assert.equal((await readdir(directory)).length, 5)
+    assert.equal((await readdir(directory)).length, 4)
     const later = Buffer.from('# User edit\n[user]\n\tname = Later choice\n')
     await writeFile(
       globalPath,
@@ -537,13 +742,13 @@ describe('external authorship', () => {
   })
 
   it('rejects unowned file collisions and preserves other processes locks', async t => {
-    const { manager, home, globalPath } = await setup(t)
+    const { manager, createManager, home, globalPath } = await setup(t)
     const original = await readFile(globalPath)
     const router = join(home, managedFile)
     await manager.synchronize()
     const installed = await readFile(globalPath)
     await writeFile(router, 'user-owned file')
-    await assert.rejects(manager.synchronize(), /unrecognized file/)
+    await assert.rejects(createManager().synchronize(), /unrecognized file/)
     assert.equal(await readFile(router, 'utf8'), 'user-owned file')
     assert.deepEqual(await readFile(globalPath), installed)
     assert.ok(installed.subarray(0, original.length).equals(original))
@@ -607,7 +812,7 @@ describe('external authorship', () => {
   })
 
   it('rejects generated-file symlinks and unowned identity directories', async t => {
-    const { manager, home, globalPath, state } = await setup(t)
+    const { manager, createManager, home, globalPath, state } = await setup(t)
     const original = await readFile(globalPath)
     await manager.synchronize()
     const userFile = join(home, 'user-owned')
@@ -615,7 +820,10 @@ describe('external authorship', () => {
     const router = join(home, managedFile)
     await rename(router, join(home, 'saved-router'))
     await symlink(userFile, router)
-    await assert.rejects(manager.synchronize(), /regular configuration file/)
+    await assert.rejects(
+      createManager().synchronize(),
+      /regular configuration file/
+    )
     assert.equal(await readFile(userFile, 'utf8'), 'original')
     assert.ok((await readFile(globalPath, 'utf8')).includes(managedFile))
     state.settings = { ...state.settings, manageExternalApplications: false }

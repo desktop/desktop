@@ -11,7 +11,7 @@ import {
 } from 'fs/promises'
 import * as Path from 'path'
 import { Repository, getRepositoryAccountIdentity } from '../models/repository'
-import { isSameAccount } from '../models/account'
+import { getAccountKey } from '../models/account'
 import {
   ICommitIdentitySettings,
   isValidManagedCommitIdentity,
@@ -321,27 +321,38 @@ async function uninstallExternalAuthorship(globalPath: string) {
   await rmdir(directory)
 }
 
-async function resolveRoute(
-  repository: Repository,
-  previous: IRoute | undefined
-): Promise<IRoute> {
-  if (repository.missing) {
-    if (previous === undefined) {
-      throw new Error(
-        `Locate '${repository.name}' before enabling external authorship for it.`
-      )
-    }
-    return { ...previous, id: repository.id, path: repository.path }
-  }
-  const common = await git(
-    ['rev-parse', '--path-format=absolute', '--git-common-dir'],
+interface IGitDirectories {
+  readonly gitDir: string
+  readonly commonDir: string
+}
+
+async function resolveDirectories(
+  repository: Repository
+): Promise<IGitDirectories> {
+  const result = await git(
+    [
+      'rev-parse',
+      '--path-format=absolute',
+      '--absolute-git-dir',
+      '--git-common-dir',
+    ],
     repository.path,
-    'externalAuthorshipCommonDirectory'
+    'externalAuthorshipDirectories'
   )
+  // Line breaks in paths cannot be represented in our include conditions.
+  const paths = /^([^\r\n]+)\r?\n([^\r\n]+)\r?\n$/.exec(result.stdout)
+  if (
+    paths === null ||
+    !Path.isAbsolute(paths[1]) ||
+    !Path.isAbsolute(paths[2])
+  ) {
+    throw new Error(
+      `Unable to read Git directories for '${repository.name}'. External authorship paths must be absolute and cannot contain line breaks.`
+    )
+  }
   return {
-    id: repository.id,
-    path: repository.path,
-    commonDir: Path.normalize(common.stdout.replace(/\r?\n$/, '')),
+    gitDir: Path.normalize(paths[1]),
+    commonDir: Path.normalize(paths[2]),
   }
 }
 
@@ -354,7 +365,7 @@ function condition(pattern: string, identityPath: string) {
 /**
  * Synchronize an opt-in global Git overlay, preserving repository-local overrides.
  *
- * Each queued operation reads the latest snapshot when it starts. Installation
+ * Pending requests share a reconciliation of the latest snapshot. Installation
  * paths are saved before publishing the include so a failed save can be retried,
  * or disabled after a restart without needing access to any repository.
  */
@@ -364,14 +375,25 @@ export function createExternalAuthorshipManager(
   locateGlobalConfig = getGlobalConfigPath
 ) {
   let queue = Promise.resolve()
+  let pending: Promise<void> | undefined
+  const directories = new Map<string, IGitDirectories>()
+  let synchronized:
+    | {
+        readonly routingKey: string
+        readonly globalPath: string
+        readonly identities: ReadonlyMap<string, string>
+      }
+    | undefined
 
   const synchronize = async () => {
     const { settings, repositories } = snapshot()
-    let installation = readInstallation(storage)
     const enabled =
       settings.mode === 'desktop' &&
       settings.manageExternalApplications === true
     if (!enabled) {
+      // Failed uninstalls must not leave the in-memory no-op check enabled.
+      synchronized = undefined
+      const installation = readInstallation(storage)
       if (installation !== undefined) {
         await uninstallExternalAuthorship(installation.globalPath)
         storage.removeItem(stateKey)
@@ -379,29 +401,7 @@ export function createExternalAuthorshipManager(
       return
     }
 
-    const globalPath = Path.resolve(await locateGlobalConfig())
-    if (installation !== undefined && installation.globalPath !== globalPath) {
-      await uninstallExternalAuthorship(installation.globalPath)
-    }
-    installation = {
-      globalPath,
-      routes: installation?.routes ?? [],
-    }
-    storage.setItem(stateKey, JSON.stringify(installation))
-    const directory = Path.join(Path.dirname(globalPath), directoryName)
-    await ensureIdentityDirectory(directory)
-    const routerPath = Path.join(directory, fileName)
-    // Validate ownership before publishing account files or editing the global config.
-    const previousRouter = await optionalFile(routerPath)
-    if (
-      previousRouter !== undefined &&
-      !previousRouter.toString('utf8').startsWith(header)
-    ) {
-      throw new Error(
-        `GitHub Desktop will not overwrite an unrecognized file: ${routerPath}`
-      )
-    }
-    const identityFiles = new Map<string, string>()
+    const identities = new Map<string, string>()
     for (const identity of settings.identities) {
       if (!isValidManagedCommitIdentity(identity)) {
         throw new Error(
@@ -411,39 +411,108 @@ export function createExternalAuthorshipManager(
       const contents = `[user]\n\tname = ${quote(
         identity.name
       )}\n\temail = ${quote(identity.email)}\n`
-      const key = createHash('sha256').update(contents).digest('hex')
-      const relativePath = `${key}.gitconfig`
-      await writeOwnedFile(Path.join(directory, relativePath), contents)
-      identityFiles.set(
-        JSON.stringify([
-          identity.endpoint.toLowerCase(),
-          identity.login.toLowerCase(),
-        ]),
-        relativePath
-      )
+      identities.set(getAccountKey(identity), contents)
     }
-    const routes: IRoute[] = []
-    let contents = ''
-    for (const repository of repositories) {
+    const inputs = repositories.map(repository => {
       const account = getRepositoryAccountIdentity(repository)
-      if (account === null) {
-        continue
-      }
-      const previous = installation.routes.find(r => r.id === repository.id)
-      const route = await resolveRoute(repository, previous)
-      routes.push(route)
-      const identity = settings.identities.find(i => isSameAccount(i, account))
-      if (identity === undefined) {
+      const accountKey = account === null ? null : getAccountKey(account)
+      if (account !== null && !identities.has(getAccountKey(account))) {
         throw new Error(
           `Sign in to @${account.login} once to initialize its managed commit identity.`
         )
       }
-      const identityFile = identityFiles.get(
-        JSON.stringify([
-          identity.endpoint.toLowerCase(),
-          identity.login.toLowerCase(),
-        ])
+      return { repository, accountKey }
+    })
+    const routingKey = JSON.stringify(
+      inputs.map(({ repository, accountKey }) => [repository.path, accountKey])
+    )
+    const routingChanged = synchronized?.routingKey !== routingKey
+    const identitiesChanged =
+      synchronized?.identities.size !== identities.size ||
+      [...identities].some(
+        ([key, contents]) => synchronized?.identities.get(key) !== contents
       )
+    if (!routingChanged && !identitiesChanged) {
+      return
+    }
+
+    let installation = readInstallation(storage)
+    const globalPath =
+      !routingChanged && synchronized !== undefined
+        ? synchronized.globalPath
+        : Path.resolve(await locateGlobalConfig())
+    if (installation !== undefined && installation.globalPath !== globalPath) {
+      // If cleanup fails, the next request must retry the full installation.
+      synchronized = undefined
+      await uninstallExternalAuthorship(installation.globalPath)
+      installation = undefined
+    }
+    const directory = Path.join(Path.dirname(globalPath), directoryName)
+    const routerPath = Path.join(directory, fileName)
+    if (routingChanged) {
+      storage.setItem(
+        stateKey,
+        JSON.stringify({ globalPath, routes: installation?.routes ?? [] })
+      )
+    }
+    await ensureIdentityDirectory(directory)
+    if (routingChanged) {
+      // Validate ownership before publishing account files or editing global config.
+      const previousRouter = await optionalFile(routerPath)
+      if (
+        previousRouter !== undefined &&
+        !previousRouter.toString('utf8').startsWith(header)
+      ) {
+        throw new Error(
+          `GitHub Desktop will not overwrite an unrecognized file: ${routerPath}`
+        )
+      }
+    }
+    const identityFiles = new Map<string, string>()
+    for (const [key, contents] of identities) {
+      const relativePath = `${createHash('sha256')
+        .update(key)
+        .digest('hex')}.gitconfig`
+      if (routingChanged || synchronized?.identities.get(key) !== contents) {
+        await writeOwnedFile(Path.join(directory, relativePath), contents)
+        if (synchronized !== undefined) {
+          synchronized = {
+            ...synchronized,
+            identities: new Map(synchronized.identities).set(key, contents),
+          }
+        }
+      }
+      identityFiles.set(key, relativePath)
+    }
+    if (!routingChanged) {
+      synchronized = { routingKey, globalPath, identities }
+      return
+    }
+
+    const routes: IRoute[] = []
+    const previousDirectories = new Map(
+      installation?.routes.map(route => [route.path, route.commonDir])
+    )
+    let contents = ''
+    for (const { repository, accountKey } of inputs) {
+      if (accountKey === null) {
+        continue
+      }
+      let metadata = directories.get(repository.path)
+      if (metadata === undefined && !repository.missing) {
+        metadata = await resolveDirectories(repository)
+        directories.set(repository.path, metadata)
+      }
+      const commonDir =
+        metadata?.commonDir ?? previousDirectories.get(repository.path)
+      if (commonDir === undefined) {
+        throw new Error(
+          `Locate '${repository.name}' before enabling external authorship for it.`
+        )
+      }
+      const route = { id: repository.id, path: repository.path, commonDir }
+      routes.push(route)
+      const identityFile = identityFiles.get(accountKey)
       if (identityFile === undefined) {
         throw new Error('Unable to find the generated managed identity file.')
       }
@@ -454,17 +523,31 @@ export function createExternalAuthorshipManager(
       )
     }
 
-    // Content-addressed account files make publication of the router the one
-    // activation point, even when several account identities change together.
+    synchronized = undefined
     await writeOwnedFile(routerPath, contents)
     await updateGlobalInclude(globalPath, true)
     storage.setItem(stateKey, JSON.stringify({ globalPath, routes }))
+    synchronized = { routingKey, globalPath, identities }
+    const paths = new Set(repositories.map(repository => repository.path))
+    for (const path of directories.keys()) {
+      if (!paths.has(path)) {
+        directories.delete(path)
+      }
+    }
   }
 
   return {
-    /** Queue reconciliation; the caller must present failures to the user. */
+    /** Coalesce pending reconciliation; the caller must present failures. */
     synchronize() {
-      const next = queue.then(synchronize, synchronize)
+      if (pending !== undefined) {
+        return pending
+      }
+      const run = () => {
+        pending = undefined
+        return synchronize()
+      }
+      const next = queue.then(run, run)
+      pending = next
       queue = next
       return next
     },
