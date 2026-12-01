@@ -716,6 +716,50 @@ describe('external authorship', () => {
     assert.equal(await git(['config', 'user.name'], moved), 'Original')
   })
 
+  for (const emptyDirectory of [false, true]) {
+    it(`uses saved routing for an unavailable repository with missing=false and directory present=${emptyDirectory}`, async t => {
+      const { manager, state, createManager, home, initial, storage, git } =
+        await setup(t)
+      await manager.synchronize()
+      const originalRoutes = JSON.parse(
+        storage.getItem('external-authorship-installation') ?? '{}'
+      ).routes
+      const moved = join(home, 'offline-repository')
+      await rename(initial.path, moved)
+      if (emptyDirectory) {
+        await mkdir(initial.path)
+      }
+      const other = await setupEmptyRepository(t)
+      state.repositories = [
+        assigned(initial.path),
+        assigned(other.path, 2, 'bob'),
+      ]
+      const warning = t.mock.method(log, 'warn')
+      const restarted = createManager()
+      await restarted.synchronize()
+      assert.equal(await git(['config', 'user.name'], other.path), bob.name)
+      assert.deepEqual(
+        JSON.parse(storage.getItem('external-authorship-installation') ?? '{}')
+          .routes[0],
+        originalRoutes[0]
+      )
+      assert.equal(warning.mock.callCount(), 1)
+      await restarted.synchronize()
+      assert.equal(warning.mock.callCount(), 1)
+      state.settings = { ...state.settings, manageExternalApplications: false }
+      await restarted.synchronize()
+      assert.equal(await git(['config', 'user.name'], other.path), 'Original')
+      await mkdir(initial.path, { recursive: true })
+    })
+  }
+
+  it('surfaces unrelated Git failures rather than silently using saved routing', async t => {
+    const { manager, createManager, initial } = await setup(t)
+    await manager.synchronize()
+    await writeFile(join(initial.path, '.git', 'config'), '[invalid')
+    await assert.rejects(createManager().synchronize(), /bad config line/)
+  })
+
   it('removes routes on unassignment and removal without restoring stale global values', async t => {
     const { manager, state, globalPath, git } = await setup(t)
     await manager.synchronize()

@@ -11,6 +11,7 @@ import {
 } from 'fs/promises'
 import * as Path from 'path'
 import { z } from 'zod'
+import { GitError as DugiteError } from 'dugite'
 import { Repository, getRepositoryAccountIdentity } from '../models/repository'
 import { getAccountKey } from '../models/account'
 import {
@@ -18,7 +19,7 @@ import {
   isValidManagedCommitIdentity,
 } from './managed-commit-identity'
 import { isErrnoException } from './errno-exception'
-import { git } from './git/core'
+import { git, isGitError } from './git/core'
 import { getGlobalConfigPathForIncludes } from './git/config'
 import { execFile } from './exec-file'
 import {
@@ -484,13 +485,28 @@ export function createExternalAuthorshipManager(
       if (accountKey === null) {
         continue
       }
+      const previousCommonDir = previousDirectories.get(repository.path)
       let metadata = directories.get(repository.path)
       if (metadata === undefined && !repository.missing) {
-        metadata = await resolveDirectories(repository)
-        directories.set(repository.path, metadata)
+        try {
+          metadata = await resolveDirectories(repository)
+          directories.set(repository.path, metadata)
+        } catch (error) {
+          const cause = error instanceof Error ? error.cause : undefined
+          const unavailable =
+            isGitError(error, DugiteError.NotAGitRepository) ||
+            (isErrnoException(cause) &&
+              (cause.code === 'ENOENT' || cause.code === 'ENOTDIR'))
+          if (previousCommonDir === undefined || !unavailable) {
+            throw error
+          }
+          log.warn(
+            `Using saved external authorship routing for unavailable repository '${repository.name}'`,
+            error
+          )
+        }
       }
-      const commonDir =
-        metadata?.commonDir ?? previousDirectories.get(repository.path)
+      const commonDir = metadata?.commonDir ?? previousCommonDir
       if (commonDir === undefined) {
         throw new Error(
           `Locate '${repository.name}' before enabling external authorship for it.`

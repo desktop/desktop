@@ -222,7 +222,10 @@ not trigger synchronization.
 Git resolves each repository's Git directory and common directory once per path
 during a Desktop session. These paths are assumed stable until the repository
 path changes; Desktop resolves them again after restart. Persisted common-directory
-paths preserve routing for tracked repositories marked unavailable; a repository
+paths preserve routing for unavailable tracked repositories, even if Desktop has
+not yet marked their checkout missing. If Git cannot find a checkout or its
+repository metadata, Desktop logs a warning and uses its saved common directory;
+other Git errors still surface. A repository
 without known metadata must be located before management can be enabled for it.
 Retained identities continue working after sign-out.
 
