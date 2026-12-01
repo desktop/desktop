@@ -16,15 +16,14 @@ const defaultChangelogURL =
   'https://central.github.com/deployments/desktop/desktop/changelog.json'
 
 function getChangelogURL() {
-  if (process.env.DESKTOP_E2E_CHANGELOG_URL !== undefined) {
-    return process.env.DESKTOP_E2E_CHANGELOG_URL
+  const changelogURL = process.env.DESKTOP_E2E_CHANGELOG_URL?.trim()
+  if (changelogURL !== undefined && changelogURL.length > 0) {
+    return changelogURL
   }
 
-  if (process.env.DESKTOP_E2E_UPDATES_URL !== undefined) {
-    return new URL(
-      '/changelog.json',
-      process.env.DESKTOP_E2E_UPDATES_URL
-    ).toString()
+  const updatesURL = process.env.DESKTOP_E2E_UPDATES_URL?.trim()
+  if (updatesURL !== undefined && updatesURL.length > 0) {
+    return new URL('/changelog.json', updatesURL).toString()
   }
 
   return defaultChangelogURL

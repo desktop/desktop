@@ -91,17 +91,17 @@ export function getReleaseSummary(
 export async function getChangeLog(
   limit?: number
 ): Promise<ReadonlyArray<ReleaseMetadata> | null> {
-  const changelogURL = new URL(__CHANGELOG_URL__)
-
-  if (__RELEASE_CHANNEL__ === 'beta' || __RELEASE_CHANNEL__ === 'test') {
-    changelogURL.searchParams.set('env', __RELEASE_CHANNEL__)
-  }
-
-  if (limit !== undefined) {
-    changelogURL.searchParams.set('limit', limit.toString())
-  }
-
   try {
+    const changelogURL = new URL(__CHANGELOG_URL__)
+
+    if (__RELEASE_CHANNEL__ === 'beta' || __RELEASE_CHANNEL__ === 'test') {
+      changelogURL.searchParams.set('env', __RELEASE_CHANNEL__)
+    }
+
+    if (limit !== undefined) {
+      changelogURL.searchParams.set('limit', limit.toString())
+    }
+
     const response = await fetch(changelogURL.toString(), {
       headers: { 'user-agent': getUserAgent() },
     })

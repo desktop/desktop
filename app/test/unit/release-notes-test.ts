@@ -173,6 +173,26 @@ describe('release-notes', () => {
       assert.equal(result, null)
     })
 
+    it('returns null when changelog URL is invalid', async () => {
+      const originalURL = __CHANGELOG_URL__
+      Object.defineProperty(globalThis, '__CHANGELOG_URL__', {
+        value: '',
+        configurable: true,
+        writable: true,
+      })
+
+      try {
+        const result = await getChangeLog()
+        assert.equal(result, null)
+      } finally {
+        Object.defineProperty(globalThis, '__CHANGELOG_URL__', {
+          value: originalURL,
+          configurable: true,
+          writable: true,
+        })
+      }
+    })
+
     it('returns parsed releases on HTTP 200', async t => {
       const releases = [
         {
