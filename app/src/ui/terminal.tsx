@@ -51,10 +51,10 @@ export class Terminal extends React.Component<TerminalProps> {
     })
 
     this.terminal.attachCustomKeyEventHandler((key: KeyboardEvent) => {
-      if (key.key === 'Tab') {
-        // We don't want to handle tab key events in the terminal as it
-        // breaks tab navigation in the app. The terminal is read only and
-        // doesn't support tab input, so we can safely ignore it.
+      if (key.key === 'Tab' || key.key === 'Escape') {
+        // We don't want to handle tab or escape key events in the terminal as it
+        // breaks tab navigation and dialog dismissal in the app. The terminal is
+        // read only and doesn't support keyboard input, so we can safely ignore them.
         return false
       }
       return true

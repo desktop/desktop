@@ -255,6 +255,7 @@ export class ToolbarDropdown extends React.Component<
   private dropdownArrowButton = React.createRef<ToolbarButton>()
   private rootDiv = React.createRef<HTMLDivElement>()
   private focusTrapOptions: FocusTrapOptions
+  private restoreFocusOnClose = false
 
   public constructor(props: IToolbarDropdownProps) {
     super(props)
@@ -363,8 +364,21 @@ export class ToolbarDropdown extends React.Component<
     this.updateClientRectIfNecessary()
   }
 
-  public componentDidUpdate() {
+  public componentDidUpdate(prevProps: IToolbarDropdownProps) {
     this.updateClientRectIfNecessary()
+
+    if (
+      prevProps.dropdownState === 'open' &&
+      this.props.dropdownState === 'closed' &&
+      this.restoreFocusOnClose
+    ) {
+      this.restoreFocusOnClose = false
+      if (this.props.dropdownStyle === ToolbarDropdownStyle.MultiOption) {
+        this.dropdownArrowButton.current?.focusButton()
+      } else {
+        this.focusButton()
+      }
+    }
   }
 
   private handleOverlayClick = () => {
@@ -417,14 +431,8 @@ export class ToolbarDropdown extends React.Component<
   private onFoldoutKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (!event.defaultPrevented && this.isOpen && event.key === 'Escape') {
       event.preventDefault()
+      this.restoreFocusOnClose = true
       this.props.onDropdownStateChanged('closed', 'keyboard')
-      window.requestAnimationFrame(() => {
-        if (this.props.dropdownStyle === ToolbarDropdownStyle.MultiOption) {
-          this.dropdownArrowButton.current?.focusButton()
-        } else {
-          this.focusButton()
-        }
-      })
     }
   }
 
