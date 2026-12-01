@@ -274,9 +274,14 @@ export class MergeCallToActionWithConflicts extends React.Component<
       )
     }
 
+    const verb =
+      this.state.selectedOperation === MultiCommitOperationKind.Squash
+        ? 'squash and merge'
+        : 'merge'
+
     return (
       <div className="merge-message">
-        This will merge
+        {`This will ${verb}`}
         <strong>{` ${this.commitCount} ${pluralized}`}</strong>
         {` from `}
         <strong>{branch.name}</strong>
