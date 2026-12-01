@@ -5501,6 +5501,23 @@ export class AppStore extends TypedBaseStore<IAppState> {
         )
       }
     }
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      repository.login === null &&
+      remote !== null &&
+      this.accounts.length > 0
+    ) {
+      const e2eMatch = matchGitHubRepository(this.accounts, remote.url)
+      if (e2eMatch !== null) {
+        const ghRepo = await repoStore.upsertGitHubRepositoryFromMatch(e2eMatch)
+        repository = await this.setRefreshedGitHubRepository(
+          repository,
+          ghRepo,
+          e2eMatch.account.login
+        )
+      }
+    }
     const match = await this.matchGitHubRepository(repository)
 
     // TODO: We currently never clear GitHub repository associations (see
@@ -9508,7 +9525,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
       if (this.selectedRepository instanceof Repository) {
         this.startPullRequestUpdater(this.selectedRepository)
         // if we're in the tutorial and we don't have an editor yet, check for one!
-        if (this.currentOnboardingTutorialStep === TutorialStep.PickEditor) {
+        if (
+          this.currentOnboardingTutorialStep === TutorialStep.PickEditor ||
+          (__E2E__ &&
+            process.env.DESKTOP_E2E === '1' &&
+            this.resolvedExternalEditor === null)
+        ) {
           await this._resolveCurrentEditor()
         }
       }
@@ -10971,6 +10993,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
     await this.accountsStore.addAccount(account)
     this.accounts = await this.accountsStore.getAll()
     this.emitUpdate()
+    if (
+      this.selectedRepository instanceof Repository &&
+      this.selectedRepository.login === null
+    ) {
+      void this.repositoryWithRefreshedGitHubRepository(this.selectedRepository)
+    }
   }
 
   /** This shouldn't be called directly. See 'Dispatcher'. */
