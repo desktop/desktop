@@ -253,6 +253,19 @@ export async function git(
   name: string,
   options?: IGitExecutionOptions
 ): Promise<IGitResult> {
+  if (__E2E__ && process.env.DESKTOP_E2E === '1') {
+    const delays = (
+      globalThis as { __desktopE2EGitDelays?: Record<string, number> }
+    ).__desktopE2EGitDelays
+    if (delays) {
+      const subcmd = args.find(a => !a.startsWith('-')) ?? ''
+      const delayMs = delays[name] ?? delays[subcmd] ?? delays['*'] ?? 0
+      if (delayMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, delayMs))
+      }
+    }
+  }
+
   const defaultOptions: IGitExecutionOptions = {
     successExitCodes: new Set([0]),
     expectedErrors: new Set(),
