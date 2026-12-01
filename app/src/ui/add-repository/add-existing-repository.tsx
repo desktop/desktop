@@ -83,6 +83,9 @@ export class AddExistingRepository extends React.Component<
 
   private async updatePath(path: string) {
     this.setState({ path })
+    if (this.state.showNonGitRepositoryWarning) {
+      await this.validatePath(path)
+    }
   }
 
   private async validatePath(path: string): Promise<boolean> {
