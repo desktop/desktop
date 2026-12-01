@@ -112,14 +112,18 @@ export class CompareBranchListItem extends React.Component<
     const icon = isCurrentBranch ? octicons.check : octicons.gitBranch
 
     const aheadBehindElement = aheadBehind ? (
-      <div className="branch-commit-counter">
-        <span className="branch-commit-counter-item">
-          {formatNumber(aheadBehind.behind)}
+      <div className="branch-commit-counter" aria-hidden="true">
+        <span
+          className="branch-commit-counter-item"
+          data-count={formatNumber(aheadBehind.behind)}
+        >
           <Octicon className="icon" symbol={octicons.arrowDown} />
         </span>
 
-        <span className="branch-commit-counter-item">
-          {formatNumber(aheadBehind.ahead)}
+        <span
+          className="branch-commit-counter-item"
+          data-count={formatNumber(aheadBehind.ahead)}
+        >
           <Octicon className="icon" symbol={octicons.arrowUp} />
         </span>
       </div>

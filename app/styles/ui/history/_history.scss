@@ -90,6 +90,10 @@
       display: flex;
       align-items: center;
 
+      &::before {
+        content: attr(data-count);
+      }
+
       &:first-child {
         margin-right: var(--spacing-half);
       }

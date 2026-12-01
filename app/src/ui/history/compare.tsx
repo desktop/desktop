@@ -128,17 +128,50 @@ export class CompareSidebar extends React.Component<
   }
 
   public componentDidUpdate(prevProps: ICompareSidebarProps) {
-    const { showBranchList } = this.props.compareState
+    const { showBranchList, formState } = this.props.compareState
 
-    if (showBranchList === prevProps.compareState.showBranchList) {
+    if (showBranchList !== prevProps.compareState.showBranchList) {
+      if (this.textbox !== null) {
+        if (showBranchList) {
+          this.textbox.focus()
+        } else {
+          this.textbox.blur()
+        }
+      }
+      if (!showBranchList) {
+        window.requestAnimationFrame(() => {
+          if (
+            document.activeElement === document.body ||
+            document.activeElement === null
+          ) {
+            const tab = document.querySelector<HTMLElement>(
+              '#compare-view [role="tab"][aria-selected="true"], #compare-view [role="tab"]'
+            )
+            if (tab) {
+              tab.focus()
+            } else {
+              this.focusHistory()
+            }
+          }
+        })
+      }
       return
     }
 
-    if (this.textbox !== null) {
-      if (showBranchList) {
-        this.textbox.focus()
-      } else if (!showBranchList) {
-        this.textbox.blur()
+    if (
+      formState.kind === HistoryTabMode.Compare &&
+      prevProps.compareState.formState.kind !== HistoryTabMode.Compare &&
+      !showBranchList &&
+      (document.activeElement === document.body ||
+        document.activeElement === null)
+    ) {
+      const tab = document.querySelector<HTMLElement>(
+        '#compare-view [role="tab"][aria-selected="true"], #compare-view [role="tab"]'
+      )
+      if (tab) {
+        tab.focus()
+      } else {
+        this.focusHistory()
       }
     }
   }
