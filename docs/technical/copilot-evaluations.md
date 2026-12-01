@@ -134,22 +134,39 @@ itself does not silently substitute models or retry bad answers.
 
 ## Private workflow execution
 
-Evaluation workflows run only in the private `desktop/copilot-evals` repository.
-This public repository has no evaluation or dispatch workflow. It owns only the
-production feature and typed adapter; benchmark data and run results are not
-stored in its Actions logs, summaries, artifacts, or PR comments.
+Evaluation runs, logs, summaries, model answers, scores, and report artifacts
+stay in the private `desktop/copilot-evals` repository. This public repository
+owns the production feature, its typed adapter, and a thin GitHub Actions
+dispatcher workflow (`.github/workflows/copilot-evals.yml`) with
+`permissions: {}`. Benchmark data and evaluation diagnostics are never written
+to this repository's Actions logs, summaries, artifacts, or PR comments.
 
-Automatic development evaluations use a GitHub App webhook relay owned by the
-private evaluator. The relay verifies signed `desktop/desktop` push events for
-`refs/heads/development` and sends a `desktop-development-push` repository
-dispatch to `desktop/copilot-evals`, carrying only the exact pushed SHA and
-delivery provenance. The private workflow accepts that automatic path only from
-the configured relay App and refuses to run in a public repository.
+`.github/workflows/copilot-evals.yml` triggers two repository-dispatch paths into
+`desktop/copilot-evals`, using repository secrets `COPILOT_EVALS_APP_ID` and
+`COPILOT_EVALS_APP_PRIVATE_KEY` to mint short-lived GitHub App installation
+tokens scoped strictly to `desktop/copilot-evals`:
 
-GitHub Actions has no native cross-repository push subscription. The relay must
-be deployed behind HTTPS and configured with its webhook secret, narrowly scoped
-App installation, and persistent delivery state before automatic runs work.
-Deployment and credentials are separate owner setup, not provisioned by this
-repository. Manual evaluations remain available in the private repository.
-See its README for relay setup, environments, duplicate-delivery handling, and
-failure recovery. Reports and detailed diagnostics remain private.
+- **`dispatch-pr`** (`pull_request` `opened`, `synchronize`, `reopened`): runs
+  only for same-repository pull requests
+  (`github.event.pull_request.head.repo.full_name == 'desktop/desktop'`),
+  blocking fork PRs from accessing App secrets or triggering runs. It sends a
+  `desktop-pr-eval` dispatch with a generated delivery UUID, PR number, and
+  immutable `headSha` / `baseSha`.
+- **`dispatch-development`** (`push` to `refs/heads/development`, excluding
+  deletions): sends a `desktop-development-push` dispatch with a generated
+  delivery UUID and the pushed `before` / `after` SHAs.
+
+The private `desktop/copilot-evals` workflow verifies GitHub's authenticated App
+bot sender (`COPILOT_EVALS_RELAY_LOGIN`), private repository identity, same-repo
+PR origin, and exact immutable SHA resolution before checking out Desktop code
+or supplying inference credentials. For `desktop-pr-eval`, it reports only a
+non-required `Copilot evaluations` Check Run on `desktop/desktop` containing the
+verdict and a link to the private Actions run. PR evaluations require
+`desktop/copilot-evals` `main` to have `desktop-pr-eval` receiver support
+deployed first; otherwise dispatches are accepted without starting a PR check.
+
+The hosted HTTPS webhook relay in `desktop/copilot-evals` is optional and not
+active when this Actions dispatcher workflow is used. Manual evaluations remain
+available in the private repository. See `desktop/copilot-evals`'s README for
+receiver setup, environments, and failure recovery. Reports and detailed
+diagnostics remain private.
