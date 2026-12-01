@@ -273,6 +273,12 @@ export class Dialog extends React.Component<DialogProps, IDialogState> {
    */
   private lastFocusedElement: HTMLElement | null = null
 
+  /**
+   * The element that had focus before this dialog opened so focus can be
+   * restored when the dialog unmounts rather than falling back to document.body.
+   */
+  private triggerElement: HTMLElement | null = null
+
   private disableClickDismissalTimeoutId: number | null = null
   private disableClickDismissal = false
 
@@ -390,6 +396,13 @@ export class Dialog extends React.Component<DialogProps, IDialogState> {
   }
 
   public componentDidMount() {
+    if (
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body &&
+      !this.dialogElement?.contains(document.activeElement)
+    ) {
+      this.triggerElement = document.activeElement
+    }
     sendDialogDidOpen()
     this.checkIsTopMostDialog(this.context.isTopMost)
   }
@@ -669,6 +682,27 @@ export class Dialog extends React.Component<DialogProps, IDialogState> {
     }
 
     this.checkIsTopMostDialog(false)
+
+    const trigger = this.triggerElement
+    this.triggerElement = null
+    window.requestAnimationFrame(() => {
+      if (document.querySelector('dialog[open]') !== null) {
+        return
+      }
+      if (
+        document.activeElement === null ||
+        document.activeElement === document.body
+      ) {
+        if (trigger !== null && trigger.isConnected) {
+          trigger.focus()
+        } else {
+          const fallback = document.querySelector<HTMLElement>(
+            '#desktop-app-toolbar button:not([disabled])'
+          )
+          fallback?.focus()
+        }
+      }
+    })
   }
 
   public componentDidUpdate(prevProps: DialogProps) {
