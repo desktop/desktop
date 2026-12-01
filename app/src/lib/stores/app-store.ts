@@ -2537,8 +2537,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   private startPullRequestUpdater(repository: Repository) {
     // We don't want to run the pull request updater when the app is in
-    // the background.
-    if (this.appIsFocused && isRepositoryWithGitHubRepository(repository)) {
+    // the background (except in E2E runs where parallel headless windows
+    // cannot all hold OS focus simultaneously).
+    const isFocusedOrE2E =
+      this.appIsFocused || (__E2E__ && process.env.DESKTOP_E2E === '1')
+    if (isFocusedOrE2E && isRepositoryWithGitHubRepository(repository)) {
       const account = getAccountForRepository(this.accounts, repository)
       if (account !== null) {
         return this.pullRequestCoordinator.startPullRequestUpdater(
@@ -9510,7 +9513,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
       }
     } else {
       this.repositoryIndicatorUpdater.pause()
-      this.stopPullRequestUpdater()
+      if (!(__E2E__ && process.env.DESKTOP_E2E === '1')) {
+        this.stopPullRequestUpdater()
+      }
     }
   }
 
