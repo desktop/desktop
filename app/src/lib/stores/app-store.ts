@@ -5668,11 +5668,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
     if (!this.externalAuthorshipReady) {
       return
     }
-    void this.synchronizeExternalAuthorship()
+    void this.synchronizeExternalAuthorship({ retry: false })
   }
 
-  private synchronizeExternalAuthorship(): Promise<void> {
-    const update = this.externalAuthorship.synchronize()
+  private synchronizeExternalAuthorship({
+    retry = true,
+  }: { readonly retry?: boolean } = {}): Promise<void> {
+    const update = this.externalAuthorship.synchronize({ retry })
     const existing = this.externalAuthorshipUpdates.get(update)
     if (existing !== undefined) {
       return existing

@@ -205,6 +205,12 @@ async function updateGlobalInclude(globalPath: string, enabled: boolean) {
     }
     throw error
   }
+  if (!enabled) {
+    const contents = (await optionalFile(target))?.toString('utf8') ?? ''
+    if (!contents.includes(beginInclude) && !contents.includes(endInclude)) {
+      return
+    }
+  }
   await replaceFile(
     target,
     previous => {
@@ -363,6 +369,8 @@ export function createExternalAuthorshipManager(
 ) {
   let queue = Promise.resolve()
   let pending: Promise<void> | undefined
+  let retryPending = false
+  let failedInputs: string | undefined
   const directories = new Map<string, IGitDirectories>()
   let synchronized:
     | {
@@ -372,8 +380,10 @@ export function createExternalAuthorshipManager(
       }
     | undefined
 
-  const synchronize = async () => {
-    const { settings, repositories } = snapshot()
+  const synchronize = async ({
+    settings,
+    repositories,
+  }: IExternalAuthorshipSnapshot) => {
     const enabled =
       settings.mode === 'desktop' &&
       settings.manageExternalApplications === true
@@ -436,13 +446,13 @@ export function createExternalAuthorshipManager(
     }
     const directory = Path.join(Path.dirname(globalPath), directoryName)
     const routerPath = Path.join(directory, fileName)
+    await ensureIdentityDirectory(directory)
     if (routingChanged) {
       storage.setItem(
         stateKey,
         JSON.stringify({ globalPath, routes: installation?.routes ?? [] })
       )
     }
-    await ensureIdentityDirectory(directory)
     if (routingChanged) {
       // Validate ownership before publishing account files or editing global config.
       const previousRouter = await optionalFile(routerPath)
@@ -539,14 +549,51 @@ export function createExternalAuthorshipManager(
   }
 
   return {
-    /** Coalesce pending reconciliation; the caller must present failures. */
-    synchronize() {
+    /**
+     * Coalesce pending reconciliation; the caller must present failures.
+     * Background requests skip unchanged failed inputs until an explicit retry.
+     */
+    synchronize({ retry = true }: { readonly retry?: boolean } = {}) {
+      retryPending ||= retry
       if (pending !== undefined) {
         return pending
       }
-      const run = () => {
+      const run = async () => {
         pending = undefined
-        return synchronize()
+        const retry = retryPending
+        retryPending = false
+        const current = snapshot()
+        const { settings, repositories } = current
+        const inputs =
+          settings.mode === 'desktop' &&
+          settings.manageExternalApplications === true
+            ? JSON.stringify([
+                repositories.map(repository => {
+                  const account = getRepositoryAccountIdentity(repository)
+                  return [
+                    repository.path,
+                    account === null ? null : getAccountKey(account),
+                  ]
+                }),
+                settings.identities
+                  .map(identity => [
+                    getAccountKey(identity),
+                    identity.name,
+                    identity.email,
+                  ])
+                  .sort(([a], [b]) => a.localeCompare(b)),
+              ])
+            : 'disabled'
+        if (!retry && failedInputs === inputs) {
+          return
+        }
+        try {
+          await synchronize(current)
+          failedInputs = undefined
+        } catch (error) {
+          failedInputs = inputs
+          throw error
+        }
       }
       const next = queue.then(run, run)
       pending = next

@@ -197,6 +197,8 @@ Subsequent updates
 do not re-hide a directory the user has chosen to unhide. Files are credential-free
 and have an ownership header. Desktop refuses to overwrite unrecognized files or
 directories at these locations.
+An installation is recorded only after the managed directory's ownership has
+been established, so a rejected user-owned path does not prevent disabling.
 
 Each assigned repository emits conditions for its common Git directory and linked
 worktree metadata directories. New worktrees inherit the defaults automatically,
@@ -250,8 +252,13 @@ Lock conflicts, unrecognized files, and synchronization errors are surfaced
 rather than reported as success. An external synchronization failure does not
 roll back saved account identities or assignments, skip author refreshes, or
 abort saving unrelated preferences. Callers sharing a reconciliation report its
-failure once. Retry after resolving the error; the desired
-preference and installation location are retained across restart. To deactivate
+failure once. The desired preference and installation location are retained
+across restart.
+Background updates do not retry unchanged failed inputs during the same session.
+Changing relevant inputs, saving authorship preferences again, or restarting
+Desktop retries synchronization. Cleanup failures retain the installation record
+for recovery; retries do not lock the global configuration after its managed
+include is already absent. To deactivate
 manually, remove the marked global include block or empty the managed routing file.
 Do not delete referenced identity files while the routing file is active.
 

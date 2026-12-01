@@ -642,6 +642,79 @@ describe('external authorship', () => {
     await assert.rejects(lstat(directory), { code: 'ENOENT' })
   })
 
+  it('does not retry unchanged failed background cleanup and keeps ownership for explicit retry', async t => {
+    const { manager, state, home, storage, globalPath, createManager } =
+      await setup(t)
+    await manager.synchronize()
+    const directory = join(home, managedDirectory)
+    const userFile = join(directory, '.DS_Store')
+    await writeFile(userFile, 'preserve me')
+    state.settings = { ...state.settings, manageExternalApplications: false }
+    await assert.rejects(manager.synchronize(), /unrecognized file/)
+    assert.ok(storage.getItem('external-authorship-installation'))
+    assert.ok(!(await readFile(globalPath, 'utf8')).includes(managedFile))
+    await writeFile(`${globalPath}.lock`, 'another process')
+    state.repositories = []
+    state.settings = { ...state.settings, mode: 'git' }
+    await manager.synchronize({ retry: false })
+    await manager.synchronize({ retry: false })
+    await assert.rejects(manager.synchronize(), /unrecognized file/)
+    await assert.rejects(createManager().synchronize(), /unrecognized file/)
+    assert.equal(await readFile(userFile, 'utf8'), 'preserve me')
+    await rename(userFile, join(home, 'saved.DS_Store'))
+    await manager.synchronize()
+    assert.equal(
+      storage.getItem('external-authorship-installation') ?? null,
+      null
+    )
+    await assert.rejects(lstat(directory), { code: 'ENOENT' })
+    assert.equal(
+      await readFile(`${globalPath}.lock`, 'utf8'),
+      'another process'
+    )
+  })
+
+  it('suppresses unchanged failed background installs but retries changed inputs and explicit requests', async t => {
+    const { manager, state, globalPath, locateGlobalConfig } = await setup(t)
+    await writeFile(`${globalPath}.lock`, 'another process')
+    await assert.rejects(manager.synchronize({ retry: false }), /EEXIST/)
+    const discoveries = locateGlobalConfig.mock.callCount()
+    state.repositories = [assigned(state.repositories[0].path, 99)]
+    state.settings = {
+      ...state.settings,
+      identities: [...state.settings.identities].reverse().map(identity => ({
+        ...identity,
+        nameOverridden: !identity.nameOverridden,
+      })),
+    }
+    await manager.synchronize({ retry: false })
+    assert.equal(locateGlobalConfig.mock.callCount(), discoveries)
+    state.repositories = [assigned(state.repositories[0].path, 99, 'bob')]
+    await assert.rejects(manager.synchronize({ retry: false }), /EEXIST/)
+    assert.equal(locateGlobalConfig.mock.callCount(), discoveries + 1)
+    state.settings = {
+      ...state.settings,
+      identities: [{ ...alice, name: 'Updated' }, bob],
+    }
+    await assert.rejects(manager.synchronize({ retry: false }), /EEXIST/)
+    assert.equal(locateGlobalConfig.mock.callCount(), discoveries + 2)
+    await unlink(`${globalPath}.lock`)
+    await manager.synchronize()
+    assert.match(await readFile(globalPath, 'utf8'), /identities\.gitconfig/)
+  })
+
+  it('honors an explicit retry coalesced with a suppressed background request', async t => {
+    const { manager, globalPath } = await setup(t)
+    await writeFile(`${globalPath}.lock`, 'another process')
+    await assert.rejects(manager.synchronize(), /EEXIST/)
+    await unlink(`${globalPath}.lock`)
+    await Promise.all([
+      manager.synchronize({ retry: false }),
+      manager.synchronize(),
+    ])
+    assert.match(await readFile(globalPath, 'utf8'), /identities\.gitconfig/)
+  })
+
   it('preserves a modified include and its referenced files rather than guessing what to remove', async t => {
     const { manager, state, home, globalPath } = await setup(t)
     await manager.synchronize()
@@ -919,7 +992,8 @@ describe('external authorship', () => {
   })
 
   it('refuses to use an existing unowned directory', async t => {
-    const { manager, home, globalPath } = await setup(t)
+    const { manager, home, globalPath, state, storage, createManager } =
+      await setup(t)
     const original = await readFile(globalPath)
     const directory = join(home, managedDirectory)
     await mkdir(directory)
@@ -930,6 +1004,17 @@ describe('external authorship', () => {
       'preserve me'
     )
     assert.deepEqual(await readFile(globalPath), original)
+    assert.equal(
+      storage.getItem('external-authorship-installation') ?? null,
+      null
+    )
+    state.settings = { ...state.settings, manageExternalApplications: false }
+    await manager.synchronize()
+    await createManager().synchronize()
+    assert.equal(
+      await readFile(join(directory, 'user-file'), 'utf8'),
+      'preserve me'
+    )
   })
 
   for (const location of ['home', 'xdg', 'explicit', 'home-and-xdg']) {
