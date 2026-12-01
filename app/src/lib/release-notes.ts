@@ -90,7 +90,7 @@ export function getReleaseSummary(
 
 export async function getChangeLog(
   limit?: number
-): Promise<ReadonlyArray<ReleaseMetadata>> {
+): Promise<ReadonlyArray<ReleaseMetadata> | null> {
   const changelogURL = new URL(__CHANGELOG_URL__)
 
   if (__RELEASE_CHANNEL__ === 'beta' || __RELEASE_CHANNEL__ === 'test') {
@@ -110,19 +110,19 @@ export async function getChangeLog(
       log.warn(
         `[ReleaseNotes] failed to fetch changelog: HTTP ${response.status}`
       )
-      return []
+      return null
     }
 
     const releases: unknown = await response.json()
     if (!Array.isArray(releases)) {
       log.warn('[ReleaseNotes] unexpected changelog payload: expected an array')
-      return []
+      return null
     }
 
     return releases
   } catch (e) {
     log.error('[ReleaseNotes] failed to fetch changelog', e)
-    return []
+    return null
   }
 }
 
@@ -130,7 +130,7 @@ export async function generateReleaseSummary(
   version?: string
 ): Promise<ReadonlyArray<ReleaseSummary>> {
   const lastTenReleases = await getChangeLog()
-  if (lastTenReleases.length === 0) {
+  if (lastTenReleases === null || lastTenReleases.length === 0) {
     return []
   }
 

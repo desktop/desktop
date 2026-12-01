@@ -6,6 +6,7 @@ import {
   getChangeLog,
   generateReleaseSummary,
 } from '../../src/lib/release-notes'
+import { getUserContributions } from '../../src/lib/thank-you'
 
 describe('release-notes', () => {
   describe('parseReleaseEntries', () => {
@@ -143,7 +144,7 @@ describe('release-notes', () => {
   })
 
   describe('getChangeLog', () => {
-    it('returns an empty array on non-OK HTTP response', async t => {
+    it('returns null on non-OK HTTP response', async t => {
       t.mock.method(
         globalThis,
         'fetch',
@@ -151,25 +152,25 @@ describe('release-notes', () => {
       )
 
       const result = await getChangeLog()
-      assert.deepEqual(result, [])
+      assert.equal(result, null)
     })
 
-    it('returns an empty array when fetch rejects', async t => {
+    it('returns null when fetch rejects', async t => {
       t.mock.method(globalThis, 'fetch', async () => {
         throw new Error('network error')
       })
 
       const result = await getChangeLog()
-      assert.deepEqual(result, [])
+      assert.equal(result, null)
     })
 
-    it('returns an empty array when response JSON is not an array', async t => {
+    it('returns null when response JSON is not an array', async t => {
       t.mock.method(globalThis, 'fetch', async () =>
         Response.json({ message: 'unexpected' }, { status: 200 })
       )
 
       const result = await getChangeLog()
-      assert.deepEqual(result, [])
+      assert.equal(result, null)
     })
 
     it('returns parsed releases on HTTP 200', async t => {
@@ -187,6 +188,51 @@ describe('release-notes', () => {
 
       const result = await getChangeLog()
       assert.deepEqual(result, releases)
+    })
+  })
+
+  describe('getUserContributions', () => {
+    it('returns null when changelog fetch fails', async t => {
+      t.mock.method(globalThis, 'fetch', async () => {
+        throw new Error('network error')
+      })
+
+      const result = await getUserContributions(false, 'octocat')
+      assert.equal(result, null)
+    })
+
+    it('returns an empty array when changelog succeeds with no matching user', async t => {
+      const releases = [
+        {
+          name: '',
+          notes: ['[Fixed] Something - #1. Thanks @someoneelse!'],
+          pub_date: new Date().toISOString(),
+          version: '3.5.0',
+        },
+      ]
+      t.mock.method(globalThis, 'fetch', async () =>
+        Response.json(releases, { status: 200 })
+      )
+
+      const result = await getUserContributions(false, 'octocat')
+      assert.deepEqual(result, [])
+    })
+
+    it('returns matching contributions when changelog succeeds', async t => {
+      const releases = [
+        {
+          name: '',
+          notes: ['[Fixed] Something - #1. Thanks @octocat!'],
+          pub_date: new Date().toISOString(),
+          version: '3.5.0',
+        },
+      ]
+      t.mock.method(globalThis, 'fetch', async () =>
+        Response.json(releases, { status: 200 })
+      )
+
+      const result = await getUserContributions(false, 'octocat')
+      assert.equal(result?.length, 1)
     })
   })
 
