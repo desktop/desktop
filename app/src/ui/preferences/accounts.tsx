@@ -165,6 +165,19 @@ export class Accounts extends React.Component<IAccountsProps, {}> {
     }
   }
 
+  public componentDidUpdate(prevProps: IAccountsProps) {
+    if (
+      this.props.accounts.length < prevProps.accounts.length &&
+      (document.activeElement === null ||
+        document.activeElement === document.body)
+    ) {
+      const target = document.querySelector<HTMLElement>(
+        '#preferences .dialog-content button:not([disabled])'
+      )
+      target?.focus()
+    }
+  }
+
   private logout = (account: Account) => {
     return () => {
       this.props.onLogout(account)

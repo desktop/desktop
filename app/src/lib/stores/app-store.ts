@@ -2686,15 +2686,16 @@ export class AppStore extends TypedBaseStore<IAppState> {
       await this.accountsStore.getPersistedIdentities()
     )
     const repositories = await this.repositoriesStore.getAll()
+    const latestAccounts = await this.accountsStore.getAll()
 
     log.info(
       `[AppStore] loading ${repositories.length} repositories from store`
     )
-    accounts.forEach(a => {
+    latestAccounts.forEach(a => {
       log.info(`[AppStore] found account: ${a.login} (${a.name})`)
     })
 
-    this.accounts = accounts
+    this.accounts = latestAccounts
     this.setRepositories(repositories)
     this.statsStore.setUsesShortLivedToken(
       accounts.some(account => this.accountsStore.isRefreshable(account))
