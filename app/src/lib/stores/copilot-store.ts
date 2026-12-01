@@ -1037,6 +1037,33 @@ export class CopilotStore extends BaseStore {
     }
 
     throwIfCancelled()
+
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_COPILOT_MOCK_URL
+    ) {
+      const mockUrl = `${process.env.DESKTOP_E2E_COPILOT_MOCK_URL.replace(
+        /\/+$/,
+        ''
+      )}/e2e/copilot/commit-message`
+      const resp = await fetch(mockUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          diff,
+          repositoryPath,
+          accountLogin: account.login,
+        }),
+        signal,
+      })
+      if (!resp.ok) {
+        const text = await resp.text().catch(() => resp.statusText)
+        throw new Error(`E2E Copilot mock returned ${resp.status}: ${text}`)
+      }
+      return (await resp.json()) as ICopilotCommitMessage
+    }
+
     const credentials = this.createCredentialContext(account)
 
     let modelId: string

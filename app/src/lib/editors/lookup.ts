@@ -13,38 +13,47 @@ let editorCache: ReadonlyArray<IFoundEditor<string>> | null = null
 export async function getAvailableEditors(): Promise<
   ReadonlyArray<IFoundEditor<string>>
 > {
-  if (
-    __E2E__ &&
-    process.env.DESKTOP_E2E === '1' &&
-    process.env.DESKTOP_E2E_NO_EDITORS === '1'
-  ) {
-    return []
+  if (__E2E__ && process.env.DESKTOP_E2E === '1') {
+    const e2eOverride = (globalThis as { __desktopE2ENoEditors?: boolean })
+      .__desktopE2ENoEditors
+    const noEditors =
+      e2eOverride !== undefined
+        ? e2eOverride
+        : process.env.DESKTOP_E2E_NO_EDITORS === '1'
+    if (noEditors) {
+      return []
+    }
   }
 
   if (editorCache && editorCache.length > 0) {
     return editorCache
   }
 
+  let found: ReadonlyArray<IFoundEditor<string>> = []
   if (__DARWIN__) {
-    editorCache = await getAvailableEditorsDarwin()
-    return editorCache
+    found = await getAvailableEditorsDarwin()
+  } else if (__WIN32__) {
+    found = await getAvailableEditorsWindows()
+  } else if (__LINUX__) {
+    found = await getAvailableEditorsLinux()
+  } else {
+    log.warn(
+      `Platform not currently supported for resolving editors: ${process.platform}`
+    )
+    return []
   }
 
-  if (__WIN32__) {
-    editorCache = await getAvailableEditorsWindows()
-    return editorCache
+  if (found.length === 0 && __E2E__ && process.env.DESKTOP_E2E === '1') {
+    found = [
+      {
+        editor: 'Visual Studio Code',
+        path: __WIN32__ ? 'cmd.exe' : '/usr/bin/true',
+      },
+    ]
   }
 
-  if (__LINUX__) {
-    editorCache = await getAvailableEditorsLinux()
-    return editorCache
-  }
-
-  log.warn(
-    `Platform not currently supported for resolving editors: ${process.platform}`
-  )
-
-  return []
+  editorCache = found
+  return editorCache
 }
 
 /**
