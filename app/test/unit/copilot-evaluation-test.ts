@@ -337,6 +337,51 @@ describe('Copilot evaluation adapter', () => {
     assert.deepStrictEqual(models, ['auto'])
   })
 
+  it('redacts normalized fallback and padded tokens in evaluation errors', async t => {
+    const previous = {
+      COPILOT_GITHUB_TOKEN: process.env.COPILOT_GITHUB_TOKEN,
+      GH_TOKEN: process.env.GH_TOKEN,
+      GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    }
+    t.after(() => {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) {
+          delete process.env[key]
+        } else {
+          process.env[key] = value
+        }
+      }
+    })
+
+    process.env.COPILOT_GITHUB_TOKEN = ''
+    process.env.GH_TOKEN = '   '
+    process.env.GITHUB_TOKEN = '  synthetic-fallback-secret  '
+    const fallbackResult = await runCopilotEvaluation(
+      request({
+        ...repository,
+        selection: [{ path: '../synthetic-fallback-secret' }],
+      })
+    )
+    assert.strictEqual(fallbackResult.status, 'error')
+    assert.ok(fallbackResult.error?.message.includes('[REDACTED]'))
+    assert.ok(
+      !fallbackResult.error?.message.includes('synthetic-fallback-secret')
+    )
+
+    process.env.COPILOT_GITHUB_TOKEN = '  synthetic-padded-secret  '
+    delete process.env.GH_TOKEN
+    delete process.env.GITHUB_TOKEN
+    const paddedResult = await runCopilotEvaluation(
+      request({
+        ...repository,
+        selection: [{ path: '../synthetic-padded-secret' }],
+      })
+    )
+    assert.strictEqual(paddedResult.status, 'error')
+    assert.ok(paddedResult.error?.message.includes('[REDACTED]'))
+    assert.ok(!paddedResult.error?.message.includes('synthetic-padded-secret'))
+  })
+
   it('cancels model preflight during startup without requesting model metadata', async t => {
     const previous = process.env.COPILOT_GITHUB_TOKEN
     process.env.COPILOT_GITHUB_TOKEN = 'synthetic-evaluation-token'

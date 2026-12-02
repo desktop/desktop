@@ -72,14 +72,18 @@ export function getCopilotEvaluationIntegrationId(
   return env.DESKTOP_EVAL_COPILOT_INTEGRATION_ID?.trim() || 'copilot-desktop'
 }
 
-function explicitToken(): string {
-  const token = [
+function resolveExplicitToken(): string | undefined {
+  return [
     process.env.COPILOT_GITHUB_TOKEN,
     process.env.GH_TOKEN,
     process.env.GITHUB_TOKEN,
   ]
     .map(value => value?.trim())
     .find((value): value is string => Boolean(value))
+}
+
+function explicitToken(): string {
+  const token = resolveExplicitToken()
   if (!token) {
     throw new EvaluationRequestError(
       'Live evaluation requires COPILOT_GITHUB_TOKEN, GH_TOKEN, or GITHUB_TOKEN'
@@ -620,10 +624,7 @@ export async function runCopilotEvaluation(
     }
   }
   const message = failure instanceof Error ? failure.message : String(failure)
-  const token =
-    process.env.COPILOT_GITHUB_TOKEN ??
-    process.env.GH_TOKEN ??
-    process.env.GITHUB_TOKEN
+  const token = resolveExplicitToken()
   return {
     protocolVersion: 1,
     feature: 'assisted-commit',
