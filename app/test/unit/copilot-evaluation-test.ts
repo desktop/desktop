@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from 'fs/promises'
 import { CopilotClient } from '@github/copilot-sdk'
 import type { SessionConfig } from '@github/copilot-sdk'
 import {
+  getCopilotEvaluationIntegrationId,
   listCopilotEvaluationModels,
   runCopilotEvaluation,
 } from '../../src/lib/copilot-evaluation'
@@ -284,6 +285,56 @@ describe('Copilot evaluation adapter', () => {
     })
     assert.strictEqual(timeout.error?.code, 'invalid-request')
     assert.strictEqual(timeout.turns.length, 0)
+  })
+
+  it('resolves evaluation integration ID only from DESKTOP_EVAL_COPILOT_INTEGRATION_ID', async () => {
+    assert.strictEqual(getCopilotEvaluationIntegrationId({}), 'copilot-desktop')
+    assert.strictEqual(
+      getCopilotEvaluationIntegrationId({
+        GITHUB_COPILOT_INTEGRATION_ID: 'agentic-workflows',
+      }),
+      'copilot-desktop'
+    )
+    assert.strictEqual(
+      getCopilotEvaluationIntegrationId({
+        DESKTOP_EVAL_COPILOT_INTEGRATION_ID: '   ',
+        GITHUB_COPILOT_INTEGRATION_ID: 'agentic-workflows',
+      }),
+      'copilot-desktop'
+    )
+    assert.strictEqual(
+      getCopilotEvaluationIntegrationId({
+        DESKTOP_EVAL_COPILOT_INTEGRATION_ID: ' agentic-workflows ',
+      }),
+      'agentic-workflows'
+    )
+  })
+
+  it('skips empty token env vars when falling back to GITHUB_TOKEN', async t => {
+    const previous = {
+      COPILOT_GITHUB_TOKEN: process.env.COPILOT_GITHUB_TOKEN,
+      GH_TOKEN: process.env.GH_TOKEN,
+      GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    }
+    process.env.COPILOT_GITHUB_TOKEN = ''
+    process.env.GH_TOKEN = '   '
+    process.env.GITHUB_TOKEN = 'synthetic-fallback-token'
+    t.after(() => {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) {
+          delete process.env[key]
+        } else {
+          process.env[key] = value
+        }
+      }
+    })
+    t.mock.method(CopilotClient.prototype, 'start', async () => {})
+    t.mock.method(CopilotClient.prototype, 'listModels', async () => [
+      { id: 'auto' },
+    ])
+    t.mock.method(CopilotClient.prototype, 'stop', async () => [])
+    const models = await listCopilotEvaluationModels()
+    assert.deepStrictEqual(models, ['auto'])
   })
 
   it('cancels model preflight during startup without requesting model metadata', async t => {

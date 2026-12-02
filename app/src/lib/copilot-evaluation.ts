@@ -58,11 +58,28 @@ function assertEvaluationPath(path: string): void {
   }
 }
 
+/**
+ * Resolve the Copilot integration ID for live evaluation sessions.
+ *
+ * Defaults to `copilot-desktop`, but allows evaluation harnesses (such as
+ * GitHub Actions workflows authenticating with `github.token`) to opt into a
+ * different integration ID via `DESKTOP_EVAL_COPILOT_INTEGRATION_ID` without
+ * inheriting an ambient `GITHUB_COPILOT_INTEGRATION_ID`.
+ */
+export function getCopilotEvaluationIntegrationId(
+  env: NodeJS.ProcessEnv = process.env
+): string {
+  return env.DESKTOP_EVAL_COPILOT_INTEGRATION_ID?.trim() || 'copilot-desktop'
+}
+
 function explicitToken(): string {
-  const token =
-    process.env.COPILOT_GITHUB_TOKEN ??
-    process.env.GH_TOKEN ??
-    process.env.GITHUB_TOKEN
+  const token = [
+    process.env.COPILOT_GITHUB_TOKEN,
+    process.env.GH_TOKEN,
+    process.env.GITHUB_TOKEN,
+  ]
+    .map(value => value?.trim())
+    .find((value): value is string => Boolean(value))
   if (!token) {
     throw new EvaluationRequestError(
       'Live evaluation requires COPILOT_GITHUB_TOKEN, GH_TOKEN, or GITHUB_TOKEN'
@@ -86,8 +103,7 @@ function createLiveClient(repositoryPath: string, home: string): CopilotClient {
         COPILOT_HOME: join(home, '.copilot'),
         XDG_CONFIG_HOME: join(home, '.config'),
       }),
-      GITHUB_COPILOT_INTEGRATION_ID:
-        process.env.GITHUB_COPILOT_INTEGRATION_ID?.trim() || 'copilot-desktop',
+      GITHUB_COPILOT_INTEGRATION_ID: getCopilotEvaluationIntegrationId(),
     },
     gitHubToken: explicitToken(),
     useLoggedInUser: false,
