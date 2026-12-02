@@ -112,7 +112,7 @@ function renderDialog(repos: ReadonlyArray<Repository> = repositories) {
     updateAccountRepositories,
   }
   let dismissed = 0
-  const view = render(
+  const element = (repos: ReadonlyArray<Repository>) => (
     <DialogStackContext.Provider value={{ isTopMost: true }}>
       <ManageAccountRepositoriesDialog
         account={alice}
@@ -123,8 +123,15 @@ function renderDialog(repos: ReadonlyArray<Repository> = repositories) {
       />
     </DialogStackContext.Provider>
   )
+  const view = render(element(repos))
   advanceTimersBy(300)
-  return { ...view, updateAccountRepositories, dismissed: () => dismissed }
+  return {
+    ...view,
+    rerenderWith: (repos: ReadonlyArray<Repository>) =>
+      view.rerender(element(repos)),
+    updateAccountRepositories,
+    dismissed: () => dismissed,
+  }
 }
 
 function rows() {
@@ -181,6 +188,38 @@ describe('ManageAccountRepositoriesDialog', () => {
     assert.deepStrictEqual([...shown].sort(), [1, 2, 3, 4])
     assert.deepStrictEqual([...selected].sort(), [1, 2, 3])
     assert.strictEqual(view.dismissed(), 1)
+  })
+
+  it('selects repositories added while open without resetting choices', async () => {
+    const view = renderDialog()
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'mine', hidden: true })
+    )
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'bobs', hidden: true })
+    )
+
+    view.rerenderWith([
+      ...repositories,
+      createRepository(6, 'cloned', 'alice'),
+      createRepository(7, 'other', 'bob'),
+    ])
+
+    assert.deepStrictEqual(rows(), [
+      ['bobs', '@bob', true],
+      ['carols', '@carol (signed out)', false],
+      ['cloned', '@alice (this account)', true],
+      ['mine', '@alice (this account)', false],
+      ['other', '@bob', false],
+      ['unassigned', 'Unassigned', true],
+    ])
+
+    fireEvent.click(button('Assign selected')!)
+    await flush()
+    const [, shown, selected] =
+      view.updateAccountRepositories.mock.calls[0].arguments
+    assert.deepStrictEqual([...shown].sort(), [1, 2, 3, 4, 6, 7])
+    assert.deepStrictEqual([...selected].sort(), [1, 3, 6])
   })
 
   it('filters repositories and selects only the filtered ones', () => {
