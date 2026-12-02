@@ -188,6 +188,8 @@ function fixtureContent(
             )
             .map(change => change.id),
         })),
+        title: '',
+        description: '',
       },
     })
   }
@@ -195,6 +197,7 @@ function fixtureContent(
     result: {
       kind: response.type,
       snapshotId: analysis.snapshotId,
+      commits: [],
       title: response.title,
       description: response.description ?? '',
     },
