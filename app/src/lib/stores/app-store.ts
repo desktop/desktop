@@ -11117,7 +11117,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
       )
       await this.statsStore.recordTutorialRepoCreated()
     } catch (err) {
-      sendNonFatalException('tutorialRepoCreation', err)
+      const isExpectedTutorialExistsError =
+        err instanceof Error &&
+        (err.message.includes('already exists') ||
+          err.message.includes('already have a repository named'))
+      if (!isExpectedTutorialExistsError) {
+        sendNonFatalException('tutorialRepoCreation', err)
+      }
 
       if (err instanceof GitError) {
         this.emitError(err)

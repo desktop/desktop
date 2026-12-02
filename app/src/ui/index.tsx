@@ -125,7 +125,11 @@ const sendErrorWithContext = (
 ) => {
   const error = withSourceMappedStack(e)
 
-  console.error('Uncaught exception', error)
+  if (nonFatal) {
+    console.warn('Non-fatal exception', error)
+  } else {
+    console.error('Uncaught exception', error)
+  }
 
   if (__DEV__ || process.env.TEST_ENV) {
     console.error(
