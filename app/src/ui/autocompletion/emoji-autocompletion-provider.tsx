@@ -105,17 +105,6 @@ export class EmojiAutocompletionProvider
       .slice(0, maxHits)
   }
 
-  public getItemAriaLabel(hit: IEmojiHit): string {
-    const emoji = this.allEmoji.get(hit.title)
-    const sanitizedEmoji = sanitizeEmoji(hit.title)
-    const emojiDescription = emoji?.emoji
-      ? emoji.emoji
-      : emoji?.description ?? sanitizedEmoji
-    return emojiDescription === sanitizedEmoji
-      ? emojiDescription
-      : `${emojiDescription} ${sanitizedEmoji}`
-  }
-
   public renderItem(hit: IEmojiHit) {
     const emoji = this.allEmoji.get(hit.title)
 
@@ -124,11 +113,7 @@ export class EmojiAutocompletionProvider
         {emoji?.emoji ? (
           <div className="icon">{emoji?.emoji}</div>
         ) : (
-          <img
-            className="icon"
-            src={emoji?.url}
-            alt={emoji?.description ?? hit.title}
-          />
+          <img className="icon" src={emoji?.url} alt="" />
         )}
         {this.renderHighlightedTitle(hit)}
       </div>
