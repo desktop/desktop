@@ -4841,12 +4841,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
       edits,
       manageExternalApplications
     )
-    const synchronization = this.synchronizeExternalAuthorship()
+    await this.synchronizeExternalAuthorship()
     if (this.selectedRepository instanceof Repository) {
       await this._refreshAuthor(this.selectedRepository)
     }
     this.emitUpdate()
-    await synchronization
   }
 
   /** This shouldn't be called directly. See 'Dispatcher'. */
@@ -9708,11 +9707,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.setRepositories(await this.repositoriesStore.getAll())
     const synchronization = this.synchronizeExternalAuthorship()
     this.updateRepositorySelectionAfterRepositoriesChanged()
+    await synchronization
     if (this.isSelectedRepository(updated)) {
       await this._refreshAuthor(updated)
     }
     this.emitUpdate()
-    await synchronization
     return updated
   }
 

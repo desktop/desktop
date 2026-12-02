@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it, mock } from 'node:test'
 import type { TestContext } from 'node:test'
-import { setImmediate } from 'node:timers/promises'
+import { setImmediate, setTimeout } from 'node:timers/promises'
 import type { AppStore } from '../../../src/lib/stores/app-store'
 import type { SignInResult } from '../../../src/lib/stores/sign-in-store'
 import { Account } from '../../../src/models/account'
@@ -162,7 +162,7 @@ describe('AppStore repository accounts', () => {
       ) {
         return
       }
-      await setImmediate()
+      await setTimeout(10)
     }
     assert.fail('Repository snapshot was not published')
   }
@@ -629,6 +629,58 @@ describe('AppStore repository accounts', () => {
     await appStore._updateRepositoryAccount(repository, 'bob')
     assert.ok(calls.length > before)
   })
+
+  for (const change of [
+    'switching to Git mode',
+    'unassigning the repository',
+  ]) {
+    it(`refreshes the author after external synchronization when ${change}`, async t => {
+      const repository = await addRepository(
+        `/external-author-order-${change}`,
+        'alice'
+      )
+      await waitForRepositorySnapshot(repository)
+      const selected = appStore['selectedRepository']
+      appStore['selectedRepository'] = repository
+      stores.accountsStore.updateCommitIdentitySettings('desktop', [], true)
+      t.after(() => {
+        appStore['selectedRepository'] = selected
+        stores.accountsStore.updateCommitIdentitySettings('git', [], false)
+      })
+      const events: string[] = []
+      let finishSynchronization = () => {}
+      const synchronization = new Promise<void>(resolve => {
+        finishSynchronization = resolve
+      })
+      let synchronizationStarted = () => {}
+      const started = new Promise<void>(resolve => {
+        synchronizationStarted = resolve
+      })
+      t.mock.method(appStore['externalAuthorship'], 'synchronize', async () => {
+        synchronizationStarted()
+        await synchronization
+        events.push('synchronized')
+      })
+      t.mock.method(
+        appStore,
+        '_refreshAuthor',
+        async (_repository: Repository) => {
+          events.push('refreshed')
+        }
+      )
+
+      const update =
+        change === 'switching to Git mode'
+          ? appStore._updateCommitIdentitySettings('git', [], true)
+          : appStore._updateRepositoryAccount(repository, null)
+      await started
+      await setImmediate()
+      finishSynchronization()
+      await update
+
+      assert.deepEqual(events, ['synchronized', 'refreshed'])
+    })
+  }
 
   it('reports failed external synchronization without rejecting saved identity preferences or skipping author refresh', async t => {
     const repository = await addRepository(

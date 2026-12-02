@@ -253,7 +253,9 @@ failure instead of deleting unrecognized data.
 Lock conflicts, unrecognized files, and synchronization errors are surfaced
 rather than reported as success. An external synchronization failure does not
 roll back saved account identities or assignments, skip author refreshes, or
-abort saving unrelated preferences. Callers sharing a reconciliation report its
+abort saving unrelated preferences. Author refreshes after identity-setting or
+account-assignment changes wait for external synchronization to settle, so they
+read the updated Git configuration. Callers sharing a reconciliation report its
 failure once. The desired preference and installation location are retained
 across restart.
 Background updates do not retry unchanged failed inputs during the same session.
