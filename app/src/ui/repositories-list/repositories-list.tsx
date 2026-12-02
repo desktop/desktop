@@ -331,7 +331,10 @@ export class RepositoriesList extends React.Component<
     showContextualMenu(items)
   }
 
-  private getItemAriaLabel = (item: IRepositoryListItem) => item.repository.name
+  private getItemAriaLabel = (item: IRepositoryListItem) =>
+    item.repository instanceof Repository && item.repository.alias !== null
+      ? item.repository.alias
+      : item.repository.name
   private getGroupAriaLabelGetter =
     (
       groups: ReadonlyArray<
