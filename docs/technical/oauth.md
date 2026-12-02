@@ -278,8 +278,9 @@ read the updated Git configuration. Callers sharing a reconciliation report its
 failure once. The desired preference and installation location are retained
 across restart.
 Background updates do not retry unchanged failed inputs during the same session.
-Changing relevant inputs, saving authorship preferences again, or restarting
-Desktop retries synchronization. Failed explicit include repairs retain their
+Changing relevant inputs (including a repository becoming available again at the
+same path), saving authorship preferences again, or restarting Desktop retries
+synchronization. Failed explicit include repairs retain their
 pending intent for retry or restart; successful repairs clear it.
 Cleanup failures retain the installation record
 for recovery; retries do not lock the global configuration after its managed

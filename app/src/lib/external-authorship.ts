@@ -664,6 +664,7 @@ export function createExternalAuthorshipManager(
                   return [
                     repository.path,
                     account === null ? null : getAccountKey(account),
+                    repository.missing,
                   ]
                 }),
                 settings.identities

@@ -920,6 +920,21 @@ describe('external authorship', () => {
     assert.match(await readFile(globalPath, 'utf8'), /identities\.gitconfig/)
   })
 
+  it('retries failed background routing when a missing repository returns at the same path', async t => {
+    const { manager, state, initial, home, git } = await setup(t)
+    const offlinePath = join(home, 'offline-repository')
+    await rename(initial.path, offlinePath)
+    state.repositories = [assigned(initial.path, 1, 'alice', true)]
+    await assert.rejects(manager.synchronize({ retry: false }), /Locate/)
+    await manager.synchronize({ retry: false })
+
+    await rename(offlinePath, initial.path)
+    state.repositories = [assigned(initial.path)]
+    await manager.synchronize({ retry: false })
+    assert.equal(await git(['config', 'user.name']), alice.name)
+    assert.equal(await git(['config', 'user.email']), alice.email)
+  })
+
   it('honors an explicit retry coalesced with a suppressed background request', async t => {
     const { manager, globalPath } = await setup(t)
     await writeFile(`${globalPath}.lock`, 'another process')
