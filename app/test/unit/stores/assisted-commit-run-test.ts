@@ -46,6 +46,7 @@ import {
   CopilotAssistedCommitResponseSchema,
 } from '../../../src/lib/copilot-assisted-commit'
 import { CopilotError } from '../../../src/lib/copilot-error'
+import { ErrorWithMetadata } from '../../../src/lib/error-with-metadata'
 import { assistedCommitErrorCauses } from '../../../src/lib/assisted-commit-run'
 import { AccountRequiresSignInError } from '../../../src/lib/credential-sessions'
 import { Account } from '../../../src/models/account'
@@ -945,6 +946,67 @@ describe('AppStore assisted commit runs', () => {
     assert.strictEqual(measures.copilotAssistedCommitErrorRecoveryCount, 1)
     assert.strictEqual(measures.copilotAssistedCommitCancelledCount, 1)
     assert.strictEqual(measures.copilotAssistedCommitAcceptedCount, 0)
+  })
+
+  it('classifies settlement failures by the recovery-enriched failure outcome', async t => {
+    const source = await seed(t, { 'file.txt': 'before\n' })
+    await writeFile(join(source.path, 'file.txt'), 'after\n')
+    const h = await createAssistedCommitRunHarness(t)
+    const repository = await h.register(source)
+    const recovery = h.assisted.recovery
+    const handleFailure = recovery.handleFailure
+    const finish = recovery.finish
+    const settlementError = new Error('Settlement failed')
+    t.mock.method(
+      recovery,
+      'handleFailure',
+      async (...args: Parameters<typeof handleFailure>) => {
+        const failure = await handleFailure(...args)
+        if (failure.outcome.kind !== 'error') {
+          return failure
+        }
+        const enriched = new AssistedCommitError(
+          'recovery-failed',
+          'Rollback failed',
+          { cause: failure.outcome.error }
+        )
+        return {
+          ...failure,
+          outcome: {
+            kind: 'error' as const,
+            error: new ErrorWithMetadata(enriched, {}),
+          },
+        }
+      }
+    )
+    t.mock.method(
+      recovery,
+      'finish',
+      async (...args: Parameters<typeof finish>) => {
+        await finish(...args)
+        throw settlementError
+      }
+    )
+    h.propose.mock.mockImplementation(
+      async (_account, _analysis, _path, options) => {
+        options?.onPlanningStarted?.()
+        throw new Error('SDK failed')
+      }
+    )
+
+    await assert.rejects(
+      h.dispatcher.createCopilotAssistedCommits(
+        repository,
+        h.request(repository)
+      ),
+      error => error === settlementError
+    )
+
+    const measures = await h.measures()
+    assert.strictEqual(measures.copilotAssistedCommitErrorCount, 1)
+    assert.strictEqual(measures.copilotAssistedCommitErrorRecoveryCount, 1)
+    assert.strictEqual(measures.copilotAssistedCommitErrorOtherCount, 0)
+    assert.strictEqual(measures.copilotAssistedCommitErrorPlanningCount, 1)
   })
 
   it('reconciles changed selected text by original content anchors, never stale line offsets', async t => {

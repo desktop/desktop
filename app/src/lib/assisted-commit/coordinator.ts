@@ -331,7 +331,7 @@ export class AssistedCommitCoordinator {
         outcome = await this.recovery.finish(run, outcome, verifiedCancellation)
       } catch (error) {
         failureError = new AggregateError(
-          [failureError, error],
+          [outcome?.kind === 'error' ? outcome.error : failureError, error],
           'Assisted commit settlement failed'
         )
         outcome = undefined
