@@ -90,27 +90,39 @@ export function getReleaseSummary(
 
 export async function getChangeLog(
   limit?: number
-): Promise<ReadonlyArray<ReleaseMetadata>> {
-  const changelogURL = new URL(
-    'https://central.github.com/deployments/desktop/desktop/changelog.json'
-  )
+): Promise<ReadonlyArray<ReleaseMetadata> | null> {
+  try {
+    const changelogURL = new URL(__CHANGELOG_URL__)
 
-  if (__RELEASE_CHANNEL__ === 'beta' || __RELEASE_CHANNEL__ === 'test') {
-    changelogURL.searchParams.set('env', __RELEASE_CHANNEL__)
-  }
+    if (__RELEASE_CHANNEL__ === 'beta' || __RELEASE_CHANNEL__ === 'test') {
+      changelogURL.searchParams.set('env', __RELEASE_CHANNEL__)
+    }
 
-  if (limit !== undefined) {
-    changelogURL.searchParams.set('limit', limit.toString())
-  }
+    if (limit !== undefined) {
+      changelogURL.searchParams.set('limit', limit.toString())
+    }
 
-  const response = await fetch(changelogURL.toString(), {
-    headers: { 'user-agent': getUserAgent() },
-  })
-  if (response.ok) {
-    const releases: ReadonlyArray<ReleaseMetadata> = await response.json()
+    const response = await fetch(changelogURL.toString(), {
+      headers: { 'user-agent': getUserAgent() },
+    })
+
+    if (!response.ok) {
+      log.warn(
+        `[ReleaseNotes] failed to fetch changelog: HTTP ${response.status}`
+      )
+      return null
+    }
+
+    const releases: unknown = await response.json()
+    if (!Array.isArray(releases)) {
+      log.warn('[ReleaseNotes] unexpected changelog payload: expected an array')
+      return null
+    }
+
     return releases
-  } else {
-    return []
+  } catch (e) {
+    log.error('[ReleaseNotes] failed to fetch changelog', e)
+    return null
   }
 }
 
@@ -118,6 +130,10 @@ export async function generateReleaseSummary(
   version?: string
 ): Promise<ReadonlyArray<ReleaseSummary>> {
   const lastTenReleases = await getChangeLog()
+  if (lastTenReleases === null || lastTenReleases.length === 0) {
+    return []
+  }
+
   const currentVersion = new semver.SemVer(version ?? getVersion())
   const recentReleases = lastTenReleases.filter(
     r =>
@@ -142,6 +158,10 @@ export async function generateDevReleaseSummary(): Promise<
 > {
   // Remove version if want to use latest version in your dev build
   const releases = [...(await generateReleaseSummary('3.0.0'))]
+
+  if (releases.length === 0) {
+    return releases
+  }
 
   const pretextDraft = await readFile(
     Path.join(__dirname, 'static', 'pretext-draft.md'),
