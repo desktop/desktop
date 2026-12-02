@@ -1186,7 +1186,7 @@ describe('external authorship', () => {
     async t => {
       const { manager, state, home, initial, git } = await setup(t)
       const special = join(home, 'repo\t"work"\\name')
-      const neighborPath = special.replace('\t', 't')
+      const neighborPath = special.replace(/\t/g, 't')
       const neighbor = await setupEmptyRepository(t)
       await rename(initial.path, special)
       await rename(neighbor.path, neighborPath)
