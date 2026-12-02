@@ -1,6 +1,6 @@
 import * as React from 'react'
 
-import { CommittedFileChange } from '../../models/status'
+import { CommittedFileChange, AppFileStatusKind } from '../../models/status'
 import { mapStatus } from '../../lib/status'
 import { PathLabel } from '../lib/path-label'
 import { Octicon, iconForStatus } from '../octicons'
@@ -16,8 +16,13 @@ interface ICommittedFileItemProps {
 export class CommittedFileItem extends React.Component<ICommittedFileItemProps> {
   public render() {
     const { file, focused } = this.props
-    const { status } = file
+    const { status, path } = file
     const fileStatus = mapStatus(status)
+    const accessibleLabel =
+      status.kind === AppFileStatusKind.Renamed ||
+      status.kind === AppFileStatusKind.Copied
+        ? `${status.oldPath} ${path} ${fileStatus}`
+        : `${path} ${fileStatus}`
 
     const listItemPadding = 10 * 2
     const statusWidth = 16
@@ -30,6 +35,7 @@ export class CommittedFileItem extends React.Component<ICommittedFileItemProps> 
 
     return (
       <div className="file">
+        <span className="sr-only">{accessibleLabel}</span>
         <PathLabel
           path={file.path}
           status={file.status}

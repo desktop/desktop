@@ -1,7 +1,6 @@
 import * as React from 'react'
-import { mapStatus } from '../../lib/status'
 
-import { AppFileStatusKind, CommittedFileChange } from '../../models/status'
+import { CommittedFileChange } from '../../models/status'
 import { ClickSource, List } from '../lib/list'
 import { CommittedFileItem } from './committed-file-item'
 
@@ -61,19 +60,6 @@ export class FileList extends React.Component<IFileListProps, IFileListState> {
     this.props.onContextMenu?.(this.props.files[row], event)
   }
 
-  private getFileAriaLabel = (row: number) => {
-    const file = this.props.files[row]
-    const { path, status } = file
-    const fileStatus = mapStatus(status)
-    if (
-      status.kind === AppFileStatusKind.Renamed ||
-      status.kind === AppFileStatusKind.Copied
-    ) {
-      return `${status.oldPath} ${path} ${fileStatus}`
-    }
-    return `${path} ${fileStatus}`
-  }
-
   public render() {
     return (
       <div className="file-list">
@@ -88,7 +74,6 @@ export class FileList extends React.Component<IFileListProps, IFileListState> {
           onRowContextMenu={this.onRowContextMenu}
           onRowKeyboardFocus={this.onRowFocus}
           onRowBlur={this.onRowBlur}
-          getRowAriaLabel={this.getFileAriaLabel}
           invalidationProps={{ focusedRow: this.state.focusedRow }}
         />
       </div>
