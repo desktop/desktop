@@ -3,7 +3,10 @@ import assert from 'node:assert'
 import {
   parseReleaseEntries,
   getReleaseSummary,
+  getChangeLog,
+  generateReleaseSummary,
 } from '../../src/lib/release-notes'
+import { getUserContributions } from '../../src/lib/thank-you'
 
 describe('release-notes', () => {
   describe('parseReleaseEntries', () => {
@@ -137,6 +140,194 @@ describe('release-notes', () => {
       assert(result.datePublished.includes('2017'))
       assert.equal(result.bugfixes.length, 4)
       assert.equal(result.enhancements.length, 4)
+    })
+  })
+
+  describe('getChangeLog', () => {
+    it('returns null on non-OK HTTP response', async t => {
+      t.mock.method(
+        globalThis,
+        'fetch',
+        async () => new Response('Forbidden', { status: 403 })
+      )
+
+      const result = await getChangeLog()
+      assert.equal(result, null)
+    })
+
+    it('returns null when fetch rejects', async t => {
+      t.mock.method(globalThis, 'fetch', async () => {
+        throw new Error('network error')
+      })
+
+      const result = await getChangeLog()
+      assert.equal(result, null)
+    })
+
+    it('returns null when response JSON is not an array', async t => {
+      t.mock.method(globalThis, 'fetch', async () =>
+        Response.json({ message: 'unexpected' }, { status: 200 })
+      )
+
+      const result = await getChangeLog()
+      assert.equal(result, null)
+    })
+
+    it('returns null when changelog URL is invalid', async () => {
+      const originalURL = __CHANGELOG_URL__
+      Object.defineProperty(globalThis, '__CHANGELOG_URL__', {
+        value: '',
+        configurable: true,
+        writable: true,
+      })
+
+      try {
+        const result = await getChangeLog()
+        assert.equal(result, null)
+      } finally {
+        Object.defineProperty(globalThis, '__CHANGELOG_URL__', {
+          value: originalURL,
+          configurable: true,
+          writable: true,
+        })
+      }
+    })
+
+    it('returns parsed releases on HTTP 200', async t => {
+      const releases = [
+        {
+          name: '',
+          notes: ['[Fixed] Something - #1'],
+          pub_date: new Date().toISOString(),
+          version: '3.5.0',
+        },
+      ]
+      t.mock.method(globalThis, 'fetch', async () =>
+        Response.json(releases, { status: 200 })
+      )
+
+      const result = await getChangeLog()
+      assert.deepEqual(result, releases)
+    })
+  })
+
+  describe('getUserContributions', () => {
+    it('returns null when changelog fetch fails', async t => {
+      t.mock.method(globalThis, 'fetch', async () => {
+        throw new Error('network error')
+      })
+
+      const result = await getUserContributions(false, 'octocat')
+      assert.equal(result, null)
+    })
+
+    it('returns an empty array when changelog succeeds with no matching user', async t => {
+      const releases = [
+        {
+          name: '',
+          notes: ['[Fixed] Something - #1. Thanks @someoneelse!'],
+          pub_date: new Date().toISOString(),
+          version: '3.5.0',
+        },
+      ]
+      t.mock.method(globalThis, 'fetch', async () =>
+        Response.json(releases, { status: 200 })
+      )
+
+      const result = await getUserContributions(false, 'octocat')
+      assert.deepEqual(result, [])
+    })
+
+    it('returns matching contributions when changelog succeeds', async t => {
+      const releases = [
+        {
+          name: '',
+          notes: ['[Fixed] Something - #1. Thanks @octocat!'],
+          pub_date: new Date().toISOString(),
+          version: '3.5.0',
+        },
+      ]
+      t.mock.method(globalThis, 'fetch', async () =>
+        Response.json(releases, { status: 200 })
+      )
+
+      const result = await getUserContributions(false, 'octocat')
+      assert.equal(result?.length, 1)
+    })
+  })
+
+  describe('generateReleaseSummary', () => {
+    it('returns an empty array instead of throwing on HTTP 403', async t => {
+      t.mock.method(
+        globalThis,
+        'fetch',
+        async () => new Response('Forbidden', { status: 403 })
+      )
+
+      const result = await generateReleaseSummary('3.5.0')
+      assert.deepEqual(result, [])
+    })
+
+    it('returns an empty array instead of throwing on empty changelog', async t => {
+      t.mock.method(globalThis, 'fetch', async () =>
+        Response.json([], { status: 200 })
+      )
+
+      const result = await generateReleaseSummary('3.5.0')
+      assert.deepEqual(result, [])
+    })
+
+    it('returns an empty array instead of throwing when fetch rejects', async t => {
+      t.mock.method(globalThis, 'fetch', async () => {
+        throw new Error('offline')
+      })
+
+      const result = await generateReleaseSummary('3.5.0')
+      assert.deepEqual(result, [])
+    })
+
+    it('falls back to the latest release when no newer release exists', async t => {
+      const releases = [
+        {
+          name: '',
+          notes: ['[Fixed] Current release fix - #1'],
+          pub_date: new Date().toISOString(),
+          version: '3.5.0',
+        },
+      ]
+      t.mock.method(globalThis, 'fetch', async () =>
+        Response.json(releases, { status: 200 })
+      )
+
+      const result = await generateReleaseSummary('3.5.0')
+      assert.equal(result.length, 1)
+      assert.equal(result[0].latestVersion, '3.5.0')
+      assert.equal(result[0].bugfixes.length, 1)
+    })
+
+    it('returns recent releases newer than the current version', async t => {
+      const releases = [
+        {
+          name: '',
+          notes: ['[New] Newer feature - #2'],
+          pub_date: new Date().toISOString(),
+          version: '3.6.0',
+        },
+        {
+          name: '',
+          notes: ['[Fixed] Older fix - #1'],
+          pub_date: new Date().toISOString(),
+          version: '3.5.0',
+        },
+      ]
+      t.mock.method(globalThis, 'fetch', async () =>
+        Response.json(releases, { status: 200 })
+      )
+
+      const result = await generateReleaseSummary('3.5.0')
+      assert.equal(result.length, 1)
+      assert.equal(result[0].latestVersion, '3.6.0')
+      assert.equal(result[0].enhancements.length, 1)
     })
   })
 })

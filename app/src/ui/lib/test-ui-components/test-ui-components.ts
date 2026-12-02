@@ -396,9 +396,14 @@ export function showTestUI(
   }
 
   async function showFakeReleaseNotesPopup() {
+    const newReleases = await generateDevReleaseSummary()
+    if (newReleases.length === 0) {
+      return
+    }
+
     dispatcher.showPopup({
       type: PopupType.ReleaseNotes,
-      newReleases: await generateDevReleaseSummary(),
+      newReleases,
     })
   }
 
