@@ -13,6 +13,12 @@ interface IDialogContentProps {
    * unmounted).
    */
   readonly onRef?: (element: HTMLDivElement | null) => void
+
+  /**
+   * Optional tabIndex applied to the content container (e.g. `0` for
+   * scrollable dialog content regions so keyboard users can scroll them).
+   */
+  readonly tabIndex?: number
 }
 
 /**
@@ -29,7 +35,11 @@ export class DialogContent extends React.Component<IDialogContentProps, {}> {
     const className = classNames('dialog-content', this.props.className)
 
     return (
-      <div className={className} ref={this.props.onRef}>
+      <div
+        className={className}
+        ref={this.props.onRef}
+        tabIndex={this.props.tabIndex}
+      >
         {this.props.children}
       </div>
     )

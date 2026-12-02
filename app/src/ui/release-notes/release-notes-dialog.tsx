@@ -181,7 +181,7 @@ export class ReleaseNotes extends React.Component<IReleaseNotesProps, {}> {
         onSubmit={this.updateNow}
         title={dialogHeader}
       >
-        <DialogContent>
+        <DialogContent tabIndex={0}>
           {this.renderPretext(pretext)}
           {contents}
         </DialogContent>
