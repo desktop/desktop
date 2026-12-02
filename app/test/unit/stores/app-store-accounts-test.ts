@@ -603,12 +603,17 @@ describe('AppStore repository accounts', () => {
   it('synchronizes external authorship after settings, profile, and repository changes', async t => {
     const calls: string[] = []
     const retries: Array<boolean | undefined> = []
+    const applications: Array<boolean | undefined> = []
     t.mock.method(
       appStore['externalAuthorship'],
       'synchronize',
-      async (options?: { readonly retry?: boolean }) => {
+      async (options?: {
+        readonly retry?: boolean
+        readonly applyGlobalConfig?: boolean
+      }) => {
         calls.push(stores.accountsStore.getCommitIdentitySettings().mode)
         retries.push(options?.retry)
+        applications.push(options?.applyGlobalConfig)
       }
     )
     appStore['externalAuthorshipReady'] = true
@@ -619,15 +624,20 @@ describe('AppStore repository accounts', () => {
     await appStore._updateCommitIdentitySettings('desktop', [], true)
     assert.deepEqual(calls, ['desktop'])
     assert.deepEqual(retries, [true])
+    assert.deepEqual(applications, [true])
+    await appStore._updateCommitIdentitySettings('desktop', [], true)
+    assert.deepEqual(applications, [true, false])
     await stores.accountsStore.addAccount(alice)
-    assert.equal(calls.length, 2)
-    assert.deepEqual(retries, [true, false])
+    assert.equal(calls.length, 3)
+    assert.deepEqual(retries, [true, true, false])
+    assert.deepEqual(applications, [true, false, false])
     const { setupEmptyRepository } = await import('../../helpers/repositories')
     const local = await setupEmptyRepository(t)
     const repository = await addRepository(local.path, 'alice')
     const before = calls.length
     await appStore._updateRepositoryAccount(repository, 'bob')
     assert.ok(calls.length > before)
+    assert.ok(applications.slice(before).every(apply => apply === false))
   })
 
   for (const change of [

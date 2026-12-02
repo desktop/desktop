@@ -4836,12 +4836,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
     edits: ReadonlyArray<ICommitIdentityEdit>,
     manageExternalApplications?: boolean
   ): Promise<void> {
+    const previous = this.accountsStore.getCommitIdentitySettings()
     this.accountsStore.updateCommitIdentitySettings(
       mode,
       edits,
       manageExternalApplications
     )
-    await this.synchronizeExternalAuthorship()
+    await this.synchronizeExternalAuthorship({
+      applyGlobalConfig:
+        JSON.stringify(previous) !==
+        JSON.stringify(this.accountsStore.getCommitIdentitySettings()),
+    })
     if (this.selectedRepository instanceof Repository) {
       await this._refreshAuthor(this.selectedRepository)
     }
@@ -4860,7 +4865,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.accountsStore.updateCommitIdentitySettings('desktop', [
         { endpoint: identity.endpoint, login: identity.login, email },
       ])
-      await this.synchronizeExternalAuthorship()
+      await this.synchronizeExternalAuthorship({
+        applyGlobalConfig: identity.email !== email,
+      })
     }
     await this._refreshAuthor(repository)
   }
@@ -5672,8 +5679,15 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   private synchronizeExternalAuthorship({
     retry = true,
-  }: { readonly retry?: boolean } = {}): Promise<void> {
-    const update = this.externalAuthorship.synchronize({ retry })
+    applyGlobalConfig = false,
+  }: {
+    readonly retry?: boolean
+    readonly applyGlobalConfig?: boolean
+  } = {}): Promise<void> {
+    const update = this.externalAuthorship.synchronize({
+      retry,
+      applyGlobalConfig,
+    })
     const existing = this.externalAuthorshipUpdates.get(update)
     if (existing !== undefined) {
       return existing

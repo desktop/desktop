@@ -180,7 +180,7 @@ Preferences Save applies it and Cancel discards the draft. Selecting **Use Git
 configuration** suspends external management while remembering the checkbox;
 returning to Desktop management reactivates the saved choice.
 
-When enabled, Desktop appends a marked include after the existing contents of
+When enabled, Desktop appends a plain include after the existing contents of
 the global Git configuration. The relative include points to
 `.github-desktop-identities/identities.gitconfig` beside that global config,
 whether it is the usual home-directory file, an XDG config, or Git's configured
@@ -211,7 +211,10 @@ Worktree metadata matching does not extend to nested repositories or submodules.
 The included `user.name` and `user.email` are **global defaults**. Repository-local
 and worktree-specific configuration, explicit `author.*`/`committer.*` settings,
 and environment or command-line overrides keep normal Git precedence. Desktop
-does not move the include to defeat later global edits. Consequently external
+does not move or restore an installed include during background synchronization.
+Applying edited authorship settings explicitly restores the include if absent
+and moves it after later global settings; saving unrelated preferences does not.
+Consequently external
 applications may intentionally use a different identity from Desktop, whose own
 author/committer environment variables continue to work independently.
 
@@ -236,19 +239,28 @@ Retained identities continue working after sign-out.
 
 Identity filenames are derived from the account endpoint and login, not its name
 or email. Editing an identity or refreshing its effective profile fields replaces
-only that account's file, without resolving Git directories, rebuilding routing
-or editing the global include. Each identity file is replaced atomically, but
+only that account's file, without resolving Git directories or rebuilding routing.
+Explicit authorship edits also check the global include's placement as described
+above; automatic profile refreshes do not. Each identity file is replaced atomically, but
 edits to multiple accounts take effect independently rather than as one transaction.
 Failed writes can be retried; unchanged identities are left alone.
 Synchronization requires Desktop to be running; it does not watch or rewrite
 configuration while closed.
 
-Disabling external management or switching to Git mode first removes the marked
+Disabling external management or switching to Git mode first removes the
 global include, then deletes the entire managed directory, including old generated
 identity files. This reveals the user's current configuration without restoring
 stale backups or accessing repositories. Other global configuration is preserved.
-The marked include can use LF or CRLF line endings; converting the global file's
-line endings does not prevent synchronization or removal.
+Desktop identifies its include by the exact value
+`.github-desktop-identities/identities.gitconfig`, not section layout or comments.
+Git parses configuration and removes matching entries from a temporary copy,
+preserving unrelated entries, including other paths in the same include section.
+When applying settings, Desktop appends its stanza at the end of that copy
+because `git config --add` may insert into an earlier include section.
+Git validates that the complete ordered list of unrelated entries is unchanged
+before Desktop atomically publishes the result under the global file's Git lock.
+LF and CRLF files are supported; Git may leave empty section headers or adjust
+formatting. Legacy marker comments are ignored and may remain after removal.
 If the include cannot be safely removed, Desktop leaves the referenced files intact.
 If unexpected files, symlinks, or directories are present in the managed directory,
 Desktop removes its include but preserves the directory and reports the cleanup
@@ -263,10 +275,12 @@ failure once. The desired preference and installation location are retained
 across restart.
 Background updates do not retry unchanged failed inputs during the same session.
 Changing relevant inputs, saving authorship preferences again, or restarting
-Desktop retries synchronization. Cleanup failures retain the installation record
+Desktop retries synchronization. Failed explicit include repairs retain their
+pending intent for retry or restart; successful repairs clear it.
+Cleanup failures retain the installation record
 for recovery; retries do not lock the global configuration after its managed
 include is already absent. To deactivate
-manually, remove the marked global include block or empty the managed routing file.
+manually, remove the matching `include.path` entry or empty the managed routing file.
 Do not delete referenced identity files while the routing file is active.
 
 The commit-author popover checks the effective managed email against the assigned
