@@ -4,6 +4,7 @@
     position: absolute;
     content: '';
     z-index: var(--nudge-arrow-z-index);
+    pointer-events: none;
   }
 
   // branch menu highlight arrow and
