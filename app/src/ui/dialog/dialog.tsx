@@ -710,6 +710,16 @@ export class Dialog extends React.Component<DialogProps, IDialogState> {
       this.updateTitleId()
     }
 
+    if (!prevProps.disabled && this.props.disabled && this.dialogElement) {
+      if (
+        !document.activeElement ||
+        document.activeElement === document.body ||
+        !this.dialogElement.contains(document.activeElement)
+      ) {
+        this.dialogElement.focus()
+      }
+    }
+
     this.checkIsTopMostDialog(this.context.isTopMost)
   }
 
