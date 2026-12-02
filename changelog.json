@@ -1,5 +1,15 @@
 {
   "releases": {
+    "3.7.2-beta1": [
+      "[New] Configure a separate commit name and email for each repository's assigned account without changing other Git applications - #23229",
+      "[Added] Choose which repositories use an account from the Accounts settings - #376",
+      "[Fixed] Checking for updates no longer gets stuck if fetching release notes fails - #23258",
+      "[Fixed] Prevent unnecessary crashes from ResizeObserver loop notifications and improve unknown crash diagnostics - #23228",
+      "[Fixed] Keep new commits visible without duplicate history rows after committing on a short branch - #23234",
+      "[Fixed] Eliminate input delay before committing, fetching, pulling, and pushing - #23219",
+      "[Improved] Improve Git checkout and SSH host handling - #23239",
+      "[Improved] Added Ctrl+P/N shortcuts for navigating lists on macOS - #21434. Thanks @jackfreem!"
+    ],
     "3.7.1": [
       "[Fixed] Improve protection against revoked certificate authorities - #23217",
       "[Fixed] Commit-range and branch-comparison diffs ignore configured `diff.external` tools - #23214",
