@@ -3511,6 +3511,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const autoRoute =
       !useCopilot && this.shouldAutoRouteToCopilotConflictResolution(repository)
 
+    const showMultiCommitOperationPopupIfNeeded = () => {
+      if (
+        !this.popupManager.areTherePopupsOfType(PopupType.MultiCommitOperation)
+      ) {
+        this._showPopup({
+          type: PopupType.MultiCommitOperation,
+          repository,
+        })
+      }
+    }
+
     if (autoRoute && this.isCopilotConflictDisclaimerFresh()) {
       // Global pref is on and disclaimer is fresh — go straight to Copilot.
       this._setMultiCommitOperationStepWithCopilotResolution(
@@ -3522,10 +3533,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         true
       )
 
-      this._showPopup({
-        type: PopupType.MultiCommitOperation,
-        repository,
-      })
+      showMultiCommitOperationPopupIfNeeded()
 
       await this._startCopilotConflictResolution(repository)
     } else if (useCopilot) {
@@ -3534,10 +3542,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         conflictState: mcoConflictState,
       })
 
-      this._showPopup({
-        type: PopupType.MultiCommitOperation,
-        repository,
-      })
+      showMultiCommitOperationPopupIfNeeded()
 
       // Auto-route to Copilot: the user previously opted into Copilot
       // resolution during this operation, so skip the manual dialog.
@@ -3548,10 +3553,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         conflictState: mcoConflictState,
       })
 
-      this._showPopup({
-        type: PopupType.MultiCommitOperation,
-        repository,
-      })
+      showMultiCommitOperationPopupIfNeeded()
 
       if (autoRoute) {
         // Global pref is on but disclaimer is stale — show conflicts first
@@ -11854,6 +11856,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
         theirBranch,
       },
     })
+
+    if (
+      this.popupManager.areTherePopupsOfType(PopupType.MultiCommitOperation)
+    ) {
+      return
+    }
 
     return this._showPopup({
       type: PopupType.MultiCommitOperation,
