@@ -884,6 +884,65 @@ describe('external authorship', () => {
     await assert.rejects(createManager().synchronize(), /bad config line/)
   })
 
+  for (const savedRoute of [true, false]) {
+    it(`does not use an enclosing checkout for a deinitialized submodule with saved routing=${savedRoute}`, async t => {
+      const { manager, state, createManager, initial, storage, home, git } =
+        await setup(t)
+      const source = await setupEmptyRepository(t)
+      await git(['commit', '--allow-empty', '-m', 'Initial'], source.path)
+      await git([
+        '-c',
+        'protocol.file.allow=always',
+        'submodule',
+        'add',
+        '--',
+        source.path,
+        'nested',
+      ])
+      await git(['commit', '-am', 'Add submodule'])
+      const nested = join(initial.path, 'nested')
+      state.repositories = [
+        assigned(initial.path, 1, 'bob'),
+        assigned(nested, 2, 'alice'),
+      ]
+      if (savedRoute) {
+        await manager.synchronize()
+        assert.equal(await git(['config', 'user.name'], nested), alice.name)
+      }
+      const installation = storage.getItem('external-authorship-installation')
+      await git(['submodule', 'deinit', '-f', '--', 'nested'])
+      const linked = join(home, 'parent-worktree')
+      await git(['worktree', 'add', '--detach', linked, 'HEAD'])
+      const warning = t.mock.method(log, 'warn')
+      if (savedRoute) {
+        await createManager().synchronize()
+        assert.equal(
+          storage.getItem('external-authorship-installation'),
+          installation
+        )
+        assert.equal(await git(['config', 'user.name']), bob.name)
+        assert.equal(await git(['config', 'user.name'], linked), bob.name)
+      } else {
+        await assert.rejects(
+          createManager().synchronize(),
+          /Locate 'test' before enabling external authorship/
+        )
+        assert.equal(await git(['config', 'user.name']), 'Original')
+        assert.equal(await git(['config', 'user.name'], linked), 'Original')
+      }
+      assert.equal(warning.mock.callCount(), 1)
+    })
+  }
+
+  it('resolves a symlinked checkout root without treating it as an enclosing checkout', async t => {
+    const { manager, state, home, initial, git } = await setup(t)
+    const linked = join(home, 'repository-link')
+    await symlink(initial.path, linked, __WIN32__ ? 'junction' : 'dir')
+    state.repositories = [assigned(linked)]
+    await manager.synchronize()
+    assert.equal(await git(['config', 'user.name'], linked), alice.name)
+  })
+
   it('removes routes on unassignment and removal without restoring stale global values', async t => {
     const { manager, state, globalPath, git } = await setup(t)
     await manager.synchronize()

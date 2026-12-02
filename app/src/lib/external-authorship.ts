@@ -331,15 +331,17 @@ interface IGitDirectories {
   readonly commonDir: string
 }
 
+/** Return no directories when Git discovers an enclosing checkout instead. */
 async function resolveDirectories(
   repository: Repository
-): Promise<IGitDirectories> {
+): Promise<IGitDirectories | undefined> {
   const result = await git(
     [
       'rev-parse',
       '--path-format=absolute',
       '--absolute-git-dir',
       '--git-common-dir',
+      '--show-cdup',
     ],
     repository.path,
     'externalAuthorshipDirectories'
@@ -347,7 +349,9 @@ async function resolveDirectories(
   // Newlines in paths are exceedingly rare. Rejecting them lets us read both
   // directories in one Git invocation rather than two, since rev-parse separates
   // these paths with newlines. Revisit if rev-parse supports NUL-delimited output.
-  const paths = /^([^\r\n]+)\r?\n([^\r\n]+)\r?\n$/.exec(result.stdout)
+  const paths = /^([^\r\n]+)\r?\n([^\r\n]+)\r?\n([^\r\n]*)\r?\n$/.exec(
+    result.stdout
+  )
   if (
     paths === null ||
     !Path.isAbsolute(paths[1]) ||
@@ -356,6 +360,12 @@ async function resolveDirectories(
     throw new Error(
       `Unable to read Git directories for '${repository.name}'. External authorship paths must be absolute and cannot contain line breaks.`
     )
+  }
+  if (paths[3] !== '') {
+    log.warn(
+      `Ignoring enclosing checkout Git directories for unavailable repository '${repository.name}'`
+    )
+    return undefined
   }
   return {
     gitDir: Path.normalize(paths[1]),
@@ -514,7 +524,9 @@ export function createExternalAuthorshipManager(
       if (metadata === undefined && !repository.missing) {
         try {
           metadata = await resolveDirectories(repository)
-          directories.set(repository.path, metadata)
+          if (metadata !== undefined) {
+            directories.set(repository.path, metadata)
+          }
         } catch (error) {
           const cause = error instanceof Error ? error.cause : undefined
           const unavailable =
