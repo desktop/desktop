@@ -825,6 +825,11 @@ export class Dispatcher {
     return this.appStore._push(repository)
   }
 
+  /** Push the current branch and ask the server to skip CI. */
+  public pushWithCISkip(repository: Repository): Promise<void> {
+    return this.appStore._push(repository, { ciSkip: true })
+  }
+
   private pushWithOptions(repository: Repository, options?: PushOptions) {
     if (options !== undefined && options.forceWithLease) {
       this.dropCurrentBranchFromForcePushList(repository)
