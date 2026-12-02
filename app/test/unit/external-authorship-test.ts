@@ -908,13 +908,13 @@ describe('external authorship', () => {
     assert.equal(locateGlobalConfig.mock.callCount(), discoveries)
     state.repositories = [assigned(state.repositories[0].path, 99, 'bob')]
     await assert.rejects(manager.synchronize({ retry: false }), /EEXIST/)
-    assert.equal(locateGlobalConfig.mock.callCount(), discoveries + 1)
+    assert.equal(locateGlobalConfig.mock.callCount(), discoveries)
     state.settings = {
       ...state.settings,
       identities: [{ ...alice, name: 'Updated' }, bob],
     }
     await assert.rejects(manager.synchronize({ retry: false }), /EEXIST/)
-    assert.equal(locateGlobalConfig.mock.callCount(), discoveries + 2)
+    assert.equal(locateGlobalConfig.mock.callCount(), discoveries)
     await unlink(`${globalPath}.lock`)
     await manager.synchronize()
     assert.match(await readFile(globalPath, 'utf8'), /identities\.gitconfig/)
@@ -968,30 +968,52 @@ describe('external authorship', () => {
     assert.deepEqual(await readdir(home), [])
   })
 
-  it('uninstalls the previous global target before installing in a new location', async t => {
+  it('keeps the recorded global location until disabling and re-enabling management', async t => {
     const { createExternalAuthorshipManager } = await import(
       '../../src/lib/external-authorship'
     )
-    const { manager, state, storage, home, globalPath } = await setup(t)
+    const { manager, state, storage, home, globalPath, git, initial } =
+      await setup(t)
     const original = await readFile(globalPath)
     await manager.synchronize()
     const nextHome = await createTempDirectory(t)
     const nextGlobalPath = join(nextHome, '.gitconfig')
     await writeFile(nextGlobalPath, original)
-    const nextManager = createExternalAuthorshipManager(
-      storage,
-      () => state,
-      async () => nextGlobalPath
-    )
+    const locate = t.mock.fn(async () => nextGlobalPath)
+    const createNextManager = () =>
+      createExternalAuthorshipManager(storage, () => state, locate)
+    const nextManager = createNextManager()
     await nextManager.synchronize()
     assert.ok((await readFile(globalPath, 'utf8')).includes(managedFile))
     assert.deepEqual(await readFile(nextGlobalPath), original)
+    state.settings = {
+      ...state.settings,
+      identities: [{ ...alice, name: 'Updated Alice' }, bob],
+    }
     await nextManager.synchronize({ applyGlobalConfig: true })
+    await createNextManager().synchronize({ applyGlobalConfig: true })
+    assert.equal(locate.mock.callCount(), 0)
+    assert.equal(await git(['config', 'user.name']), 'Updated Alice')
+    assert.deepEqual(await readFile(nextGlobalPath), original)
+    assert.deepEqual(await readdir(nextHome), ['.gitconfig'])
+
+    state.settings = { ...state.settings, manageExternalApplications: false }
+    await nextManager.synchronize()
     assert.deepEqual(await readFile(globalPath), original)
     await assert.rejects(lstat(join(home, managedDirectory)), {
       code: 'ENOENT',
     })
+    assert.deepEqual(await readFile(nextGlobalPath), original)
+    assert.equal(locate.mock.callCount(), 0)
+
+    state.settings = { ...state.settings, manageExternalApplications: true }
+    await nextManager.synchronize({ applyGlobalConfig: true })
+    assert.equal(locate.mock.callCount(), 1)
     assert.ok((await readFile(nextGlobalPath, 'utf8')).includes(managedFile))
+    assert.equal(
+      await git(['config', 'user.name'], initial.path, nextGlobalPath),
+      'Updated Alice'
+    )
     state.settings = { ...state.settings, manageExternalApplications: false }
     await nextManager.synchronize()
     assert.deepEqual(await readdir(nextHome), ['.gitconfig'])

@@ -185,6 +185,10 @@ the global Git configuration. The relative include points to
 `.github-desktop-identities/identities.gitconfig` beside that global config,
 whether it is the usual home-directory file, an XDG config, or Git's configured
 global path.
+Desktop records this logical path for subsequent updates and cleanup, including
+after restart. Changing global configuration locations while management is
+enabled is not supported. To adopt a different location, disable management and
+save, then enable it and save again so Git selects the location anew.
 Symlinked global configuration stays symlinked; relative paths resolve beside the
 logical config path, as they do in Git. Desktop obtains candidate paths from
 `git var GIT_CONFIG_GLOBAL` and matches the file selected by Git's config editor,

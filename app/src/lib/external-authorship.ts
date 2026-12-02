@@ -439,7 +439,6 @@ export function createExternalAuthorshipManager(
   let synchronized:
     | {
         readonly routingKey: string
-        readonly globalPath: string
         readonly identities: ReadonlyMap<string, string>
       }
     | undefined
@@ -462,7 +461,7 @@ export function createExternalAuthorshipManager(
       return
     }
 
-    let installation = readInstallation(storage)
+    const installation = readInstallation(storage)
     applyGlobalConfig ||= installation?.applyPending === true
     const identities = new Map<string, string>()
     for (const identity of settings.identities) {
@@ -489,28 +488,18 @@ export function createExternalAuthorshipManager(
     const routingKey = JSON.stringify(
       inputs.map(({ repository, accountKey }) => [repository.path, accountKey])
     )
-    const routingInputsChanged = synchronized?.routingKey !== routingKey
+    const routingChanged = synchronized?.routingKey !== routingKey
     const identitiesChanged =
       synchronized?.identities.size !== identities.size ||
       [...identities].some(
         ([key, contents]) => synchronized?.identities.get(key) !== contents
       )
-    if (!routingInputsChanged && !identitiesChanged && !applyGlobalConfig) {
+    if (!routingChanged && !identitiesChanged && !applyGlobalConfig) {
       return
     }
 
     const globalPath =
-      installation?.includeInstalled === true && !applyGlobalConfig
-        ? installation.globalPath
-        : Path.resolve(await locateGlobalConfig())
-    const routingChanged =
-      routingInputsChanged || synchronized?.globalPath !== globalPath
-    if (installation !== undefined && installation.globalPath !== globalPath) {
-      // If cleanup fails, the next request must retry the full installation.
-      synchronized = undefined
-      await uninstallExternalAuthorship(installation.globalPath)
-      installation = undefined
-    }
+      installation?.globalPath ?? Path.resolve(await locateGlobalConfig())
     const directory = Path.join(Path.dirname(globalPath), directoryName)
     const routerPath = Path.join(directory, fileName)
     await ensureIdentityDirectory(directory)
@@ -565,7 +554,7 @@ export function createExternalAuthorshipManager(
           })
         )
       }
-      synchronized = { routingKey, globalPath, identities }
+      synchronized = { routingKey, identities }
       return
     }
 
@@ -632,7 +621,7 @@ export function createExternalAuthorshipManager(
       stateKey,
       JSON.stringify({ globalPath, routes, includeInstalled: true })
     )
-    synchronized = { routingKey, globalPath, identities }
+    synchronized = { routingKey, identities }
     const paths = new Set(repositories.map(repository => repository.path))
     for (const path of directories.keys()) {
       if (!paths.has(path)) {
