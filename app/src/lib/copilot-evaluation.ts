@@ -86,7 +86,8 @@ function createLiveClient(repositoryPath: string, home: string): CopilotClient {
         COPILOT_HOME: join(home, '.copilot'),
         XDG_CONFIG_HOME: join(home, '.config'),
       }),
-      GITHUB_COPILOT_INTEGRATION_ID: 'copilot-desktop',
+      GITHUB_COPILOT_INTEGRATION_ID:
+        process.env.GITHUB_COPILOT_INTEGRATION_ID?.trim() || 'copilot-desktop',
     },
     gitHubToken: explicitToken(),
     useLoggedInUser: false,

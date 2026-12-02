@@ -148,10 +148,13 @@ tokens scoped strictly to `desktop/copilot-evals`:
 
 - **`dispatch-pr`** (`pull_request` `opened`, `synchronize`, `reopened`): runs
   only for same-repository pull requests
-  (`github.event.pull_request.head.repo.full_name == 'desktop/desktop'`),
-  blocking fork PRs from accessing App secrets or triggering runs. It sends a
-  `desktop-pr-eval` dispatch with a generated delivery UUID, PR number, and
-  immutable `headSha` / `baseSha`.
+  (`github.event.pull_request.head.repo.full_name == 'desktop/desktop'`)
+  excluding Dependabot (`github.actor != 'dependabot[bot]'` and
+  `github.event.pull_request.user.login != 'dependabot[bot]'`), blocking fork
+  PRs from accessing App secrets or triggering runs and avoiding Dependabot PRs
+  that do not receive repository Actions secrets or need automated Copilot
+  evaluations. It sends a `desktop-pr-eval` dispatch with a generated delivery
+  UUID, PR number, and immutable `headSha` / `baseSha`.
 - **`dispatch-development`** (`push` to `refs/heads/development`, excluding
   deletions): sends a `desktop-development-push` dispatch with a generated
   delivery UUID and the pushed `before` / `after` SHAs.
