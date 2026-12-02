@@ -797,6 +797,32 @@ export interface IDailyMeasures {
   readonly copilotAssistedCommitConsentDeclinedCount: number
   /** Failed non-empty workflows, excluding acceptance, cancellation and decline. */
   readonly copilotAssistedCommitErrorCount: number
+  /** Failed workflows stopped by changed authorization or a retired session. */
+  readonly copilotAssistedCommitErrorAuthorizationCount: number
+  /** Failed workflows with a typed Copilot payment-required error. */
+  readonly copilotAssistedCommitErrorQuotaOrBillingCount: number
+  /** Failed workflows with a typed planning timeout. */
+  readonly copilotAssistedCommitErrorTimeoutCount: number
+  /** Failed workflows with an invalid response or rejected plan. */
+  readonly copilotAssistedCommitErrorInvalidPlanCount: number
+  /** Failed workflows with an invalid, unsafe or oversized planning input. */
+  readonly copilotAssistedCommitErrorInvalidRequestCount: number
+  /** Failed workflows with changed selection, repository or index. */
+  readonly copilotAssistedCommitErrorInputChangedCount: number
+  /** Failed workflows with commit, hook or commit-verification errors. */
+  readonly copilotAssistedCommitErrorCommitCount: number
+  /** Failed workflows with rollback or cleanup errors. */
+  readonly copilotAssistedCommitErrorRecoveryCount: number
+  /** Failed workflows without a recognized typed cause. */
+  readonly copilotAssistedCommitErrorOtherCount: number
+  /** Failed workflows before the first model request dispatch. */
+  readonly copilotAssistedCommitErrorBeforePlanningCount: number
+  /** Failed workflows during model planning, including response validation. */
+  readonly copilotAssistedCommitErrorPlanningCount: number
+  /** Failed workflows during local plan and repository-rule validation. */
+  readonly copilotAssistedCommitErrorValidationCount: number
+  /** Failed workflows during native execution or pre-acceptance finalization. */
+  readonly copilotAssistedCommitErrorExecutionCount: number
   /** Successful explicit empty commits in assisted mode, without AI run counts. */
   readonly copilotAssistedCommitEmptyCommitCount: number
   /** Commits belonging to locally accepted non-empty assisted workflows. */

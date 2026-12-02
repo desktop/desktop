@@ -258,6 +258,7 @@ export class AssistedCommitCoordinator {
     }
     let outcome: AssistedCommitRunOutcome | undefined
     let verifiedCancellation = false
+    let failureError: unknown
 
     run.metrics.once('copilotAssistedCommitStartedCount')
     try {
@@ -320,6 +321,7 @@ export class AssistedCommitCoordinator {
       this.acceptLocal(run, result)
       outcome = { kind: 'local-ready', result }
     } catch (error) {
+      failureError = error
       run.metrics.diagnose(error)
       const failure = await this.recovery.handleFailure(run, error)
       outcome = failure.outcome
@@ -327,15 +329,27 @@ export class AssistedCommitCoordinator {
     } finally {
       try {
         outcome = await this.recovery.finish(run, outcome, verifiedCancellation)
+      } catch (error) {
+        failureError = new AggregateError(
+          [outcome?.kind === 'error' ? outcome.error : failureError, error],
+          'Assisted commit settlement failed'
+        )
+        outcome = undefined
+        throw error
       } finally {
         if (!run.finalized) {
-          run.metrics.once(
-            run.declined
-              ? 'copilotAssistedCommitConsentDeclinedCount'
-              : run.cancelledByUser
-              ? 'copilotAssistedCommitCancelledCount'
-              : 'copilotAssistedCommitErrorCount'
-          )
+          if (run.declined || run.cancelledByUser) {
+            run.metrics.once(
+              run.declined
+                ? 'copilotAssistedCommitConsentDeclinedCount'
+                : 'copilotAssistedCommitCancelledCount'
+            )
+          } else {
+            run.metrics.failed(
+              outcome?.kind === 'error' ? outcome.error : failureError,
+              run.authorizationError !== undefined
+            )
+          }
         }
         await run.metrics.flush()
       }

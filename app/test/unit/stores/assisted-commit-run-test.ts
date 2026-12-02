@@ -46,6 +46,7 @@ import {
   CopilotAssistedCommitResponseSchema,
 } from '../../../src/lib/copilot-assisted-commit'
 import { CopilotError } from '../../../src/lib/copilot-error'
+import { ErrorWithMetadata } from '../../../src/lib/error-with-metadata'
 import { assistedCommitErrorCauses } from '../../../src/lib/assisted-commit-run'
 import { AccountRequiresSignInError } from '../../../src/lib/credential-sessions'
 import { Account } from '../../../src/models/account'
@@ -59,6 +60,42 @@ import {
 } from '../../../src/lib/git/repository-operation'
 
 describe('AppStore assisted commit runs', () => {
+  for (const failure of ['timed-out', 'invalid-response'] as const) {
+    it(`classifies ${failure} after real planner dispatch`, async t => {
+      const source = await seed(t, { file: 'before\n' })
+      await writeFile(join(source.path, 'file'), 'after\n')
+      const h = await createAssistedCommitRunHarness(t)
+      const repository = await h.register(source)
+      h.propose.mock.restore()
+      h.planner.send.mock.mockImplementation(async () => {
+        if (failure === 'timed-out') {
+          throw new CopilotAssistedCommitError('timed-out', 'Synthetic timeout')
+        }
+        return assistantMessage('Not a valid response')
+      })
+      const outcome = await h.dispatcher.createCopilotAssistedCommits(
+        repository,
+        h.request(repository)
+      )
+      assert.strictEqual(outcome.kind, 'error')
+      const measures = await h.measures()
+      assert.strictEqual(measures.copilotAssistedCommitErrorCount, 1)
+      assert.strictEqual(measures.copilotAssistedCommitErrorPlanningCount, 1)
+      assert.strictEqual(
+        measures.copilotAssistedCommitErrorBeforePlanningCount,
+        0
+      )
+      assert.strictEqual(
+        measures.copilotAssistedCommitErrorTimeoutCount,
+        failure === 'timed-out' ? 1 : 0
+      )
+      assert.strictEqual(
+        measures.copilotAssistedCommitErrorInvalidPlanCount,
+        failure === 'invalid-response' ? 1 : 0
+      )
+    })
+  }
+
   for (const failure of ['prompt-too-large', 'session-setup'] as const) {
     it(`does not count model planning when ${failure} prevents request dispatch`, async t => {
       const source = await seed(t, { one: 'before\n', two: 'before\n' })
@@ -97,6 +134,18 @@ describe('AppStore assisted commit runs', () => {
       assert.strictEqual(measures.copilotAssistedCommitStartedCount, 1)
       assert.strictEqual(measures.copilotAssistedCommitPlanningStartedCount, 0)
       assert.strictEqual(measures.copilotAssistedCommitErrorCount, 1)
+      assert.strictEqual(
+        measures.copilotAssistedCommitErrorBeforePlanningCount,
+        1
+      )
+      assert.strictEqual(
+        measures.copilotAssistedCommitErrorInvalidRequestCount,
+        failure === 'prompt-too-large' ? 1 : 0
+      )
+      assert.strictEqual(
+        measures.copilotAssistedCommitErrorOtherCount,
+        failure === 'session-setup' ? 1 : 0
+      )
       assert.strictEqual(measures.copilotAssistedCommitAcceptedCount, 0)
     })
   }
@@ -155,6 +204,12 @@ describe('AppStore assisted commit runs', () => {
     assert.strictEqual(measures.copilotAssistedCommitMultiCommitRunCount, 0)
     assert.strictEqual(measures.copilotAssistedCommitFallbackCount, 0)
     assert.strictEqual(measures.copilotAssistedCommitErrorCount, 0)
+    assert.strictEqual(
+      Object.entries(measures)
+        .filter(([key]) => /^copilotAssistedCommitError.+Count$/.test(key))
+        .reduce((sum, [, value]) => sum + Number(value), 0),
+      0
+    )
     assert.strictEqual(measures.copilotAssistedCommitRecoveryAttemptCount, 0)
     assert.strictEqual(measures.manualCommitWorkflowCount, 0)
     assert.strictEqual(h.state(repository).isCommitting, false)
@@ -883,8 +938,75 @@ describe('AppStore assisted commit runs', () => {
     assert.strictEqual(measures.copilotAssistedCommitStartedCount, 4)
     assert.strictEqual(measures.copilotAssistedCommitPlanRejectedCount, 1)
     assert.strictEqual(measures.copilotAssistedCommitErrorCount, 3)
+    assert.strictEqual(measures.copilotAssistedCommitErrorInvalidPlanCount, 1)
+    assert.strictEqual(
+      measures.copilotAssistedCommitErrorQuotaOrBillingCount,
+      1
+    )
+    assert.strictEqual(measures.copilotAssistedCommitErrorRecoveryCount, 1)
     assert.strictEqual(measures.copilotAssistedCommitCancelledCount, 1)
     assert.strictEqual(measures.copilotAssistedCommitAcceptedCount, 0)
+  })
+
+  it('classifies settlement failures by the recovery-enriched failure outcome', async t => {
+    const source = await seed(t, { 'file.txt': 'before\n' })
+    await writeFile(join(source.path, 'file.txt'), 'after\n')
+    const h = await createAssistedCommitRunHarness(t)
+    const repository = await h.register(source)
+    const recovery = h.assisted.recovery
+    const handleFailure = recovery.handleFailure
+    const finish = recovery.finish
+    const settlementError = new Error('Settlement failed')
+    t.mock.method(
+      recovery,
+      'handleFailure',
+      async (...args: Parameters<typeof handleFailure>) => {
+        const failure = await handleFailure(...args)
+        if (failure.outcome.kind !== 'error') {
+          return failure
+        }
+        const enriched = new AssistedCommitError(
+          'recovery-failed',
+          'Rollback failed',
+          { cause: failure.outcome.error }
+        )
+        return {
+          ...failure,
+          outcome: {
+            kind: 'error' as const,
+            error: new ErrorWithMetadata(enriched, {}),
+          },
+        }
+      }
+    )
+    t.mock.method(
+      recovery,
+      'finish',
+      async (...args: Parameters<typeof finish>) => {
+        await finish(...args)
+        throw settlementError
+      }
+    )
+    h.propose.mock.mockImplementation(
+      async (_account, _analysis, _path, options) => {
+        options?.onPlanningStarted?.()
+        throw new Error('SDK failed')
+      }
+    )
+
+    await assert.rejects(
+      h.dispatcher.createCopilotAssistedCommits(
+        repository,
+        h.request(repository)
+      ),
+      error => error === settlementError
+    )
+
+    const measures = await h.measures()
+    assert.strictEqual(measures.copilotAssistedCommitErrorCount, 1)
+    assert.strictEqual(measures.copilotAssistedCommitErrorRecoveryCount, 1)
+    assert.strictEqual(measures.copilotAssistedCommitErrorOtherCount, 0)
+    assert.strictEqual(measures.copilotAssistedCommitErrorPlanningCount, 1)
   })
 
   it('reconciles changed selected text by original content anchors, never stale line offsets', async t => {
@@ -1156,6 +1278,10 @@ describe('AppStore assisted commit runs', () => {
       const measures = await h.measures()
       assert.strictEqual(measures.copilotAssistedCommitStartedCount, 1)
       assert.strictEqual(measures.copilotAssistedCommitErrorCount, 1)
+      assert.strictEqual(
+        measures.copilotAssistedCommitErrorAuthorizationCount,
+        1
+      )
       assert.strictEqual(measures.copilotAssistedCommitCancelledCount, 0)
       assert.strictEqual(measures.copilotAssistedCommitConsentDeclinedCount, 0)
       assert.strictEqual(measures.copilotAssistedCommitAcceptedCount, 0)
@@ -1267,6 +1393,8 @@ describe('AppStore assisted commit runs', () => {
     assert.strictEqual(measures.copilotAssistedCommitRepositoryChangedCount, 1)
     assert.strictEqual(measures.copilotAssistedCommitRecoveryRequiredCount, 1)
     assert.strictEqual(measures.copilotAssistedCommitRecoveryAttemptCount, 3)
+    assert.strictEqual(measures.copilotAssistedCommitErrorRecoveryCount, 1)
+    assert.strictEqual(measures.copilotAssistedCommitErrorExecutionCount, 1)
     assert.strictEqual(measures.copilotAssistedCommitRecoveryErrorCount, 2)
     assert.strictEqual(measures.copilotAssistedCommitRecoverySuccessCount, 1)
     assert.strictEqual(measures.copilotAssistedCommitAcceptedCount, 0)
@@ -1441,6 +1569,15 @@ describe('AppStore assisted commit runs', () => {
     )
     assert.strictEqual(await tip(repository), original)
     assert.strictEqual(h.commits.mock.callCount(), 0)
+    const failedMeasures = await h.measures()
+    assert.strictEqual(
+      failedMeasures.copilotAssistedCommitErrorInvalidPlanCount,
+      1
+    )
+    assert.strictEqual(
+      failedMeasures.copilotAssistedCommitErrorValidationCount,
+      1
+    )
     rules.commitMessagePatterns.push({
       enforced: true,
       rulesetId: 2,
