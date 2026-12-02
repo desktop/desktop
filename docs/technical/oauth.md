@@ -211,6 +211,8 @@ but have different account assignments, the last matching entry in the generated
 file supplies defaults for the entire worktree network. Unassigned checkouts emit
 no conditions and do not block inheritance from another tracked checkout.
 Worktree metadata matching does not extend to nested repositories or submodules.
+Routing escapes literal glob characters and preserves tabs in repository paths;
+Git subsection names use different escaping rules from configuration values.
 
 The included `user.name` and `user.email` are **global defaults**. Repository-local
 and worktree-specific configuration, explicit `author.*`/`committer.*` settings,

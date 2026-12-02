@@ -87,16 +87,18 @@ function readInstallation(
   return result.data
 }
 
-function quote(value: string) {
+/** Git subsection names recognize only escaped quotes and backslashes. */
+function quoteSubsection(value: string) {
   if (/[\0\r\n]/.test(value)) {
     throw new Error(
       'External authorship configuration cannot contain line breaks.'
     )
   }
-  return `"${value
-    .replace(/\\/g, '\\\\')
-    .replace(/"/g, '\\"')
-    .replace(/\t/g, '\\t')}"`
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+}
+
+function quote(value: string) {
+  return quoteSubsection(value).replace(/\t/g, '\\t')
 }
 
 function gitPath(path: string) {
@@ -413,7 +415,7 @@ async function resolveDirectories(
 }
 
 function condition(pattern: string, identityPath: string) {
-  return `[includeIf ${quote(
+  return `[includeIf ${quoteSubsection(
     `gitdir${__WIN32__ ? '/i' : ''}:${pattern}`
   )}]\n\tpath = ${quote(identityPath)}\n`
 }

@@ -1180,6 +1180,26 @@ describe('external authorship', () => {
     assert.equal(await git(['config', 'user.name'], neighbor.path), 'Original')
   })
 
+  it(
+    'matches tabs, quotes, and backslashes in repository paths without affecting a neighbor',
+    { skip: __WIN32__ },
+    async t => {
+      const { manager, state, home, initial, git } = await setup(t)
+      const special = join(home, 'repo\t"work"\\name')
+      const neighborPath = special.replace('\t', 't')
+      const neighbor = await setupEmptyRepository(t)
+      await rename(initial.path, special)
+      await rename(neighbor.path, neighborPath)
+      await mkdir(initial.path)
+      await mkdir(neighbor.path)
+      state.repositories = [assigned(special)]
+      await manager.synchronize()
+      assert.equal(await git(['config', 'user.name'], neighborPath), 'Original')
+      assert.equal(await git(['config', 'user.name'], special), alice.name)
+      assert.equal(await git(['config', 'user.email'], special), alice.email)
+    }
+  )
+
   it('covers future linked worktrees and uses the last assigned entry for the entire network', async t => {
     const { manager, state, home, initial, git } = await setup(t)
     await manager.synchronize()
