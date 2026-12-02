@@ -9,6 +9,7 @@ import {
 } from '@github/copilot-sdk'
 import { AccountsStore } from './accounts-store'
 import { Account, isDotComAccount } from '../../models/account'
+import { CopilotAssistedCommitError } from '../copilot-assisted-commit'
 import {
   ICopilotCommitMessage,
   CopilotCommitMessageResponseSchema,
@@ -952,28 +953,44 @@ export class CopilotStore extends BaseStore {
       process.env.DESKTOP_E2E === '1' &&
       process.env.DESKTOP_E2E_COPILOT_MOCK_URL
     ) {
+      if (options.signal?.aborted) {
+        throw new CopilotAssistedCommitError(
+          'cancelled',
+          'Assisted commit planning cancelled'
+        )
+      }
       options.onPlanningStarted?.()
       const mockUrl = `${process.env.DESKTOP_E2E_COPILOT_MOCK_URL.replace(
         /\/+$/,
         ''
       )}/e2e/copilot/assisted-commit`
-      const resp = await fetch(mockUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          analysis,
-          repositoryPath,
-          mode: options.mode ?? 'plan',
-          commitMessageRules: options.commitMessageRules ?? [],
-          accountLogin: account.login,
-        }),
-        signal: options.signal,
-      })
-      if (!resp.ok) {
-        const text = await resp.text().catch(() => resp.statusText)
-        throw new Error(`E2E Copilot mock returned ${resp.status}: ${text}`)
+      try {
+        const resp = await fetch(mockUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            analysis,
+            repositoryPath,
+            mode: options.mode ?? 'plan',
+            commitMessageRules: options.commitMessageRules ?? [],
+            accountLogin: account.login,
+          }),
+          signal: options.signal,
+        })
+        if (!resp.ok) {
+          const text = await resp.text().catch(() => resp.statusText)
+          throw new Error(`E2E Copilot mock returned ${resp.status}: ${text}`)
+        }
+        return (await resp.json()) as CopilotAssistedCommitResponse
+      } catch (err) {
+        if (options.signal?.aborted) {
+          throw new CopilotAssistedCommitError(
+            'cancelled',
+            'Assisted commit planning cancelled'
+          )
+        }
+        throw err
       }
-      return (await resp.json()) as CopilotAssistedCommitResponse
     }
 
     return runAssistedCommitPlanningRequest(analysis, repositoryPath, options, {
@@ -1047,21 +1064,28 @@ export class CopilotStore extends BaseStore {
         /\/+$/,
         ''
       )}/e2e/copilot/commit-message`
-      const resp = await fetch(mockUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          diff,
-          repositoryPath,
-          accountLogin: account.login,
-        }),
-        signal,
-      })
-      if (!resp.ok) {
-        const text = await resp.text().catch(() => resp.statusText)
-        throw new Error(`E2E Copilot mock returned ${resp.status}: ${text}`)
+      try {
+        const resp = await fetch(mockUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            diff,
+            repositoryPath,
+            accountLogin: account.login,
+          }),
+          signal,
+        })
+        if (!resp.ok) {
+          const text = await resp.text().catch(() => resp.statusText)
+          throw new Error(`E2E Copilot mock returned ${resp.status}: ${text}`)
+        }
+        return (await resp.json()) as ICopilotCommitMessage
+      } catch (err) {
+        if (signal?.aborted) {
+          throw new CommitMessageGenerationCancelledError()
+        }
+        throw err
       }
-      return (await resp.json()) as ICopilotCommitMessage
     }
 
     const credentials = this.createCredentialContext(account)
