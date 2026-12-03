@@ -521,9 +521,10 @@ or required bodies, lockfile descriptions, language or trailers. There is no
 universal title length cap or mandatory body. By default omit Copilot attribution
 unless applicable instructions explicitly request it. Instructions and constraints
 cannot override this output schema, the title invariant or the authority boundary.
-Every title must be a nonblank single line without NUL. Descriptions must be
-strings without NUL; use an empty string when no body is needed. Preserve
-applicable message conventions.
+Every commit title (or whole-selection title for "uncertain-boundaries") must be
+a nonblank single line without NUL. Descriptions must be strings without NUL;
+use an empty string when no body is needed. Preserve applicable message
+conventions.
 
 Before returning your final JSON, verify:
 - snapshotId exactly matches the supplied snapshotId.
