@@ -82,10 +82,12 @@ complete input preservation, not measured model grouping quality.
 ## Outcomes and the only fallback
 
 The backend-independent response contract has two exact shapes. SDK model
-output wraps exactly one of these outcomes in `{"result": ...}` and requests
-string descriptions (`""` for no body), so strict providers can represent the
-union without a root-level union or optional properties. The SDK adapter unwraps
-only that explicit envelope before applying these existing validators.
+output wraps the response in `{"result": ...}` as one flat object containing
+`kind`, `snapshotId`, `commits`, `title`, and `description` (with unused branch
+fields set to `""` or `[]`), so strict providers can enforce the schema without
+nested `anyOf` unions or optional properties. The SDK adapter validates and
+strips the unused branch fields while unwrapping that envelope before applying
+these existing validators.
 
 ```json
 {

@@ -91,7 +91,9 @@ describe('Copilot evaluation adapter', () => {
       CopilotAssistedCommitResponseSchema
     )
     const raw: unknown = JSON.parse(result.turns[0].content ?? '')
-    assert.deepStrictEqual(raw, { result: result.response })
+    assert.deepStrictEqual(raw, {
+      result: { ...result.response, title: '', description: '' },
+    })
     assert.strictEqual(result.response?.kind, 'plan')
     assert.deepStrictEqual(result.validation, {
       kind: 'repository',

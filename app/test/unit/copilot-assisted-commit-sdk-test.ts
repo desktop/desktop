@@ -295,7 +295,7 @@ describe('production structured output with the shipped SDK/runtime and a local 
         }
         const response =
           feature === 'assisted'
-            ? { result: plan }
+            ? { result: { ...plan, title: '', description: '' } }
             : feature === 'message'
             ? message
             : resolution
