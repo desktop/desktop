@@ -143,7 +143,7 @@ async function renderCreateRepository(
   )
   const createButton = await waitFor(() => {
     const button = screen.getByRole('button', {
-      name: 'Create Repository',
+      name: __DARWIN__ ? 'Create Repository' : 'Create repository',
       hidden: true,
     })
     assert.ok(button instanceof HTMLButtonElement)
