@@ -1,7 +1,7 @@
 import { posix } from 'path'
 import { isRecord } from '../is-record'
 
-export type ProjectType = 'react-native' | 'ios' | 'android'
+export type ProjectType = 'react-native' | 'ios' | 'android' | 'dotnet'
 
 export interface IProjectIndicators {
   /** Paths relative to the repository root, using either slash style. */
@@ -78,6 +78,8 @@ export function detectProjectTypes(
   ) {
     types.add('android')
   }
-
+  if (paths.some(path => /\.(csproj|fsproj|vbproj)$/i.test(path))) {
+    types.add('dotnet')
+  }
   return types
 }

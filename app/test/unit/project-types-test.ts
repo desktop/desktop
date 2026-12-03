@@ -121,4 +121,27 @@ describe('detectProjectTypes', () => {
   it('returns no types when there are no project indicators', () => {
     assertProjectTypes(emptyIndicators, [])
   })
+
+    it('detects C#, F#, and Visual Basic projects', () => {
+    for (const path of [
+      'src/App/App.csproj',
+      'src/Library/Library.fsproj',
+      'src\\Legacy\\Legacy.vbproj',
+    ]) {
+      assertProjectTypes(
+        { ...emptyIndicators, paths: [path] },
+        ['dotnet']
+      )
+    }
+  })
+  
+  it('does not treat ordinary source files as .NET projects', () => {
+    assertProjectTypes(
+      {
+        ...emptyIndicators,
+        paths: ['App.cs', 'main.ts', 'App.csproj.bak'],
+      },
+      []
+    )
+  })
 })

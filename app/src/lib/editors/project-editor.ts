@@ -45,6 +45,11 @@ export function selectProjectEditor(
   if (hasAndroid && !hasIOS && availableEditors.includes('Android Studio')) {
     return 'Android Studio'
   }
-
+  
+  if (projectTypes.has('dotnet')) {
+    return availableEditors.includes('Visual Studio Code')
+      ? 'Visual Studio Code'
+      : preferredEditor
+  }
   return preferredEditor
 }

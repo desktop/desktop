@@ -102,4 +102,50 @@ describe('selectProjectEditor', () => {
       null
     )
   })
+
+    it('prefers VS Code for .NET over the global editor', () => {
+    assert.equal(
+      selectProjectEditor({
+        ...defaults,
+        projectTypes: new Set<ProjectType>(['dotnet']),
+        preferredEditor: 'Xcode',
+      }),
+      'Visual Studio Code'
+    )
+  })
+  
+  it('uses the selected editor when VS Code is unavailable', () => {
+    assert.equal(
+      selectProjectEditor({
+        ...defaults,
+        projectTypes: new Set<ProjectType>(['dotnet']),
+        availableEditors: ['WebStorm'],
+        preferredEditor: 'WebStorm',
+      }),
+      'WebStorm'
+    )
+  })
+  
+  it('honors a saved repository editor for .NET', () => {
+    assert.equal(
+      selectProjectEditor({
+        ...defaults,
+        projectTypes: new Set<ProjectType>(['dotnet']),
+        repositoryEditor: 'Android Studio',
+      }),
+      'Android Studio'
+    )
+  })
+  
+  it('uses the selected editor for a general project, not the first installed editor', () => {
+    assert.equal(
+      selectProjectEditor({
+        ...defaults,
+        projectTypes: new Set<ProjectType>(),
+        availableEditors: ['Xcode', 'WebStorm'],
+        preferredEditor: 'WebStorm',
+      }),
+      'WebStorm'
+    )
+  })
 })
