@@ -773,4 +773,65 @@ describe('AppStore assisted commit recovery and refresh retry', () => {
       DiffSelectionType.None
     )
   })
+
+  it('does not nest recovery-still-needs-attention errors across repeated failed retries', async t => {
+    const source = await seed(t, { one: 'before one\n', two: 'before two\n' })
+    await writeFile(join(source.path, 'one'), 'selected one\n')
+    await writeFile(join(source.path, 'two'), 'selected two\n')
+    const h = await createAssistedCommitRunHarness(t)
+    const repository = await h.register(source)
+    const realIndex = await indexPath(repository)
+    const originalIndex = await optionalBytes(realIndex)
+    assert.ok(originalIndex)
+    h.propose.mock.mockImplementation(async (_account, analysis) =>
+      splitResponse(analysis)
+    )
+    let interfered = false
+    const progress = h.assisted.context.progress.bind(h.assisted.context)
+    h.assisted.context.progress = async (run, event) => {
+      progress(run, event)
+      if (event.kind === 'committing' && event.index === 1) {
+        h.cancel(repository)
+      } else if (event.kind === 'rolling-back' && !interfered) {
+        interfered = true
+        await writeFile(
+          realIndex,
+          Buffer.concat([originalIndex, Buffer.from('external')])
+        )
+      }
+    }
+    const outcome = await h.dispatcher.createCopilotAssistedCommits(
+      repository,
+      h.request(repository)
+    )
+    assert.strictEqual(outcome.kind, 'error')
+    const firstState = h.state(repository).changesState.assistedCommit
+    assert.ok(firstState.kind === 'error' && firstState.retry === 'recovery')
+    const originalFailure = firstState.error
+
+    await h.dispatcher.retryCopilotAssistedCommitRecovery(
+      repository,
+      firstState.runId
+    )
+    await h.dispatcher.retryCopilotAssistedCommitRecovery(
+      repository,
+      firstState.runId
+    )
+    await h.dispatcher.retryCopilotAssistedCommitRecovery(
+      repository,
+      firstState.runId
+    )
+    const afterRetries = h.state(repository).changesState.assistedCommit
+    assert.ok(
+      afterRetries.kind === 'error' && afterRetries.retry === 'recovery'
+    )
+    const underlying = afterRetries.error.underlyingError
+    assert.ok(underlying instanceof AggregateError)
+    assert.strictEqual(
+      underlying.message,
+      'Assisted commit recovery still needs attention'
+    )
+    assert.strictEqual(underlying.errors.length, 2)
+    assert.strictEqual(underlying.errors[0], originalFailure)
+  })
 })

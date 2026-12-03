@@ -19,7 +19,7 @@ import {
 } from './error'
 import {
   ensureNoRepositoryOperation,
-  indexStatesEqual,
+  indexStatesEquivalent,
   installIndex,
   IOwnedIndexLock,
   lockIndex,
@@ -396,7 +396,7 @@ async function recover(
   }
   try {
     const current = await readIndexState(data.indexPath)
-    if (!indexStatesEqual(current, data.originalIndex)) {
+    if (!(await indexStatesEquivalent(data, current, data.originalIndex))) {
       if (history === 'interfered') {
         index = 'interfered'
         errors.push(
@@ -407,7 +407,7 @@ async function recover(
         )
       } else if (
         installedIndex !== undefined &&
-        indexStatesEqual(current, installedIndex)
+        (await indexStatesEquivalent(data, current, installedIndex))
       ) {
         const recoveryLock =
           lock === undefined || lock.consumed
@@ -460,7 +460,7 @@ async function recover(
     errors.push(error)
     try {
       const current = await readIndexState(data.indexPath)
-      index = indexStatesEqual(current, data.originalIndex)
+      index = (await indexStatesEquivalent(data, current, data.originalIndex))
         ? attemptedIndexRestoration
           ? 'restored'
           : 'unchanged'
@@ -545,7 +545,11 @@ export async function executeAssistedCommitPlan(
       )
     }
     checkAssistedCommitCancellation(options.signal)
-    lock = await lockIndex(data, owned => ownedLocks.push(owned))
+    lock = await lockIndex(
+      data,
+      owned => ownedLocks.push(owned),
+      options.signal
+    )
     await verifyIndex(data)
     for (const [index, commit] of validated.plan.commits.entries()) {
       const tree = validated.trees[index]
@@ -726,6 +730,21 @@ export async function executeAssistedCommitPlan(
       'assistedCommitFinalIndex',
       {
         env: { GIT_INDEX_FILE: finalIndexPath },
+      }
+    )
+    await privateGit(
+      data,
+      [
+        ...configuration,
+        'update-index',
+        '-q',
+        '--ignore-submodules',
+        '--refresh',
+      ],
+      'assistedCommitRefreshFinalIndex',
+      {
+        env: { GIT_INDEX_FILE: finalIndexPath },
+        successExitCodes: new Set([0, 1]),
       }
     )
     const finalTree = await privateGit(
@@ -994,8 +1013,10 @@ export async function acceptVerifiedAssistedCommitTransaction(
   let indexLock: IOwnedIndexLock | undefined
   let accepted = false
   try {
-    indexLock = await lockIndex(transaction.data, owned =>
-      transaction.ownedLocks.push(owned)
+    indexLock = await lockIndex(
+      transaction.data,
+      owned => transaction.ownedLocks.push(owned),
+      options.signal
     )
     await withRefLock(
       transaction.data.repository,

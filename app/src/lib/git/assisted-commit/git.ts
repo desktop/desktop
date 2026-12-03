@@ -1,13 +1,16 @@
 import { Stats, lstatSync } from 'fs'
 import { exec } from 'dugite'
+import { tmpdir } from 'os'
 import { getManagedCommitEnvironment } from '../../managed-commit-identity'
 import {
   lstat,
   mkdir,
+  mkdtemp,
   readFile,
   readlink,
   realpath,
   rename,
+  rm,
   unlink,
   writeFile,
 } from 'fs/promises'
@@ -150,6 +153,15 @@ export async function readIndexState(path: string): Promise<IIndexState> {
   }
 }
 
+/**
+ * Semantic Git index flag bits that affect staged behavior rather than stat cache:
+ * `CE_VALID` (0x8000), `CE_STAGEMASK` (0x3000), `CE_INTENT_TO_ADD` (0x20000000),
+ * and `CE_SKIP_WORKTREE` (0x40000000).
+ */
+const semanticIndexFlagsMask = 0x6000b000
+
+const indexLockRetryTimeoutMs = 1000
+
 export function indexStatesEqual(a: IIndexState, b: IIndexState): boolean {
   return (
     (a.bytes === null
@@ -159,11 +171,115 @@ export function indexStatesEqual(a: IIndexState, b: IIndexState): boolean {
   )
 }
 
+function parseSemanticIndexEntries(stdout: Buffer): string | null {
+  if (stdout.length === 0) {
+    return ''
+  }
+  const normalized: string[] = []
+  let offset = 0
+  while (offset < stdout.length) {
+    const nulIndex = stdout.indexOf(0, offset)
+    if (nulIndex === -1) {
+      return null
+    }
+    const header = stdout.subarray(offset, nulIndex).toString('utf8')
+    const flagsLineStart = stdout.indexOf('\tflags: ', nulIndex + 1)
+    if (flagsLineStart === -1) {
+      return null
+    }
+    const flagsValueStart = flagsLineStart + '\tflags: '.length
+    const flagsLineEnd = stdout.indexOf(0x0a, flagsValueStart)
+    if (flagsLineEnd === -1) {
+      return null
+    }
+    const flagsText = stdout
+      .subarray(flagsValueStart, flagsLineEnd)
+      .toString('utf8')
+      .trim()
+    if (!/^[0-9a-f]+$/i.test(flagsText)) {
+      return null
+    }
+    const semanticFlags =
+      (parseInt(flagsText, 16) & semanticIndexFlagsMask) >>> 0
+    normalized.push(`${header}\0${semanticFlags.toString(16)}`)
+    offset = flagsLineEnd + 1
+  }
+  return normalized.join('\n')
+}
+
+async function readSemanticIndexSignature(
+  repositoryPath: string,
+  indexPath: string
+): Promise<string | null> {
+  const result = await exec(
+    [
+      '--no-optional-locks',
+      '-c',
+      'core.fsmonitor=false',
+      'ls-files',
+      '--stage',
+      '--debug',
+      '-z',
+    ],
+    repositoryPath,
+    {
+      env: {
+        ...getLocalGitEnvironment(),
+        GIT_INDEX_FILE: indexPath,
+      },
+      encoding: 'buffer',
+    }
+  )
+  if (result.exitCode !== 0) {
+    return null
+  }
+  return parseSemanticIndexEntries(result.stdout)
+}
+
+/**
+ * Compare two index snapshots, ignoring stat-cache-only rewrites (e.g. external
+ * `git status` refreshing mtime/ctime/ino metadata without changing staged entries).
+ * Fails closed (`false`) if either index cannot be parsed cleanly by Git.
+ */
+export async function indexStatesEquivalent(
+  data: IAssistedCommitData,
+  a: IIndexState,
+  b: IIndexState
+): Promise<boolean> {
+  if (indexStatesEqual(a, b)) {
+    return true
+  }
+  if (a.bytes === null || b.bytes === null || a.mode !== b.mode) {
+    return false
+  }
+  const dir = await mkdtemp(
+    join(tmpdir(), 'github-desktop-assisted-commit-index-')
+  )
+  try {
+    const pathA = join(dir, 'index-a')
+    const pathB = join(dir, 'index-b')
+    await Promise.all([writeFile(pathA, a.bytes), writeFile(pathB, b.bytes)])
+    const [sigA, sigB] = await Promise.all([
+      readSemanticIndexSignature(data.snapshot.repositoryPath, pathA),
+      readSemanticIndexSignature(data.snapshot.repositoryPath, pathB),
+    ])
+    return sigA !== null && sigB !== null && sigA === sigB
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
 export async function verifyIndex(
   data: IAssistedCommitData,
   expected: IIndexState = data.originalIndex
 ): Promise<void> {
-  if (!indexStatesEqual(expected, await readIndexState(data.indexPath))) {
+  if (
+    !(await indexStatesEquivalent(
+      data,
+      expected,
+      await readIndexState(data.indexPath)
+    ))
+  ) {
     throw new AssistedCommitError(
       'index-changed',
       'The real Git index changed during the assisted commit run'
@@ -798,14 +914,32 @@ export type IOwnedIndexLock = IOwnedFileLock
 
 export async function lockIndex(
   data: IAssistedCommitData,
-  onOwnershipAcquired?: (lease: IOwnedFileLease) => void
+  onOwnershipAcquired?: (lease: IOwnedFileLease) => void,
+  signal?: AbortSignal
 ): Promise<IOwnedIndexLock> {
   const path = `${data.indexPath}.lock`
-  return acquireOwnedFileLock(
-    path,
-    data.originalIndex.mode,
-    onOwnershipAcquired
-  )
+  if (signal?.aborted) {
+    throw new AssistedCommitError(
+      'cancelled',
+      'The assisted commit run was cancelled'
+    )
+  }
+  try {
+    return await acquireOwnedFileLock(
+      path,
+      data.originalIndex.mode,
+      onOwnershipAcquired,
+      { timeoutMs: indexLockRetryTimeoutMs, signal }
+    )
+  } catch (error) {
+    if (signal?.aborted) {
+      throw new AssistedCommitError(
+        'cancelled',
+        'The assisted commit run was cancelled'
+      )
+    }
+    throw error
+  }
 }
 
 async function verifyOwnedLock(lock: IOwnedIndexLock): Promise<void> {

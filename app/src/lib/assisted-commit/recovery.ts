@@ -251,10 +251,18 @@ export function createAssistedCommitRecovery(
           retryToken: capability,
         })
       }
+      const previousError = state.error.underlyingError
+      const baseError =
+        previousError instanceof AggregateError &&
+        previousError.message ===
+          'Assisted commit recovery still needs attention' &&
+        previousError.errors.length > 0
+          ? previousError.errors[0]
+          : state.error
       owner.fail(
         run,
         new AggregateError(
-          [state.error, error],
+          [baseError, error],
           'Assisted commit recovery still needs attention'
         ),
         run.recoveryCapability !== undefined || run.cleanupPending
