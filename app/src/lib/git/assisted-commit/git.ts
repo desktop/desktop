@@ -274,11 +274,49 @@ function setCachedSemanticIndexSignature(
   byRepo.set(repositoryPath, signature)
 }
 
+function isAllZero(buffer: Buffer): boolean {
+  for (let i = 0; i < buffer.length; i++) {
+    if (buffer[i] !== 0) {
+      return false
+    }
+  }
+  return true
+}
+
+function hasValidGitIndexChecksum(bytes: Buffer): boolean {
+  if (bytes.length < 32 || bytes.subarray(0, 4).toString('ascii') !== 'DIRC') {
+    return false
+  }
+  const sha1Trailer = bytes.subarray(bytes.length - 20)
+  if (
+    createHash('sha1')
+      .update(bytes.subarray(0, bytes.length - 20))
+      .digest()
+      .equals(sha1Trailer) ||
+    isAllZero(sha1Trailer)
+  ) {
+    return true
+  }
+  if (bytes.length >= 44) {
+    const sha256Trailer = bytes.subarray(bytes.length - 32)
+    if (
+      createHash('sha256')
+        .update(bytes.subarray(0, bytes.length - 32))
+        .digest()
+        .equals(sha256Trailer) ||
+      isAllZero(sha256Trailer)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
 /**
  * Compare two index snapshots, ignoring stat-cache-only rewrites (e.g. external
  * `git status` refreshing mtime/ctime/ino metadata without changing staged entries
  * or resolve-undo records). Fails closed (`false`) if either index cannot be
- * parsed cleanly by Git.
+ * parsed cleanly by Git or has an invalid index checksum.
  */
 export async function indexStatesEquivalent(
   data: IAssistedCommitData,
@@ -288,7 +326,13 @@ export async function indexStatesEquivalent(
   if (indexStatesEqual(a, b)) {
     return true
   }
-  if (a.bytes === null || b.bytes === null || a.mode !== b.mode) {
+  if (
+    a.bytes === null ||
+    b.bytes === null ||
+    a.mode !== b.mode ||
+    !hasValidGitIndexChecksum(a.bytes) ||
+    !hasValidGitIndexChecksum(b.bytes)
+  ) {
     return false
   }
   const repoPath = data.snapshot.repositoryPath
