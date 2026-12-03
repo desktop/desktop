@@ -23,6 +23,7 @@ import {
   installIndex,
   IOwnedIndexLock,
   lockIndex,
+  materializeIndexSeed,
   privateGit,
   readHead,
   readIndexState,
@@ -724,14 +725,20 @@ export async function executeAssistedCommitPlan(
       '-c',
       `core.hooksPath=${join(data.temporaryDirectory, 'no-hooks')}`,
     ]
+    let seededFinalIndex = false
     if (data.originalIndex.bytes !== null) {
       await writeFile(finalIndexPath, data.originalIndex.bytes)
-      if (data.originalIndex.timestamps !== undefined) {
-        await utimes(
-          finalIndexPath,
-          data.originalIndex.timestamps.atimeMs / 1000,
-          data.originalIndex.timestamps.mtimeMs / 1000
-        )
+      seededFinalIndex = await materializeIndexSeed(data, finalIndexPath)
+      if (seededFinalIndex) {
+        if (data.originalIndex.timestamps !== undefined) {
+          await utimes(
+            finalIndexPath,
+            data.originalIndex.timestamps.atimeMs / 1000,
+            data.originalIndex.timestamps.mtimeMs / 1000
+          )
+        }
+      } else {
+        await rm(finalIndexPath, { force: true })
       }
     }
     await privateGit(
@@ -739,7 +746,7 @@ export async function executeAssistedCommitPlan(
       [
         ...configuration,
         'read-tree',
-        ...(data.originalIndex.bytes !== null ? ['--reset'] : []),
+        ...(seededFinalIndex ? ['--reset'] : []),
         snapshot.selectedTree,
       ],
       'assistedCommitFinalIndex',

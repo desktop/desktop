@@ -381,6 +381,41 @@ export async function indexStatesEquivalent(
   }
 }
 
+/**
+ * Materialize a copied index seed into a standalone (non-split) index in the
+ * source repository context so isolated `privateGit` commands can read it
+ * without requiring `sharedindex.<oid>` in the private Git directory.
+ *
+ * Returns `true` when the seed is ready for `read-tree --reset`, or `false` if
+ * materialization failed (for example, if a referenced shared index file is no
+ * longer present), allowing the caller to fall back to an unseeded `read-tree`.
+ */
+export async function materializeIndexSeed(
+  data: IAssistedCommitData,
+  targetIndexPath: string
+): Promise<boolean> {
+  const result = await exec(
+    [
+      '--no-optional-locks',
+      '-c',
+      'core.fsmonitor=false',
+      '-c',
+      'core.splitIndex=false',
+      'update-index',
+      '--no-split-index',
+    ],
+    data.snapshot.repositoryPath,
+    {
+      env: {
+        ...getLocalGitEnvironment(),
+        GIT_INDEX_FILE: targetIndexPath,
+      },
+      encoding: 'buffer',
+    }
+  )
+  return result.exitCode === 0
+}
+
 export async function verifyIndex(
   data: IAssistedCommitData,
   expected: IIndexState = data.originalIndex
