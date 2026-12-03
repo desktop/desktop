@@ -953,4 +953,48 @@ describe('git/assisted-commit rollback and recovery', () => {
     )
     assert.deepStrictEqual(await readFile(realIndex), externallyStagedIndex)
   })
+
+  it('treats external resolve-undo (REUC) changes as real index interference', async t => {
+    const repository = await seed(t, { file: 'old\n', other: 'base\n' })
+    await writeFile(join(repository.path, 'file'), 'selected\n')
+    const input = await request(repository, ['file'])
+    const realIndex = await indexPath(repository)
+    const result = await single(repository, input)
+    const otherBlob = await rawGit(repository, ['rev-parse', 'HEAD:other'])
+    // Add an REUC record for `other` while keeping its stage-0 entry identical.
+    const updateResult = await exec(
+      ['update-index', '--index-info'],
+      repository.path,
+      {
+        stdin: [
+          '0 0000000000000000000000000000000000000000 0\tother',
+          `100644 ${otherBlob} 1\tother`,
+          `100644 ${otherBlob} 2\tother`,
+          `100644 ${otherBlob} 3\tother`,
+          '',
+        ].join('\n'),
+      }
+    )
+    assert.strictEqual(updateResult.exitCode, 0)
+    await rawGit(repository, ['add', '--', 'other'])
+    const reucResult = await exec(
+      ['ls-files', '--resolve-undo', '-z'],
+      repository.path
+    )
+    assert.strictEqual(reucResult.exitCode, 0)
+    assert.ok(
+      reucResult.stdout.length > 0,
+      'Expected external conflict resolution to populate resolve-undo metadata'
+    )
+    const externallyModifiedIndex = await readFile(realIndex)
+    await assert.rejects(
+      rollbackAssistedCommitTransaction(result),
+      error =>
+        error instanceof AssistedCommitError &&
+        error.code === 'recovery-failed' &&
+        error.recovery?.index === 'interfered'
+    )
+    assert.deepStrictEqual(await readFile(realIndex), externallyModifiedIndex)
+    finalizeAssistedCommitTransaction(result)
+  })
 })

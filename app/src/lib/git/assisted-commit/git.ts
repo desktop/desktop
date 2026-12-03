@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import { Stats, lstatSync } from 'fs'
 import { exec } from 'dugite'
 import { tmpdir } from 'os'
@@ -162,6 +163,8 @@ const semanticIndexFlagsMask = 0x6000b000
 
 const indexLockRetryTimeoutMs = 1000
 
+const semanticIndexSignatureCache = new WeakMap<Buffer, Map<string, string>>()
+
 export function indexStatesEqual(a: IIndexState, b: IIndexState): boolean {
   return (
     (a.bytes === null
@@ -171,28 +174,28 @@ export function indexStatesEqual(a: IIndexState, b: IIndexState): boolean {
   )
 }
 
-function parseSemanticIndexEntries(stdout: Buffer): string | null {
-  if (stdout.length === 0) {
-    return ''
-  }
-  const normalized: string[] = []
+function hashSemanticIndexEntries(
+  stageDebugStdout: Buffer,
+  resolveUndoStdout: Buffer
+): string | null {
+  const hash = createHash('sha256')
   let offset = 0
-  while (offset < stdout.length) {
-    const nulIndex = stdout.indexOf(0, offset)
+  while (offset < stageDebugStdout.length) {
+    const nulIndex = stageDebugStdout.indexOf(0, offset)
     if (nulIndex === -1) {
       return null
     }
-    const header = stdout.subarray(offset, nulIndex).toString('utf8')
-    const flagsLineStart = stdout.indexOf('\tflags: ', nulIndex + 1)
+    const headerBytes = stageDebugStdout.subarray(offset, nulIndex)
+    const flagsLineStart = stageDebugStdout.indexOf('\tflags: ', nulIndex + 1)
     if (flagsLineStart === -1) {
       return null
     }
     const flagsValueStart = flagsLineStart + '\tflags: '.length
-    const flagsLineEnd = stdout.indexOf(0x0a, flagsValueStart)
+    const flagsLineEnd = stageDebugStdout.indexOf(0x0a, flagsValueStart)
     if (flagsLineEnd === -1) {
       return null
     }
-    const flagsText = stdout
+    const flagsText = stageDebugStdout
       .subarray(flagsValueStart, flagsLineEnd)
       .toString('utf8')
       .trim()
@@ -201,45 +204,81 @@ function parseSemanticIndexEntries(stdout: Buffer): string | null {
     }
     const semanticFlags =
       (parseInt(flagsText, 16) & semanticIndexFlagsMask) >>> 0
-    normalized.push(`${header}\0${semanticFlags.toString(16)}`)
+    hash.update(headerBytes)
+    hash.update(`\0${semanticFlags.toString(16)}\n`)
     offset = flagsLineEnd + 1
   }
-  return normalized.join('\n')
+  hash.update('\0resolve-undo\0')
+  hash.update(resolveUndoStdout)
+  return hash.digest('hex')
 }
 
 async function readSemanticIndexSignature(
   repositoryPath: string,
   indexPath: string
 ): Promise<string | null> {
-  const result = await exec(
-    [
-      '--no-optional-locks',
-      '-c',
-      'core.fsmonitor=false',
-      'ls-files',
-      '--stage',
-      '--debug',
-      '-z',
-    ],
-    repositoryPath,
-    {
-      env: {
-        ...getLocalGitEnvironment(),
-        GIT_INDEX_FILE: indexPath,
-      },
-      encoding: 'buffer',
-    }
-  )
-  if (result.exitCode !== 0) {
+  const env = {
+    ...getLocalGitEnvironment(),
+    GIT_INDEX_FILE: indexPath,
+  }
+  const [stageResult, resolveUndoResult] = await Promise.all([
+    exec(
+      [
+        '--no-optional-locks',
+        '-c',
+        'core.fsmonitor=false',
+        'ls-files',
+        '--stage',
+        '--debug',
+        '-z',
+      ],
+      repositoryPath,
+      { env, encoding: 'buffer' }
+    ),
+    exec(
+      [
+        '--no-optional-locks',
+        '-c',
+        'core.fsmonitor=false',
+        'ls-files',
+        '--resolve-undo',
+        '-z',
+      ],
+      repositoryPath,
+      { env, encoding: 'buffer' }
+    ),
+  ])
+  if (stageResult.exitCode !== 0 || resolveUndoResult.exitCode !== 0) {
     return null
   }
-  return parseSemanticIndexEntries(result.stdout)
+  return hashSemanticIndexEntries(stageResult.stdout, resolveUndoResult.stdout)
+}
+
+function getCachedSemanticIndexSignature(
+  bytes: Buffer,
+  repositoryPath: string
+): string | undefined {
+  return semanticIndexSignatureCache.get(bytes)?.get(repositoryPath)
+}
+
+function setCachedSemanticIndexSignature(
+  bytes: Buffer,
+  repositoryPath: string,
+  signature: string
+): void {
+  let byRepo = semanticIndexSignatureCache.get(bytes)
+  if (byRepo === undefined) {
+    byRepo = new Map<string, string>()
+    semanticIndexSignatureCache.set(bytes, byRepo)
+  }
+  byRepo.set(repositoryPath, signature)
 }
 
 /**
  * Compare two index snapshots, ignoring stat-cache-only rewrites (e.g. external
- * `git status` refreshing mtime/ctime/ino metadata without changing staged entries).
- * Fails closed (`false`) if either index cannot be parsed cleanly by Git.
+ * `git status` refreshing mtime/ctime/ino metadata without changing staged entries
+ * or resolve-undo records). Fails closed (`false`) if either index cannot be
+ * parsed cleanly by Git.
  */
 export async function indexStatesEquivalent(
   data: IAssistedCommitData,
@@ -252,20 +291,49 @@ export async function indexStatesEquivalent(
   if (a.bytes === null || b.bytes === null || a.mode !== b.mode) {
     return false
   }
+  const repoPath = data.snapshot.repositoryPath
+  const cachedA = getCachedSemanticIndexSignature(a.bytes, repoPath)
+  const cachedB = getCachedSemanticIndexSignature(b.bytes, repoPath)
+  if (cachedA !== undefined && cachedB !== undefined) {
+    return cachedA === cachedB
+  }
   const dir = await mkdtemp(
     join(tmpdir(), 'github-desktop-assisted-commit-index-')
   )
   try {
-    const pathA = join(dir, 'index-a')
-    const pathB = join(dir, 'index-b')
-    await Promise.all([writeFile(pathA, a.bytes), writeFile(pathB, b.bytes)])
+    const compute = async (
+      bytes: Buffer,
+      filename: string,
+      cached: string | undefined
+    ): Promise<string | null> => {
+      if (cached !== undefined) {
+        return cached
+      }
+      const target = join(dir, filename)
+      await writeFile(target, bytes)
+      const signature = await readSemanticIndexSignature(repoPath, target)
+      if (signature !== null) {
+        setCachedSemanticIndexSignature(bytes, repoPath, signature)
+      }
+      return signature
+    }
     const [sigA, sigB] = await Promise.all([
-      readSemanticIndexSignature(data.snapshot.repositoryPath, pathA),
-      readSemanticIndexSignature(data.snapshot.repositoryPath, pathB),
+      compute(a.bytes, 'index-a', cachedA),
+      compute(b.bytes, 'index-b', cachedB),
     ])
     return sigA !== null && sigB !== null && sigA === sigB
   } finally {
-    await rm(dir, { recursive: true, force: true })
+    await rm(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 3,
+      retryDelay: 50,
+    }).catch(error => {
+      log.warn(
+        'Failed to remove assisted commit index comparison directory',
+        error
+      )
+    })
   }
 }
 

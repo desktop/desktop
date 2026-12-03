@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, rm, writeFile } from 'fs/promises'
+import { copyFile, mkdir, rm, writeFile } from 'fs/promises'
 import { CommitIdentity } from '../../../models/commit-identity'
 import { join } from 'path'
 import {
@@ -724,9 +724,17 @@ export async function executeAssistedCommitPlan(
       '-c',
       `core.hooksPath=${join(data.temporaryDirectory, 'no-hooks')}`,
     ]
+    if (data.originalIndex.bytes !== null) {
+      await writeFile(finalIndexPath, data.originalIndex.bytes)
+    }
     await privateGit(
       data,
-      [...configuration, 'read-tree', snapshot.selectedTree],
+      [
+        ...configuration,
+        'read-tree',
+        ...(data.originalIndex.bytes !== null ? ['--reset'] : []),
+        snapshot.selectedTree,
+      ],
       'assistedCommitFinalIndex',
       {
         env: { GIT_INDEX_FILE: finalIndexPath },
@@ -765,12 +773,14 @@ export async function executeAssistedCommitPlan(
     await verifyHead(data, expectedTip)
     await verifySelectedFiles(data)
     checkAssistedCommitCancellation(options.signal)
+    const finalState = await readIndexState(finalIndexPath)
     installedIndex = {
-      bytes: await readFile(finalIndexPath),
+      bytes: finalState.bytes,
       mode:
         data.originalIndex.bytes === null
           ? lock.stat.mode & 0o777
           : data.originalIndex.mode,
+      timestamps: finalState.timestamps,
     }
     const finalLock = lock
     const finalIndex = installedIndex
