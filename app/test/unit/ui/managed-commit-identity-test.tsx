@@ -23,6 +23,8 @@ describe('managed authorship preferences', () => {
       isLoadingGitConfig: false,
       accounts: [],
       commitIdentityMode: 'git',
+      manageExternalApplications: false,
+      onManageExternalApplicationsChanged: () => {},
       managedIdentities: [
         {
           endpoint: 'https://api.github.com',
@@ -70,7 +72,7 @@ describe('managed authorship preferences', () => {
     })
     assert.match(
       descriptionOf(desktopRadio),
-      /GitHub Desktop doesn't change your Git config/
+      /Unassigned repositories keep using Git configuration/
     )
     assert.ok(screen.getByText('Git name'))
     assert.ok(screen.getByText('git@example.com'))
@@ -78,6 +80,59 @@ describe('managed authorship preferences', () => {
     assert.equal(screen.queryByDisplayValue('Managed name'), null)
     fireEvent.click(desktopRadio)
     assert.equal(selected, 'desktop')
+  })
+
+  it('only offers external authorship under Desktop management without adding an identity mode', () => {
+    let enabled = false
+    const initial = {
+      ...props(),
+      onManageExternalApplicationsChanged: (value: boolean) => {
+        enabled = value
+      },
+    }
+    const view = render(<Git {...initial} />)
+    assert.equal(
+      screen.queryByRole('checkbox', {
+        name: 'Manage authorship for external applications',
+      }),
+      null
+    )
+    view.rerender(<Git {...initial} commitIdentityMode="desktop" />)
+    assert.equal(screen.getAllByRole('radio').length, 2)
+    const checkbox = screen.getByRole('checkbox', {
+      name: 'Manage authorship for external applications',
+    })
+    assert.ok(checkbox instanceof HTMLInputElement && !checkbox.checked)
+    assert.match(
+      descriptionOf(checkbox),
+      /Repository-specific Git settings still take precedence/
+    )
+    fireEvent.click(checkbox)
+    assert.equal(enabled, true)
+    view.rerender(
+      <Git
+        {...initial}
+        commitIdentityMode="git"
+        manageExternalApplications={true}
+      />
+    )
+    assert.equal(
+      screen.queryByRole('checkbox', {
+        name: 'Manage authorship for external applications',
+      }),
+      null
+    )
+    view.rerender(
+      <Git
+        {...initial}
+        commitIdentityMode="desktop"
+        manageExternalApplications={true}
+      />
+    )
+    const remembered = screen.getByRole('checkbox', {
+      name: 'Manage authorship for external applications',
+    })
+    assert.ok(remembered instanceof HTMLInputElement && remembered.checked)
   })
 
   it('edits Git configuration inline and shows the updated draft after Done', () => {
@@ -188,9 +243,7 @@ describe('managed authorship preferences', () => {
         email: 'edited@example.com',
       },
     ])
-    assert.ok(
-      screen.getByText(/Other apps and unassigned repositories keep using/)
-    )
+    assert.ok(screen.getByText(/When off, only GitHub Desktop uses/))
 
     fireEvent.click(done)
     assert.equal(screen.queryByRole('textbox'), null)

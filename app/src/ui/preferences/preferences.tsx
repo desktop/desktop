@@ -133,6 +133,7 @@ interface IPreferencesProps {
 
 interface IPreferencesState {
   readonly commitIdentityMode: CommitIdentityMode
+  readonly manageExternalApplications: boolean
   readonly commitIdentityEdits: ReadonlyArray<ICommitIdentityEdit>
   readonly selectedIndex: PreferencesTab
   readonly committerName: string
@@ -224,6 +225,8 @@ export class Preferences extends React.Component<
 
     this.state = {
       commitIdentityMode: props.commitIdentitySettings.mode,
+      manageExternalApplications:
+        props.commitIdentitySettings.manageExternalApplications ?? false,
       commitIdentityEdits: [],
       selectedIndex: this.props.initialSelectedTab || PreferencesTab.Accounts,
       committerName: '',
@@ -630,6 +633,10 @@ export class Preferences extends React.Component<
             {error}
             <Git
               commitIdentityMode={this.state.commitIdentityMode}
+              manageExternalApplications={this.state.manageExternalApplications}
+              onManageExternalApplicationsChanged={
+                this.onManageExternalApplicationsChanged
+              }
               managedIdentities={this.getManagedIdentities()}
               onCommitIdentityModeChanged={this.onCommitIdentityModeChanged}
               onManagedIdentityChanged={this.onManagedIdentityChanged}
@@ -1031,6 +1038,12 @@ export class Preferences extends React.Component<
     this.setState({ commitIdentityMode })
   }
 
+  private onManageExternalApplicationsChanged = (
+    manageExternalApplications: boolean
+  ) => {
+    this.setState({ manageExternalApplications })
+  }
+
   private getManagedIdentities() {
     return this.props.commitIdentitySettings.identities.map(identity => {
       const edit = this.state.commitIdentityEdits.find(e =>
@@ -1101,7 +1114,8 @@ export class Preferences extends React.Component<
         this.state.commitIdentityMode,
         this.state.commitIdentityMode === 'desktop'
           ? this.state.commitIdentityEdits
-          : []
+          : [],
+        this.state.manageExternalApplications
       )
 
       if (this.props.repository !== null && shouldRefreshAuthor) {

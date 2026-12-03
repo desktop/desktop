@@ -172,9 +172,123 @@ identity error instead of silently falling back to Git configuration. A complete
 caller-supplied author/committer environment bypasses live identity resolution,
 including explicit unset values captured by an assisted run.
 
-Managed identities do not write `user.name` or `user.email` to Git configuration.
-External applications remain unaffected. The optional external-application
-authorship management described in the multi-account epic is separate work.
+### External applications
+
+**Manage authorship for external applications** is an additional, off-by-default
+checkbox shown when Desktop manages identities, not a third identity mode.
+Preferences Save applies it and Cancel discards the draft. Selecting **Use Git
+configuration** suspends external management while remembering the checkbox;
+returning to Desktop management reactivates the saved choice.
+
+When enabled, Desktop appends a plain include after the existing contents of
+the global Git configuration. The relative include points to
+`.github-desktop-identities/identities.gitconfig` beside that global config,
+whether it is the usual home-directory file, an XDG config, or Git's configured
+global path.
+Desktop records this logical path for subsequent updates and cleanup, including
+after restart. Changing global configuration locations while management is
+enabled is not supported. To adopt a different location, disable management and
+save, then enable it and save again so Git selects the location anew.
+Symlinked global configuration stays symlinked; relative paths resolve beside the
+logical config path, as they do in Git. Desktop obtains candidate paths from
+`git var GIT_CONFIG_GLOBAL` and matches the file selected by Git's config editor,
+which otherwise returns the resolved symlink target. All generated files, including the router,
+its relative identity includes, and the `.owner` directory marker, stay inside
+that one `.github-desktop-identities` directory. The dot prefix hides it on POSIX;
+Desktop also attempts to set the Hidden attribute when creating it on Windows;
+failures are logged without preventing external authorship from being configured.
+Subsequent updates
+do not re-hide a directory the user has chosen to unhide. Files are credential-free
+and have an ownership header. Desktop refuses to overwrite unrecognized files or
+directories at these locations.
+An installation is recorded only after the managed directory's ownership has
+been established, so a rejected user-owned path does not prevent disabling.
+
+Each assigned repository emits conditions for its common Git directory and linked
+worktree metadata directories. New worktrees inherit the defaults automatically,
+without synchronization. If separately tracked checkouts share a common directory
+but have different account assignments, the last matching entry in the generated
+file supplies defaults for the entire worktree network. Unassigned checkouts emit
+no conditions and do not block inheritance from another tracked checkout.
+Worktree metadata matching does not extend to nested repositories or submodules.
+Routing escapes literal glob characters and preserves tabs in repository paths;
+Git subsection names use different escaping rules from configuration values.
+
+The included `user.name` and `user.email` are **global defaults**. Repository-local
+and worktree-specific configuration, explicit `author.*`/`committer.*` settings,
+and environment or command-line overrides keep normal Git precedence. Desktop
+does not move or restore an installed include during background synchronization.
+Applying edited authorship settings explicitly restores the include if absent
+and moves it after later global settings; saving unrelated preferences does not.
+Consequently external
+applications may intentionally use a different identity from Desktop, whose own
+author/committer environment variables continue to work independently.
+
+Desktop synchronizes routing when the ordered list of repository paths and
+assigned accounts changes, including additions, removals, relocations and
+reordering. Pending requests are coalesced and unrelated account or repository
+updates do no configuration I/O. Refreshing or changing the worktree list does
+not trigger synchronization.
+
+Git resolves each repository's Git directory and common directory once per path
+during a Desktop session. These paths are assumed stable until the repository
+path changes; Desktop resolves them again after restart. Persisted common-directory
+paths preserve routing for unavailable tracked repositories, even if Desktop has
+not yet marked their checkout missing. If Git cannot find a checkout or its
+repository metadata, Desktop logs a warning and uses its saved common directory.
+Git discovery must identify the tracked checkout root; an enclosing checkout
+found after nested repository or submodule metadata disappears is treated as
+unavailable, never used as that repository's route.
+Other Git errors still surface. A repository
+without known metadata must be located before management can be enabled for it.
+Retained identities continue working after sign-out.
+
+Identity filenames are derived from the account endpoint and login, not its name
+or email. Editing an identity or refreshing its effective profile fields replaces
+only that account's file, without resolving Git directories or rebuilding routing.
+Explicit authorship edits also check the global include's placement as described
+above; automatic profile refreshes do not. Each identity file is replaced atomically, but
+edits to multiple accounts take effect independently rather than as one transaction.
+Failed writes can be retried; unchanged identities are left alone.
+Synchronization requires Desktop to be running; it does not watch or rewrite
+configuration while closed.
+
+Disabling external management or switching to Git mode first removes the
+global include, then deletes the entire managed directory, including old generated
+identity files. This reveals the user's current configuration without restoring
+stale backups or accessing repositories. Other global configuration is preserved.
+Desktop identifies its include by the exact value
+`.github-desktop-identities/identities.gitconfig`, not section layout or comments.
+Git parses configuration and removes matching entries from a temporary copy,
+preserving unrelated entries, including other paths in the same include section.
+When applying settings, Desktop appends its stanza at the end of that copy
+because `git config --add` may insert into an earlier include section.
+Git validates that the complete ordered list of unrelated entries is unchanged
+before Desktop atomically publishes the result under the global file's Git lock.
+LF and CRLF files are supported; Git may leave empty section headers or adjust
+formatting. Legacy marker comments are ignored and may remain after removal.
+If the include cannot be safely removed, Desktop leaves the referenced files intact.
+If unexpected files, symlinks, or directories are present in the managed directory,
+Desktop removes its include but preserves the directory and reports the cleanup
+failure instead of deleting unrecognized data.
+Lock conflicts, unrecognized files, and synchronization errors are surfaced
+rather than reported as success. An external synchronization failure does not
+roll back saved account identities or assignments, skip author refreshes, or
+abort saving unrelated preferences. Author refreshes after identity-setting or
+account-assignment changes wait for external synchronization to settle, so they
+read the updated Git configuration. Callers sharing a reconciliation report its
+failure once. The desired preference and installation location are retained
+across restart.
+Background updates do not retry unchanged failed inputs during the same session.
+Changing relevant inputs (including a repository becoming available again at the
+same path), saving authorship preferences again, or restarting Desktop retries
+synchronization. Failed explicit include repairs retain their
+pending intent for retry or restart; successful repairs clear it.
+Cleanup failures retain the installation record
+for recovery; retries do not lock the global configuration after its managed
+include is already absent. To deactivate
+manually, remove the matching `include.path` entry or empty the managed routing file.
+Do not delete referenced identity files while the routing file is active.
 
 The commit-author popover checks the effective managed email against the assigned
 account's verified and noreply addresses, just as it checks Git-configured emails.

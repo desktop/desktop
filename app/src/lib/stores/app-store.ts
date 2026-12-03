@@ -2,6 +2,7 @@ import { storePushAfterCommit } from './helpers/commit-push-storage'
 import { verifyRepositoryGitSpawnFence } from '../git/repository-operation'
 import { AssistedCommitCoordinator } from '../assisted-commit/coordinator'
 import { recordAssistedCommitMetric } from '../assisted-commit/metrics'
+import { createExternalAuthorshipManager } from '../external-authorship'
 import { getStatus } from '../git/status'
 import * as Path from 'path'
 import {
@@ -640,6 +641,18 @@ export const showChangesFilterDefault = true
 export class AppStore extends TypedBaseStore<IAppState> {
   private readonly gitStoreCache: GitStoreCache
   private readonly assistedCommits: AssistedCommitCoordinator
+  private externalAuthorshipReady = false
+  private readonly externalAuthorship = createExternalAuthorshipManager(
+    localStorage,
+    () => ({
+      settings: this.accountsStore.getCommitIdentitySettings(),
+      repositories: this.repositories,
+    })
+  )
+  private readonly externalAuthorshipUpdates = new WeakMap<
+    Promise<void>,
+    Promise<void>
+  >()
 
   private accounts: ReadonlyArray<Account> = new Array<Account>()
   private repositories: ReadonlyArray<Repository> = new Array<Repository>()
@@ -1162,6 +1175,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       updateAccounts(endpointTokens)
 
       this.refreshSelectedRepositoryAfterAccountChange()
+      this.requestExternalAuthorshipUpdate()
 
       this.emitUpdate()
     })
@@ -2694,6 +2708,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     this.accounts = accounts
     this.setRepositories(repositories)
+    this.externalAuthorshipReady = true
+    this.requestExternalAuthorshipUpdate()
     this.statsStore.setUsesShortLivedToken(
       accounts.some(account => this.accountsStore.isRefreshable(account))
     )
@@ -4822,9 +4838,20 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /** This shouldn't be called directly. See 'Dispatcher'. */
   public async _updateCommitIdentitySettings(
     mode: CommitIdentityMode,
-    edits: ReadonlyArray<ICommitIdentityEdit>
+    edits: ReadonlyArray<ICommitIdentityEdit>,
+    manageExternalApplications?: boolean
   ): Promise<void> {
-    this.accountsStore.updateCommitIdentitySettings(mode, edits)
+    const previous = this.accountsStore.getCommitIdentitySettings()
+    this.accountsStore.updateCommitIdentitySettings(
+      mode,
+      edits,
+      manageExternalApplications
+    )
+    await this.synchronizeExternalAuthorship({
+      applyGlobalConfig:
+        JSON.stringify(previous) !==
+        JSON.stringify(this.accountsStore.getCommitIdentitySettings()),
+    })
     if (this.selectedRepository instanceof Repository) {
       await this._refreshAuthor(this.selectedRepository)
     }
@@ -4843,6 +4870,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.accountsStore.updateCommitIdentitySettings('desktop', [
         { endpoint: identity.endpoint, login: identity.login, email },
       ])
+      await this.synchronizeExternalAuthorship({
+        applyGlobalConfig: identity.email !== email,
+      })
     }
     await this._refreshAuthor(repository)
   }
@@ -5642,6 +5672,39 @@ export class AppStore extends TypedBaseStore<IAppState> {
     for (const repository of repositories) {
       this.adoptRepository(repository)
     }
+    this.requestExternalAuthorshipUpdate()
+  }
+
+  private requestExternalAuthorshipUpdate() {
+    if (!this.externalAuthorshipReady) {
+      return
+    }
+    void this.synchronizeExternalAuthorship({ retry: false })
+  }
+
+  private synchronizeExternalAuthorship({
+    retry = true,
+    applyGlobalConfig = false,
+  }: {
+    readonly retry?: boolean
+    readonly applyGlobalConfig?: boolean
+  } = {}): Promise<void> {
+    const update = this.externalAuthorship.synchronize({
+      retry,
+      applyGlobalConfig,
+    })
+    const existing = this.externalAuthorshipUpdates.get(update)
+    if (existing !== undefined) {
+      return existing
+    }
+    // Background publications and explicit saves can share one reconciliation.
+    // Report its failure once, without rejecting an already-persisted edit.
+    const handled = update.catch(error => {
+      log.error('Unable to synchronize external Git authorship', error)
+      this.emitError(error)
+    })
+    this.externalAuthorshipUpdates.set(update, handled)
+    return handled
   }
 
   /**
@@ -9661,7 +9724,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
     this.adoptRepository(updated)
     this.setRepositories(await this.repositoriesStore.getAll())
+    const synchronization = this.synchronizeExternalAuthorship()
     this.updateRepositorySelectionAfterRepositoriesChanged()
+    await synchronization
     if (this.isSelectedRepository(updated)) {
       await this._refreshAuthor(updated)
     }

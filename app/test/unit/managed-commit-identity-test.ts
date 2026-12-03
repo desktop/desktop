@@ -33,6 +33,7 @@ describe('managed commit identities', () => {
     assert.deepEqual(await reloaded.getAll(), [])
     assert.deepEqual(reloaded.getCommitIdentitySettings(), {
       mode: 'desktop',
+      manageExternalApplications: false,
       identities: [
         {
           endpoint,
@@ -44,8 +45,35 @@ describe('managed commit identities', () => {
         },
       ],
     })
+
     assert.ok(
       !JSON.stringify(reloaded.getCommitIdentitySettings()).includes('secret')
+    )
+  })
+
+  it('remembers external management through mode changes, profile refresh, and restart', async () => {
+    const data = new InMemoryStore()
+    const secure = new AsyncInMemoryStore()
+    const store = new AccountsStore(data, secure)
+    await store.addAccount(alice)
+    assert.equal(
+      store.getCommitIdentitySettings().manageExternalApplications ?? false,
+      false
+    )
+    store.updateCommitIdentitySettings('desktop', [], true)
+    store.updateCommitIdentitySettings('git', [])
+    await store.addAccount(alice)
+    const reloaded = new AccountsStore(data, secure)
+    await reloaded.getAll()
+    assert.equal(reloaded.getCommitIdentitySettings().mode, 'git')
+    assert.equal(
+      reloaded.getCommitIdentitySettings().manageExternalApplications,
+      true
+    )
+    reloaded.updateCommitIdentitySettings('desktop', [])
+    assert.equal(
+      reloaded.getCommitIdentitySettings().manageExternalApplications,
+      true
     )
   })
 

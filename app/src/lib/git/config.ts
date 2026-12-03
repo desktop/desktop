@@ -1,7 +1,8 @@
 import { git } from './core'
 import { Repository } from '../../models/repository'
-import { isAbsolute, normalize } from 'path'
+import { isAbsolute, normalize, resolve } from 'path'
 import { realpath } from 'fs/promises'
+import { isErrnoException } from '../errno-exception'
 
 /**
  * Look up a config value by name in the repository.
@@ -138,6 +139,39 @@ export const getGlobalConfigPath = (env?: { HOME: string }) =>
     //         ^^
     env: { ...env, GIT_EDITOR: 'printf %s' },
   }).then(x => normalize(x.stdout))
+
+/**
+ * Get the logical global config path used to resolve relative includes.
+ *
+ * The editor resolves file symlinks, whereas Git resolves relative includes
+ * beside the logical path. Ask Git for its candidates and match the edit target,
+ * preferring the home config over XDG when both point to the same file.
+ */
+export async function getGlobalConfigPathForIncludes(): Promise<string> {
+  const target = await realpath(await getGlobalConfigPath())
+  const { stdout } = await git(
+    ['var', 'GIT_CONFIG_GLOBAL'],
+    __dirname,
+    'getGlobalConfigPathForIncludes'
+  )
+  const candidates = stdout
+    .replace(/\r?\n$/, '')
+    .split(/\r?\n/)
+    .reverse()
+  for (const value of candidates) {
+    const candidate = resolve(__dirname, value)
+    try {
+      if ((await realpath(candidate)) === target) {
+        return normalize(candidate)
+      }
+    } catch (error) {
+      if (!isErrnoException(error) || error.code !== 'ENOENT') {
+        throw error
+      }
+    }
+  }
+  throw new Error('Unable to locate the logical global Git configuration path.')
+}
 
 /** Set the local config value by name. */
 export async function setConfigValue(
