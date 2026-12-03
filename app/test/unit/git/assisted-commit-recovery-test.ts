@@ -2,9 +2,18 @@ import assert from 'node:assert'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { exec } from 'dugite'
 import { promises as FileSystem } from 'fs'
-import { chmod, lstat, readFile, symlink, unlink, writeFile } from 'fs/promises'
+import {
+  chmod,
+  lstat,
+  readFile,
+  symlink,
+  unlink,
+  utimes,
+  writeFile,
+} from 'fs/promises'
 import { join } from 'path'
 import {
+  acceptVerifiedAssistedCommitTransaction,
   AssistedCommitError,
   captureAssistedCommitSnapshot,
   disposeAssistedCommitSnapshot,
@@ -870,5 +879,122 @@ describe('git/assisted-commit rollback and recovery', () => {
     const snapshot = failure?.recovery?.snapshot
     assert.ok(snapshot)
     assert.throws(() => getSnapshotData(snapshot), /disposed/)
+  })
+
+  it('accepts a completed transaction after an external stat-cache-only index refresh and transient lock', async t => {
+    const repository = await seed(t, { file: 'old\n', other: 'base\n' })
+    await writeFile(join(repository.path, 'file'), 'selected\n')
+    const input = await request(repository, ['file'])
+    const realIndex = await indexPath(repository)
+    const result = await single(repository, input)
+    const beforeRefresh = await readFile(realIndex)
+    // Advance unselected file mtime without changing content, then refresh index stat cache.
+    const future = new Date(Date.now() + 10_000)
+    await utimes(join(repository.path, 'other'), future, future)
+    await rawGit(repository, ['update-index', '--refresh'])
+    const afterRefresh = await readFile(realIndex)
+    assert.ok(
+      !beforeRefresh.equals(afterRefresh),
+      'External refresh should rewrite stat-cache bytes'
+    )
+    // Also hold index.lock briefly to exercise bounded EEXIST retry during acceptance.
+    const externalLock = `${realIndex}.lock`
+    await writeFile(externalLock, 'transient external lock')
+    const releaseTimer = setTimeout(() => {
+      void unlink(externalLock)
+    }, 40)
+    let accepted = false
+    try {
+      await acceptVerifiedAssistedCommitTransaction(result, () => {
+        accepted = true
+      })
+    } finally {
+      clearTimeout(releaseTimer)
+    }
+    assert.strictEqual(accepted, true)
+    assert.strictEqual(await count(repository), 2)
+  })
+
+  it('restores the original index during rollback after an external stat-cache-only refresh, while still preserving real staged changes', async t => {
+    const repository = await seed(t, { file: 'old\n', other: 'base\n' })
+    const original = await tip(repository)
+    await writeFile(join(repository.path, 'other'), 'pre-run staging\n')
+    await rawGit(repository, ['add', '--', 'other'])
+    await writeFile(join(repository.path, 'file'), 'selected\n')
+    const input = await request(repository, ['file'])
+    const realIndex = await indexPath(repository)
+    const originalIndex = await readFile(realIndex)
+    const result = await single(repository, input)
+    // Rewrite installed index stat-cache bytes externally without changing staged entries.
+    const future = new Date(Date.now() + 10_000)
+    await utimes(join(repository.path, 'file'), future, future)
+    await rawGit(repository, ['update-index', '-q', '--refresh'])
+    const recovery = await rollbackAssistedCommitTransaction(result)
+    assert.deepStrictEqual(recovery.errors, [])
+    assert.strictEqual(recovery.history, 'restored')
+    assert.strictEqual(recovery.index, 'restored')
+    assert.strictEqual(await tip(repository), original)
+    assert.deepStrictEqual(await readFile(realIndex), originalIndex)
+
+    // Verify genuine external staged changes are still preserved, not overwritten.
+    const secondResult = await single(
+      repository,
+      await request(repository, ['file'])
+    )
+    await writeFile(join(repository.path, 'other'), 'external staged change\n')
+    await rawGit(repository, ['add', '--', 'other'])
+    const externallyStagedIndex = await readFile(realIndex)
+    await assert.rejects(
+      rollbackAssistedCommitTransaction(secondResult),
+      error =>
+        error instanceof AssistedCommitError &&
+        error.code === 'recovery-failed' &&
+        error.recovery?.index === 'interfered'
+    )
+    assert.deepStrictEqual(await readFile(realIndex), externallyStagedIndex)
+  })
+
+  it('treats external resolve-undo (REUC) changes as real index interference', async t => {
+    const repository = await seed(t, { file: 'old\n', other: 'base\n' })
+    await writeFile(join(repository.path, 'file'), 'selected\n')
+    const input = await request(repository, ['file'])
+    const realIndex = await indexPath(repository)
+    const result = await single(repository, input)
+    const otherBlob = await rawGit(repository, ['rev-parse', 'HEAD:other'])
+    // Add an REUC record for `other` while keeping its stage-0 entry identical.
+    const updateResult = await exec(
+      ['update-index', '--index-info'],
+      repository.path,
+      {
+        stdin: [
+          '0 0000000000000000000000000000000000000000 0\tother',
+          `100644 ${otherBlob} 1\tother`,
+          `100644 ${otherBlob} 2\tother`,
+          `100644 ${otherBlob} 3\tother`,
+          '',
+        ].join('\n'),
+      }
+    )
+    assert.strictEqual(updateResult.exitCode, 0)
+    await rawGit(repository, ['add', '--', 'other'])
+    const reucResult = await exec(
+      ['ls-files', '--resolve-undo', '-z'],
+      repository.path
+    )
+    assert.strictEqual(reucResult.exitCode, 0)
+    assert.ok(
+      reucResult.stdout.length > 0,
+      'Expected external conflict resolution to populate resolve-undo metadata'
+    )
+    const externallyModifiedIndex = await readFile(realIndex)
+    await assert.rejects(
+      rollbackAssistedCommitTransaction(result),
+      error =>
+        error instanceof AssistedCommitError &&
+        error.code === 'recovery-failed' &&
+        error.recovery?.index === 'interfered'
+    )
+    assert.deepStrictEqual(await readFile(realIndex), externallyModifiedIndex)
+    finalizeAssistedCommitTransaction(result)
   })
 })

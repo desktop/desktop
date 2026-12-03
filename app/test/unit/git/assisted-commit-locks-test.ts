@@ -3,8 +3,19 @@ import { pathToFileURL } from 'url'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import { exec, IGitResult } from 'dugite'
 import { promises as FileSystem } from 'fs'
-import { lstat, readFile, realpath, symlink, writeFile } from 'fs/promises'
+import {
+  lstat,
+  readFile,
+  realpath,
+  symlink,
+  unlink,
+  writeFile,
+} from 'fs/promises'
 import { basename, dirname, join } from 'path'
+import {
+  acquireOwnedFileLock,
+  releaseOwnedFileLock,
+} from '../../../src/lib/git/owned-file-lock'
 import {
   AssistedCommitError,
   finalizeAssistedCommitTransaction,
@@ -824,5 +835,51 @@ describe('git/assisted-commit lock ownership', () => {
       await readFile(join(repository.path, 'file')),
       Buffer.from('SELECTED\n')
     )
+  })
+
+  it('retries transient EEXIST contention when acquiring an owned file lock with a timeout', async t => {
+    const directory = await createTempDirectory(t)
+    const lockPath = join(directory, 'index.lock')
+    await writeFile(lockPath, 'held')
+    const releaseTimer = setTimeout(() => {
+      void unlink(lockPath)
+    }, 40)
+    try {
+      const lock = await acquireOwnedFileLock(lockPath, 0o666, undefined, {
+        timeoutMs: 1000,
+      })
+      try {
+        assert.strictEqual(lock.path, lockPath)
+        assert.strictEqual(lock.closed, false)
+        assert.strictEqual(lock.consumed, false)
+      } finally {
+        await releaseOwnedFileLock(lock)
+      }
+      assert.strictEqual(await optionalBytes(lockPath), null)
+    } finally {
+      clearTimeout(releaseTimer)
+    }
+  })
+
+  it('stops retrying owned file lock contention when aborted', async t => {
+    const directory = await createTempDirectory(t)
+    const lockPath = join(directory, 'index.lock')
+    await writeFile(lockPath, 'held')
+    const controller = new AbortController()
+    const abortTimer = setTimeout(() => controller.abort(), 30)
+    const started = Date.now()
+    try {
+      await assert.rejects(
+        acquireOwnedFileLock(lockPath, 0o666, undefined, {
+          timeoutMs: 5000,
+          signal: controller.signal,
+        }),
+        error => error instanceof Error && error.name === 'AbortError'
+      )
+      assert.ok(Date.now() - started < 1000)
+    } finally {
+      clearTimeout(abortTimer)
+      await unlink(lockPath)
+    }
   })
 })

@@ -73,13 +73,87 @@ export async function releaseOwnedFileLock(
   }
 }
 
+/** Options for acquiring an exclusive owned file lock. */
+export interface IOwnedFileLockOptions {
+  /**
+   * Maximum time in milliseconds to retry transient `EEXIST` lock contention.
+   * Defaults to `0` (single attempt, no retry).
+   */
+  readonly timeoutMs?: number
+  /** Optional abort signal to cancel waiting between retries. */
+  readonly signal?: AbortSignal
+}
+
+const initialRetryDelayMs = 10
+const maxRetryDelayMs = 100
+
+function createAbortError(signal: AbortSignal): unknown {
+  if (signal.reason !== undefined) {
+    return signal.reason
+  }
+  const error = new Error('The operation was aborted')
+  error.name = 'AbortError'
+  return error
+}
+
+function waitForRetry(delayMs: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError(signal))
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(createAbortError(signal!))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, delayMs)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function openExclusiveLock(
+  path: string,
+  mode: number,
+  options?: IOwnedFileLockOptions
+): Promise<FileHandle> {
+  const timeoutMs = Math.max(0, options?.timeoutMs ?? 0)
+  const signal = options?.signal
+  if (signal?.aborted) {
+    throw createAbortError(signal)
+  }
+  const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0
+  let delayMs = initialRetryDelayMs
+  while (true) {
+    try {
+      return await open(path, 'wx', mode)
+    } catch (error) {
+      if (
+        !isErrnoException(error) ||
+        error.code !== 'EEXIST' ||
+        timeoutMs <= 0
+      ) {
+        throw error
+      }
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) {
+        throw error
+      }
+      await waitForRetry(Math.min(delayMs, remaining), signal)
+      delayMs = Math.min(delayMs * 2, maxRetryDelayMs)
+    }
+  }
+}
+
 /** Acquire an exclusive lock, safely unwinding failures during initialization. */
 export async function acquireOwnedFileLock(
   path: string,
   mode: number = 0o666,
-  onOwnershipAcquired?: (lease: IOwnedFileLease) => void
+  onOwnershipAcquired?: (lease: IOwnedFileLease) => void,
+  options?: IOwnedFileLockOptions
 ): Promise<IOwnedFileLock> {
-  const handle = await open(path, 'wx', mode)
+  const handle = await openExclusiveLock(path, mode, options)
   const lease: IOwnedFileLease = {
     path,
     handle,
