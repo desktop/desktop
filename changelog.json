@@ -1,5 +1,9 @@
 {
   "releases": {
+    "3.7.2-beta2": [
+      "[New] Optionally use Desktop-managed account identities as Git authorship defaults in external applications - #23250",
+      "[Added] Choose an account when creating a new repository - #23255"
+    ],
     "3.7.2-beta1": [
       "[New] Configure a separate commit name and email for each repository's assigned account without changing other Git applications - #23229",
       "[Added] Choose which repositories use an account from the Accounts settings - #376",
