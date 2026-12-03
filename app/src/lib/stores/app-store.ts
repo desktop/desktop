@@ -1,3 +1,10 @@
+import {
+  getRepositoryEditorTarget,
+  IResolvedRepositoryEditor,
+  RepositoryEditor,
+  resolveRepositoryEditor,
+  setRepositoryEditor,
+} from '../editors/repository-editor'
 import { storePushAfterCommit } from './helpers/commit-push-storage'
 import { verifyRepositoryGitSpawnFence } from '../git/repository-operation'
 import { AssistedCommitCoordinator } from '../assisted-commit/coordinator'
@@ -749,6 +756,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   private resolvedExternalEditor: string | null = null
 
+  private readonly repositoryEditorRequests = new Map<
+    string,
+    Promise<IResolvedRepositoryEditor>
+  >()
+  private repositoryEditorLabels: ReadonlyMap<string, string | null> = new Map()
+  private readonly repositoryCustomEditorKeys = new Set<string>()
+
   /** The user's preferred shell. */
   private selectedShell: Shell = DefaultShell
 
@@ -1467,7 +1481,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
       showSideBySideDiff: this.showSideBySideDiff,
       selectedShell: this.selectedShell,
       repositoryFilterText: this.repositoryFilterText,
-      resolvedExternalEditor: this.resolvedExternalEditor,
+      resolvedExternalEditor: this.getResolvedExternalEditor(),
+      repositoryEditorLabels: this.repositoryEditorLabels,
       selectedCloneRepositoryTab: this.selectedCloneRepositoryTab,
       selectedCloneAccount: this.selectedCloneAccount,
       selectedBranchesTab: this.selectedBranchesTab,
@@ -2406,6 +2421,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return Promise.resolve(null)
     }
 
+    this.resolveRepositoryEditor(refreshedRepository, true).catch(error =>
+      log.error('Could not resolve the repository editor', error)
+    )
+
     // This is now purely for metrics collection for `commitsToRepositoryWithBranchProtections`
     // Understanding how many users actually contribute to repos with branch protections gives us
     // insight into who our users are and what kinds of work they do
@@ -3154,14 +3173,20 @@ export class AppStore extends TypedBaseStore<IAppState> {
       selectedShell,
       selectedRepository,
       useCustomEditor,
-      selectedExternalEditor,
       askForConfirmationOnRepositoryRemoval,
       askForConfirmationOnForcePush,
     } = this
 
     const labels: MenuLabelsEvent = {
       selectedShell: useCustomShell ? null : selectedShell,
-      selectedExternalEditor: useCustomEditor ? null : selectedExternalEditor,
+      selectedExternalEditor:
+        selectedRepository instanceof Repository
+          ? this.repositoryEditorLabels.get(
+              getRepositoryStateKey(selectedRepository)
+            ) ?? null
+          : useCustomEditor
+          ? null
+          : this.selectedExternalEditor,
       askForConfirmationOnRepositoryRemoval,
       askForConfirmationOnForcePush,
     }
@@ -9137,16 +9162,35 @@ export class AppStore extends TypedBaseStore<IAppState> {
       .catch(e => log.error('Could not open global Git config for editing', e))
   }
 
-  /** Open a path to a repository or file using the user's configured editor */
-  public async _openInExternalEditor(fullPath: string): Promise<void> {
+  /**
+   * Opens a path using project detection when repository context is provided.
+   */
+  public async _openInExternalEditor(
+    fullPath: string,
+    repository?: Repository
+  ): Promise<void> {
     const { selectedExternalEditor, useCustomEditor, customEditor } =
       this.getState()
 
     try {
-      if (useCustomEditor && customEditor) {
+      if (repository !== undefined) {
+        const resolved = await this.resolveRepositoryEditor(repository, true)
+        const target = getRepositoryEditorTarget(fullPath, repository, resolved)
+        if (resolved.customEditor !== null) {
+          await launchCustomExternalEditor(target, resolved.customEditor)
+        } else if (resolved.editor !== null) {
+          await launchExternalEditor(target, resolved.editor)
+        } else {
+          throw new ExternalEditorError(
+            `No suitable editors installed for GitHub Desktop to launch. Install ${suggestedExternalEditor.name} for your platform and restart GitHub Desktop to try again.`,
+            { suggestDefaultEditor: true }
+          )
+        }
+      } else if (useCustomEditor && customEditor) {
         await launchCustomExternalEditor(fullPath, customEditor)
       } else {
         const match = await findEditorOrDefault(selectedExternalEditor)
+
         if (match === null) {
           this.emitError(
             new ExternalEditorError(
@@ -9161,6 +9205,122 @@ export class AppStore extends TypedBaseStore<IAppState> {
       }
     } catch (error) {
       this.emitError(error)
+    }
+  }
+
+  private resolveRepositoryEditor(
+    repository: Repository,
+    refresh: boolean = false
+  ): Promise<IResolvedRepositoryEditor> {
+    const key = getRepositoryStateKey(repository)
+    if (refresh) {
+      this.repositoryEditorRequests.delete(key)
+      this.repositoryCustomEditorKeys.delete(key)
+      const labels = new Map(this.repositoryEditorLabels)
+      labels.delete(key)
+      this.repositoryEditorLabels = labels
+      this.updateMenuLabelsForSelectedRepository()
+      this.emitUpdate()
+    }
+    const existing = this.repositoryEditorRequests.get(key)
+    if (existing !== undefined) {
+      return existing
+    }
+
+    const request = getAvailableEditors()
+      .then(editors =>
+        resolveRepositoryEditor(
+          repository,
+          editors,
+          this.selectedExternalEditor,
+          this.useCustomEditor ? this.customEditor : null
+        )
+      )
+      .then(
+        result => {
+          if (this.repositoryEditorRequests.get(key) !== request) {
+            return this.resolveRepositoryEditor(repository)
+          }
+          this.repositoryEditorLabels = new Map(
+            this.repositoryEditorLabels
+          ).set(key, result.editor?.editor ?? null)
+          if (result.customEditor !== null) {
+            this.repositoryCustomEditorKeys.add(key)
+          } else {
+            this.repositoryCustomEditorKeys.delete(key)
+          }
+          if (
+            this.currentOnboardingTutorialStep === TutorialStep.PickEditor &&
+            this.selectedRepository instanceof Repository &&
+            getRepositoryStateKey(this.selectedRepository) === key
+          ) {
+            this.updateCurrentTutorialStep(this.selectedRepository)
+          }
+          this.updateMenuLabelsForSelectedRepository()
+          this.emitUpdate()
+          return result
+        },
+        error => {
+          if (this.repositoryEditorRequests.get(key) === request) {
+            this.repositoryEditorRequests.delete(key)
+          }
+          throw error
+        }
+      )
+    this.repositoryEditorRequests.set(key, request)
+    return request
+  }
+
+  private invalidateRepositoryEditors(): void {
+    this.repositoryEditorRequests.clear()
+    this.repositoryEditorLabels = new Map()
+    this.repositoryCustomEditorKeys.clear()
+  }
+
+  /** This shouldn't be called directly. See 'Dispatcher'. */
+  public async _openWithRepositoryEditor(
+    repository: Repository,
+    editor: RepositoryEditor | null,
+    remember: boolean
+  ): Promise<void> {
+    const resolved = await resolveRepositoryEditor(
+      repository,
+      await getAvailableEditors(),
+      this.selectedExternalEditor,
+      this.useCustomEditor ? this.customEditor : null,
+      editor
+    )
+    const target = getRepositoryEditorTarget(
+      repository.path,
+      repository,
+      resolved
+    )
+    if (resolved.customEditor !== null) {
+      await launchCustomExternalEditor(target, resolved.customEditor)
+    } else if (resolved.editor !== null) {
+      await launchExternalEditor(target, resolved.editor)
+    } else {
+      throw new ExternalEditorError(
+        'No suitable editors are installed. Choose an available editor.',
+        { suggestDefaultEditor: true }
+      )
+    }
+
+    if (remember) {
+      setRepositoryEditor(repository, editor)
+      const key = getRepositoryStateKey(repository)
+      this.repositoryEditorRequests.set(key, Promise.resolve(resolved))
+      this.repositoryEditorLabels = new Map(this.repositoryEditorLabels).set(
+        key,
+        resolved.editor?.editor ?? null
+      )
+      if (resolved.customEditor !== null) {
+        this.repositoryCustomEditorKeys.add(key)
+      } else {
+        this.repositoryCustomEditorKeys.delete(key)
+      }
+      this.updateMenuLabelsForSelectedRepository()
+      this.emitUpdate()
     }
   }
 
@@ -9395,6 +9555,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   public _setExternalEditor(selectedEditor: string) {
+    this.invalidateRepositoryEditors()
     const promise = this.updateSelectedExternalEditor(selectedEditor)
     localStorage.setItem(externalEditorKey, selectedEditor)
     this.emitUpdate()
@@ -10954,9 +11115,22 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
       this.emitUpdate()
     }
+    if (
+      this.selectedRepository instanceof Repository &&
+      !this.selectedRepository.missing
+    ) {
+      await this.resolveRepositoryEditor(this.selectedRepository)
+    }
+    this.updateMenuLabelsForSelectedRepository()
   }
 
   public getResolvedExternalEditor = () => {
+    if (this.selectedRepository instanceof Repository) {
+      const key = getRepositoryStateKey(this.selectedRepository)
+      return this.repositoryCustomEditorKeys.has(key)
+        ? 'external editor'
+        : this.repositoryEditorLabels.get(key) ?? null
+    }
     return this.resolvedExternalEditor
   }
 
@@ -11641,12 +11815,20 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public _setUseCustomEditor(useCustomEditor: boolean) {
     setBoolean(useCustomEditorKey, useCustomEditor)
     this.useCustomEditor = useCustomEditor
+    this.invalidateRepositoryEditors()
+    this._resolveCurrentEditor().catch(error =>
+      log.error('Could not resolve the repository editor', error)
+    )
     this.emitUpdate()
   }
 
   public _setCustomEditor(customEditor: ICustomIntegration) {
     setObject(customEditorKey, customEditor)
     this.customEditor = customEditor
+    this.invalidateRepositoryEditors()
+    this._resolveCurrentEditor().catch(error =>
+      log.error('Could not resolve the repository editor', error)
+    )
     this.emitUpdate()
   }
 
@@ -12368,8 +12550,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const prRecentBaseBranches = recentBranches.filter(
       b => b.upstreamRemoteName === remote || b.remoteName === remote
     )
-    const { imageDiffType, selectedExternalEditor, showSideBySideDiff } =
-      this.getState()
+    const { imageDiffType, showSideBySideDiff } = this.getState()
 
     const nonLocalCommitSHA =
       commitSHAs.length > 0 && !localCommitSHAs.includes(commitSHAs[0])
@@ -12384,7 +12565,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
       defaultBranch,
       imageDiffType,
       repository,
-      externalEditorLabel: selectedExternalEditor ?? undefined,
+      externalEditorLabel:
+        this.repositoryEditorLabels.get(getRepositoryStateKey(repository)) ??
+        undefined,
       nonLocalCommitSHA,
       showSideBySideDiff,
       currentBranchHasPullRequest: currentPullRequest !== null,
