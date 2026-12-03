@@ -36,6 +36,14 @@ interface IManageAccountRepositoriesDialogProps {
 
 interface IManageAccountRepositoriesDialogState {
   readonly selected: ReadonlySet<number>
+  /**
+   * The repositories the selection has been initialized for, so that
+   * repositories added while the dialog is open get the default selection
+   * without resetting the user's choices for existing ones.
+   */
+  readonly knownRepositoryIds: ReadonlySet<number>
+  /** The repositories that knownRepositoryIds was computed from. */
+  readonly knownRepositories: ReadonlyArray<Repository> | null
   readonly filterText: string
   readonly isSubmitting: boolean
   readonly error: string | null
@@ -136,6 +144,37 @@ export class ManageAccountRepositoriesDialog extends React.Component<
   IManageAccountRepositoriesDialogProps,
   IManageAccountRepositoriesDialogState
 > {
+  public static getDerivedStateFromProps(
+    props: IManageAccountRepositoriesDialogProps,
+    state: IManageAccountRepositoriesDialogState
+  ): Partial<IManageAccountRepositoriesDialogState> | null {
+    if (props.repositories === state.knownRepositories) {
+      return null
+    }
+
+    const hostRepositories = getRepositoriesForAccountHost(
+      props.repositories,
+      props.account
+    )
+    const added = hostRepositories.filter(
+      r => !state.knownRepositoryIds.has(r.id)
+    )
+    const ids = new Set(hostRepositories.map(r => r.id))
+    const selected = new Set([...state.selected].filter(id => ids.has(id)))
+    for (const id of getInitialAccountRepositorySelection(
+      added,
+      props.account
+    )) {
+      selected.add(id)
+    }
+
+    return {
+      selected,
+      knownRepositoryIds: ids,
+      knownRepositories: props.repositories,
+    }
+  }
+
   private getHostRepositories = memoizeOne(
     (repositories: ReadonlyArray<Repository>, account: Account) =>
       getRepositoriesForAccountHost(repositories, account)
@@ -156,10 +195,9 @@ export class ManageAccountRepositoriesDialog extends React.Component<
   public constructor(props: IManageAccountRepositoriesDialogProps) {
     super(props)
     this.state = {
-      selected: getInitialAccountRepositorySelection(
-        getRepositoriesForAccountHost(props.repositories, props.account),
-        props.account
-      ),
+      selected: new Set(),
+      knownRepositoryIds: new Set(),
+      knownRepositories: null,
       filterText: '',
       isSubmitting: false,
       error: null,

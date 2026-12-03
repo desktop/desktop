@@ -109,6 +109,8 @@ describe('AppStore assisted runs with real hook interception', () => {
     )
     assert.strictEqual(measures.copilotAssistedCommitPlanRejectedCount, 0)
     assert.strictEqual(measures.copilotAssistedCommitErrorCount, 1)
+    assert.strictEqual(measures.copilotAssistedCommitErrorCommitCount, 1)
+    assert.strictEqual(measures.copilotAssistedCommitErrorExecutionCount, 1)
     assert.strictEqual(measures.copilotAssistedCommitAcceptedCount, 0)
     assert.strictEqual(measures.copilotAssistedCommitCreatedCommitCount, 0)
     assert.strictEqual(await fixtures.count(repository), 1)
