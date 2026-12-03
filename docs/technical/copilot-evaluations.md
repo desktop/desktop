@@ -110,15 +110,23 @@ overrides still apply, including the snapshot's private index and configuration.
 
 ## Live credentials and trust
 
-Live invocations require an explicit `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, or
-`GITHUB_TOKEN`, in that order. The adapter never reads Desktop secure storage or
-discovers a logged-in CLI account. The selected model is sent unchanged, with
-the production built-in reasoning default left unset.
+Live invocations require a non-empty `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, or
+`GITHUB_TOKEN`, in that order (empty or whitespace-only values fall through to
+the next variable). The adapter never reads Desktop secure storage or discovers
+a logged-in CLI account. The selected model is sent unchanged, with the
+production built-in reasoning default left unset.
 
 Live evaluation sessions use `github/desktop-evals:assisted-commit` feature
-attribution; application sessions retain `github/desktop:assisted-commit`.
-Both use the `copilot-desktop` integration ID, so integration-wide usage metrics
-must filter by feature attribution to separate evaluations from user activity.
+attribution; application sessions retain `github/desktop:assisted-commit`. By
+default both use the `copilot-desktop` integration ID, so `copilot-desktop`
+usage metrics must filter by feature attribution to separate evaluations from
+user activity. Evaluation callers authenticating with a token bound to another
+integration (such as GitHub Actions `github.token` with
+`copilot-requests: write`) can opt in by setting
+`DESKTOP_EVAL_COPILOT_INTEGRATION_ID` (for example `agentic-workflows`); blank
+or unset values default to `copilot-desktop`, and ambient
+`GITHUB_COPILOT_INTEGRATION_ID` values are ignored. When overridden, evaluation
+usage is attributed to that integration instead of `copilot-desktop`.
 
 The runtime uses a fresh Copilot home and in-memory session storage.
 `instructions.global` and `instructions.repository` supply the intended
