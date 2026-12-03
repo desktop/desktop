@@ -576,6 +576,10 @@ dialog {
   &#create-repository {
     width: 400px;
 
+    .account-picker {
+      width: 100%;
+    }
+
     #create-repo-path-msg {
       margin-bottom: var(--spacing);
       margin-top: calc(-1 * var(--spacing));

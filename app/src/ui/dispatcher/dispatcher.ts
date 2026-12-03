@@ -1386,9 +1386,19 @@ export class Dispatcher {
     return this.appStore._updateCommitEmail(repository, email)
   }
 
-  /** Explicitly change the account assigned to a local repository. */
-  public updateRepositoryAccount(repository: Repository, login: string | null) {
-    return this.appStore._updateRepositoryAccount(repository, login)
+  /**
+   * Explicitly change the account assigned to a local repository.
+   *
+   * @param endpoint The endpoint of the account to assign. Required when
+   *                 assigning an account to a repository without a GitHub
+   *                 repository, and ignored otherwise.
+   */
+  public updateRepositoryAccount(
+    repository: Repository,
+    login: string | null,
+    endpoint?: string
+  ) {
+    return this.appStore._updateRepositoryAccount(repository, login, endpoint)
   }
 
   /** Show the dialog for assigning repositories to the account. */

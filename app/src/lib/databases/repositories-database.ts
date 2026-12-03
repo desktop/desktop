@@ -83,6 +83,12 @@ export interface IDatabaseRepository {
   /** Undefined only for records awaiting the one-time account migration. */
   readonly login?: string | null
 
+  /**
+   * The endpoint of the assigned account, recorded only while the repository
+   * has no GitHub repository. Undefined is treated as null.
+   */
+  readonly accountEndpoint?: string | null
+
   /** The path to the .git directory for this repository */
   readonly gitDir?: string
 

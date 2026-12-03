@@ -176,6 +176,26 @@ describe('Publish repository', () => {
     assert.strictEqual(publishButton().getAttribute('aria-disabled'), null)
   })
 
+  it('preselects the account assigned when the repository was created', async t => {
+    await setup(t)
+    const repository = new Repository(
+      '/does-not-exist',
+      1,
+      null,
+      false,
+      null,
+      {},
+      false,
+      undefined,
+      undefined,
+      'carol',
+      zebraEndpoint
+    )
+    const view = renderPublish(t, [alice, zebraCarol], {}, repository)
+
+    assert.strictEqual(selectedLogin(view.container), '@carol')
+  })
+
   it('requires a choice when several accounts are signed in', async t => {
     const fromAccount = await setup(t)
     const publishRepository = t.mock.fn<Dispatcher['publishRepository']>(
