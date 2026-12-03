@@ -1,4 +1,4 @@
-import { copyFile, mkdir, rm, writeFile } from 'fs/promises'
+import { copyFile, mkdir, rm, utimes, writeFile } from 'fs/promises'
 import { CommitIdentity } from '../../../models/commit-identity'
 import { join } from 'path'
 import {
@@ -726,6 +726,13 @@ export async function executeAssistedCommitPlan(
     ]
     if (data.originalIndex.bytes !== null) {
       await writeFile(finalIndexPath, data.originalIndex.bytes)
+      if (data.originalIndex.timestamps !== undefined) {
+        await utimes(
+          finalIndexPath,
+          data.originalIndex.timestamps.atimeMs / 1000,
+          data.originalIndex.timestamps.mtimeMs / 1000
+        )
+      }
     }
     await privateGit(
       data,
