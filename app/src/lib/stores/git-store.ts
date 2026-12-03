@@ -90,7 +90,11 @@ import { formatCommitMessage } from '../format-commit-message'
 import { GitAuthor } from '../../models/git-author'
 import { BaseStore } from './base-store'
 import { getStashes, getStashedFiles } from '../git/stash'
-import { IStashEntry, StashedChangesLoadStates } from '../../models/stash-entry'
+import {
+  IStashEntry,
+  StashedChangesLoadStates,
+  StashedFileChanges,
+} from '../../models/stash-entry'
 import { PullRequest } from '../../models/pull-request'
 import { IStatsStore } from '../stats'
 import { getTagsToPush, storeTagsToPush } from './helpers/tags-to-push-storage'
@@ -160,7 +164,7 @@ export class GitStore extends BaseStore {
 
   private _lastFetched: Date | null = null
 
-  private _desktopStashEntries = new Map<string, IStashEntry>()
+  private _desktopStashEntries: ReadonlyArray<IStashEntry> = []
 
   private _stashEntryCount = 0
 
@@ -1318,44 +1322,53 @@ export class GitStore extends BaseStore {
   }
 
   private async loadStashEntriesReadCore(): Promise<void> {
-    const map = new Map<string, IStashEntry>()
     const stash = await getStashes(this.repository)
 
-    for (const entry of stash.desktopEntries) {
-      // we only want the first entry we find for each branch,
-      // so we skip all subsequent ones
-      if (!map.has(entry.branchName)) {
-        const existing = this._desktopStashEntries.get(entry.branchName)
+    const existingEntries = new Map(
+      this._desktopStashEntries.map(entry => [entry.stashSha, entry])
+    )
 
-        // If we've already loaded the files for this stash there's
-        // no point in us doing it again. We know the contents haven't
-        // changed since the SHA is the same.
-        if (existing !== undefined && existing.stashSha === entry.stashSha) {
-          map.set(entry.branchName, { ...entry, files: existing.files })
-        } else {
-          map.set(entry.branchName, entry)
-        }
-      }
-    }
-
-    this._desktopStashEntries = map
+    this._desktopStashEntries = stash.desktopEntries.map(entry => {
+      // If we've already loaded the files for this stash there's no point in
+      // us doing it again. We know the contents haven't changed since the SHA
+      // is the same.
+      const existing = existingEntries.get(entry.stashSha)
+      return existing === undefined
+        ? entry
+        : { ...entry, files: existing.files }
+    })
     this._stashEntryCount = stash.stashEntryCount
     this.emitUpdate()
 
-    this.loadFilesForCurrentStashEntry()
+    this.loadFilesForCurrentBranchStashEntries()
   }
 
   /**
-   * A GitHub Desktop created stash entries for the current branch or
-   * null if no entry exists
+   * GitHub Desktop stash entries for the current branch, newest first.
    */
-  public get currentBranchStashEntry() {
-    return this._tip && this._tip.kind === TipState.Valid
-      ? this._desktopStashEntries.get(this._tip.branch.name) || null
-      : null
+  public get currentBranchStashEntries(): ReadonlyArray<IStashEntry> {
+    const tip = this._tip
+
+    return tip !== null && tip.kind === TipState.Valid
+      ? this._desktopStashEntries.filter(
+          entry => entry.branchName === tip.branch.name
+        )
+      : []
   }
 
-  public get desktopStashEntries(): ReadonlyMap<string, IStashEntry> {
+  /**
+   * Gets a GitHub Desktop stash entry by its SHA or null if no entry with the
+   * given SHA exists in the repository.
+   */
+  public getStashEntry(stashSha: string): IStashEntry | null {
+    return (
+      this._desktopStashEntries.find(entry => entry.stashSha === stashSha) ??
+      null
+    )
+  }
+
+  /** All GitHub Desktop stash entries in the repository, newest first. */
+  public get desktopStashEntries(): ReadonlyArray<IStashEntry> {
     return this._desktopStashEntries
   }
 
@@ -1366,49 +1379,46 @@ export class GitStore extends BaseStore {
 
   /** The number of stash entries created by Desktop */
   public get desktopStashEntryCount(): number {
-    return this._desktopStashEntries.size
+    return this._desktopStashEntries.length
+  }
+
+  private updateStashEntryFiles(
+    stashSha: string,
+    files: StashedFileChanges
+  ): void {
+    this._desktopStashEntries = this._desktopStashEntries.map(entry =>
+      entry.stashSha === stashSha ? { ...entry, files } : entry
+    )
   }
 
   /**
-   * Updates the latest stash entry with a list of files that it changes
+   * Loads the files for every stash entry of the current branch.
    */
-  private async loadFilesForCurrentStashEntry() {
-    const stashEntry = this.currentBranchStashEntry
+  private async loadFilesForCurrentBranchStashEntries(): Promise<void> {
+    for (const stashEntry of this.currentBranchStashEntries) {
+      if (stashEntry.files.kind !== StashedChangesLoadStates.NotLoaded) {
+        continue
+      }
 
-    if (
-      !stashEntry ||
-      stashEntry.files.kind !== StashedChangesLoadStates.NotLoaded
-    ) {
-      return
-    }
+      this.updateStashEntryFiles(stashEntry.stashSha, {
+        kind: StashedChangesLoadStates.Loading,
+      })
+      this.emitUpdate()
 
-    const { branchName } = stashEntry
+      const files = await getStashedFiles(this.repository, stashEntry.stashSha)
 
-    this._desktopStashEntries.set(branchName, {
-      ...stashEntry,
-      files: { kind: StashedChangesLoadStates.Loading },
-    })
-    this.emitUpdate()
+      // It's possible that we've refreshed the list of stash entries since we
+      // started getStashedFiles. Bail out if the entry no longer exists.
+      if (this.getStashEntry(stashEntry.stashSha) === null) {
+        continue
+      }
 
-    const files = await getStashedFiles(this.repository, stashEntry.stashSha)
-
-    // It's possible that we've refreshed the list of stash entries since we
-    // started getStashedFiles. Load the latest entry for the branch and make
-    // sure the SHAs match up.
-    const currentEntry = this._desktopStashEntries.get(branchName)
-
-    if (!currentEntry || currentEntry.stashSha !== stashEntry.stashSha) {
-      return
-    }
-
-    this._desktopStashEntries.set(branchName, {
-      ...currentEntry,
-      files: {
+      this.updateStashEntryFiles(stashEntry.stashSha, {
         kind: StashedChangesLoadStates.Loaded,
         files,
-      },
-    })
-    this.emitUpdate()
+      })
+      this.emitUpdate()
+    }
   }
 
   public async loadRemotes(): Promise<void> {

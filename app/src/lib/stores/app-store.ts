@@ -1563,24 +1563,31 @@ export class AppStore extends TypedBaseStore<IAppState> {
     })
 
     let selectWorkingDirectory = false
-    let selectStashEntry = false
+    let reselectStashSha: string | null = null
 
     this.repositoryStateCache.updateChangesState(repository, state => {
-      const stashEntry = gitStore.currentBranchStashEntry
+      const stashEntries = gitStore.currentBranchStashEntries
 
       // Figure out what selection changes we need to make as a result of this
       // change.
       if (state.selection.kind === ChangesSelectionKind.Stash) {
-        if (state.stashEntry !== null) {
-          if (stashEntry === null) {
-            // We're showing a stash now and the stash entry has just disappeared
-            // so we need to switch back over to the working directory.
-            selectWorkingDirectory = true
-          } else if (state.stashEntry.stashSha !== stashEntry.stashSha) {
-            // The current stash entry has changed from underneath so we must
-            // ensure we have a valid selection.
-            selectStashEntry = true
-          }
+        const selectedStashSha = state.selection.stashSha
+        const selectedStash = stashEntries.find(
+          entry => entry.stashSha === selectedStashSha
+        )
+
+        if (selectedStash === undefined) {
+          // The stash we were showing has disappeared (it was dropped or the
+          // branch changed), switch back to the working directory.
+          selectWorkingDirectory = true
+        } else if (
+          state.selection.selectedStashedFile === null &&
+          selectedStash.files.kind === StashedChangesLoadStates.Loaded &&
+          selectedStash.files.files.length > 0
+        ) {
+          // The stash files finished loading after we selected the stash, make
+          // sure a file becomes selected.
+          reselectStashSha = selectedStashSha
         }
       }
 
@@ -1588,7 +1595,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         commitMessage: gitStore.commitMessage,
         showCoAuthoredBy: gitStore.showCoAuthoredBy,
         coAuthors: gitStore.coAuthors,
-        stashEntry,
+        stashEntries,
       }
     })
 
@@ -1606,8 +1613,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // emit updates by themselves.
     if (selectWorkingDirectory) {
       this._selectWorkingDirectoryFiles(repository)
-    } else if (selectStashEntry) {
-      this._selectStashedFile(repository)
+    } else if (reselectStashSha !== null) {
+      this._selectStashedFile(repository, reselectStashSha)
     } else {
       this.emitUpdate()
     }
@@ -3175,16 +3182,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const isStashedChangesVisible =
       changesState.selection.kind === ChangesSelectionKind.Stash
 
-    const askForConfirmationWhenStashingAllChanges =
-      changesState.stashEntry !== null
-
     updatePreferredAppMenuItemLabels({
       ...labels,
       contributionTargetDefaultBranch,
       isForcePushForCurrentRepository,
       isStashedChangesVisible,
       hasCurrentPullRequest: currentPullRequest !== null,
-      askForConfirmationWhenStashingAllChanges,
       isChangesFilterVisible: this.showChangesFilter,
     })
   }
@@ -3730,22 +3733,30 @@ export class AppStore extends TypedBaseStore<IAppState> {
    */
   public async _selectStashedFile(
     repository: Repository,
+    stashSha: string,
     file?: CommittedFileChange | null
   ): Promise<void> {
     this.repositoryStateCache.update(repository, () => ({
       selectedSection: RepositorySectionTab.Changes,
     }))
     this.repositoryStateCache.updateChangesState(repository, state => {
+      const stashEntry =
+        state.stashEntries.find(entry => entry.stashSha === stashSha) ?? null
+
+      if (stashEntry === null) {
+        return { selection: state.selection }
+      }
+
       let selectedStashedFile: CommittedFileChange | null = null
-      const { stashEntry, selection } = state
+      const { selection } = state
 
       const currentlySelectedFile =
-        selection.kind === ChangesSelectionKind.Stash
+        selection.kind === ChangesSelectionKind.Stash &&
+        selection.stashSha === stashSha
           ? selection.selectedStashedFile
           : null
 
       const currentFiles =
-        stashEntry !== null &&
         stashEntry.files.kind === StashedChangesLoadStates.Loaded
           ? stashEntry.files.files
           : []
@@ -3776,6 +3787,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return {
         selection: {
           kind: ChangesSelectionKind.Stash,
+          stashSha,
           selectedStashedFile,
           selectedStashedFileDiff: null,
         },
@@ -3804,7 +3816,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return
     }
 
-    const stashEntry = changesStateBeforeLoad.stashEntry
+    const stashEntry =
+      changesStateBeforeLoad.stashEntries.find(
+        entry => entry.stashSha === selectionBeforeLoad.stashSha
+      ) ?? null
 
     if (stashEntry === null) {
       return
@@ -3824,6 +3839,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.repositoryStateCache.updateChangesState(repository, () => ({
         selection: {
           kind: ChangesSelectionKind.Stash,
+          stashSha: selectionBeforeLoad.stashSha,
           selectedStashedFile: null,
           selectedStashedFileDiff: null,
         },
@@ -3840,6 +3856,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // Something has changed during our async getCommitDiff, bail
     if (
       changesStateAfterLoad.selection.kind !== ChangesSelectionKind.Stash ||
+      changesStateAfterLoad.selection.stashSha !==
+        selectionBeforeLoad.stashSha ||
       changesStateAfterLoad.selection.selectedStashedFile !==
         selectionBeforeLoad.selectedStashedFile
     ) {
@@ -3849,6 +3867,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.repositoryStateCache.updateChangesState(repository, () => ({
       selection: {
         kind: ChangesSelectionKind.Stash,
+        stashSha: selectionBeforeLoad.stashSha,
         selectedStashedFile: file,
         selectedStashedFileDiff: diff,
       },
@@ -5185,7 +5204,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
   ): Promise<Repository> {
     const repositoryState = this.repositoryStateCache.get(repository)
     const { changesState, branchesState } = repositoryState
-    const { currentBranchProtected, stashEntry } = changesState
+    const { currentBranchProtected } = changesState
     const { tip } = branchesState
     const hasChanges = changesState.workingDirectory.files.length > 0
 
@@ -5216,19 +5235,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     let strategy = explicitStrategy ?? this.uncommittedChangesStrategy
-
-    // The user hasn't been presented with an explicit choice
-    if (explicitStrategy === undefined) {
-      // Even if the user has chosen to "always stash on current branch" in
-      // preferences we still want to let them know changes might be lost
-      if (strategy === UncommittedChangesStrategy.StashOnCurrentBranch) {
-        if (hasChanges && stashEntry !== null) {
-          const type = PopupType.ConfirmOverwriteStash
-          this._showPopup({ type, repository, branchToCheckout: branch })
-          return repository
-        }
-      }
-    }
 
     // Always move changes to new branch if we're on a detached head, unborn
     // branch, or a protected branch.
@@ -5289,7 +5295,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /**
    * Checkout the given branch and leave any local changes on the current branch
    *
-   * Note that this will ovewrite any existing stash enty on the current branch.
+   * Note that this will create a new stash entry on the current branch, keeping
+   * any existing stash entries.
    */
   private async checkoutAndLeaveChanges(
     repository: Repository,
@@ -5301,7 +5308,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const { tip } = repositoryState.branchesState
 
     if (tip.kind === TipState.Valid && workingDirectory.files.length > 0) {
-      await this.createStashAndDropPreviousEntry(repository, tip.branch)
+      await this.createStashEntry(repository, tip.branch)
       this.statsStore.increment('stashCreatedOnCurrentBranchCount')
     }
 
@@ -5351,7 +5358,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   private async onSuccessfulCheckout(repository: Repository, branch: Branch) {
     const repositoryState = this.repositoryStateCache.get(repository)
-    const { stashEntry } = repositoryState.changesState
+    const { stashEntries } = repositoryState.changesState
     const { defaultBranch } = repositoryState.branchesState
 
     this.clearBranchProtectionState(repository)
@@ -5365,7 +5372,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.statsStore.recordNonDefaultBranchCheckout()
     }
 
-    if (stashEntry !== null && !this.hasUserViewedStash) {
+    if (stashEntries.length > 0 && !this.hasUserViewedStash) {
       this.statsStore.increment('stashNotViewedAfterCheckoutCount')
     }
 
@@ -5455,45 +5462,34 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /**
    * Creates a stash associated to the current checked out branch.
    *
-   * @param repository
-   * @param showConfirmationDialog  Whether to show a confirmation
-   *                                dialog if an existing stash exists.
+   * @param filePaths When provided, only the changes to these files are
+   *                  stashed.
    */
   public async _createStashForCurrentBranch(
     repository: Repository,
-    showConfirmationDialog: boolean
+    filePaths?: ReadonlyArray<string>
   ): Promise<boolean> {
     return this.withAssistedCommitMutationResources(repository, async () => {
       this.assistedCommits.state.assertAvailable(repository)
       return withRepositoryGitOperation(repository.path, 'mutation', () =>
-        this.createStashForCurrentBranchCore(repository, showConfirmationDialog)
+        this.createStashForCurrentBranchCore(repository, filePaths)
       )
     })
   }
 
   private async createStashForCurrentBranchCore(
     repository: Repository,
-    showConfirmationDialog: boolean
+    filePaths?: ReadonlyArray<string>
   ): Promise<boolean> {
     const repositoryState = this.repositoryStateCache.get(repository)
     const tip = repositoryState.branchesState.tip
     const currentBranch = tip.kind === TipState.Valid ? tip.branch : null
-    const hasExistingStash = repositoryState.changesState.stashEntry !== null
 
     if (currentBranch === null) {
       return false
     }
 
-    if (showConfirmationDialog && hasExistingStash) {
-      this._showPopup({
-        type: PopupType.ConfirmOverwriteStash,
-        branchToCheckout: null,
-        repository,
-      })
-      return false
-    }
-
-    if (await this.createStashAndDropPreviousEntry(repository, currentBranch)) {
+    if (await this.createStashEntry(repository, currentBranch, filePaths)) {
       this.statsStore.increment('stashCreatedOnCurrentBranchCount')
       await this._refreshRepository(repository)
       return true
@@ -5851,9 +5847,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
     await gitStore.performFailableOperation(async () => {
       await renameBranch(repository, branch, newName)
 
-      const stashEntry = gitStore.desktopStashEntries.get(branch.name)
+      const stashEntries = gitStore.desktopStashEntries.filter(
+        entry => entry.branchName === branch.name
+      )
 
-      if (stashEntry) {
+      // Move the oldest stash first so that the recreated stash entries end up
+      // in the same order, newest first.
+      for (const stashEntry of [...stashEntries].reverse()) {
         await moveStashEntry(repository, stashEntry, newName)
       }
     })
@@ -10953,34 +10953,33 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
   }
 
-  private async createStashAndDropPreviousEntry(
+  private async createStashEntry(
     repository: Repository,
-    branch: Branch
+    branch: Branch,
+    filePaths?: ReadonlyArray<string>
   ) {
-    const entry = await getLastDesktopStashEntryForBranch(repository, branch)
-    const gitStore = this.gitStoreCache.get(repository)
-
-    const createdStash = await gitStore.performFailableOperation(() =>
-      this.createStashEntry(repository, branch)
-    )
-
-    if (createdStash === true && entry !== null) {
-      const { stashSha, branchName } = entry
-      await gitStore.performFailableOperation(async () => {
-        await dropDesktopStashEntry(repository, stashSha)
-        log.info(`Dropped stash '${stashSha}' associated with ${branchName}`)
-      })
-    }
-
-    return createdStash === true
-  }
-
-  private async createStashEntry(repository: Repository, branch: Branch) {
     const { changesState } = this.repositoryStateCache.get(repository)
     const { workingDirectory } = changesState
-    const untrackedFiles = getUntrackedFiles(workingDirectory)
 
-    return createDesktopStashEntry(repository, branch, untrackedFiles)
+    const files =
+      filePaths === undefined
+        ? workingDirectory.files
+        : workingDirectory.files.filter(file => filePaths.includes(file.path))
+
+    if (filePaths !== undefined && files.length === 0) {
+      return false
+    }
+
+    const untrackedFiles = getUntrackedFiles(
+      WorkingDirectoryStatus.fromFiles(files)
+    )
+
+    return createDesktopStashEntry(
+      repository,
+      branch,
+      untrackedFiles,
+      filePaths
+    )
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
@@ -11032,7 +11031,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
 
     this.statsStore.increment('stashDiscardCount')
-    await gitStore.loadStashEntries()
+    await this._refreshRepository(repository)
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
