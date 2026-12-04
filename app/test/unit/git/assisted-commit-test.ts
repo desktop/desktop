@@ -1041,21 +1041,21 @@ describe('git/assisted-commit', () => {
     )
     assert.strictEqual(result.commits.length, 3)
     assert.strictEqual(
-      (await commitBytes(repository, result.commits[0], 'index.html')).toString(
-        'utf8'
-      ),
+      (
+        await commitBytes(repository, result.commits[0], 'index.html')
+      )?.toString('utf8'),
       '<main>\n  <h1>App</h1>\n</main>\n'
     )
     assert.strictEqual(
-      (await commitBytes(repository, result.commits[1], 'index.html')).toString(
-        'utf8'
-      ),
+      (
+        await commitBytes(repository, result.commits[1], 'index.html')
+      )?.toString('utf8'),
       '<main>\n  <h1>App</h1>\n  <section id="a">A</section>\n</main>\n'
     )
     assert.strictEqual(
-      (await commitBytes(repository, result.commits[2], 'index.html')).toString(
-        'utf8'
-      ),
+      (
+        await commitBytes(repository, result.commits[2], 'index.html')
+      )?.toString('utf8'),
       content
     )
     finalizeAssistedCommitTransaction(result)
@@ -1098,13 +1098,13 @@ describe('git/assisted-commit', () => {
     )
     assert.strictEqual(result.commits.length, 2)
     assert.strictEqual(
-      (await commitBytes(repository, result.commits[0], 'app.txt')).toString(
+      (await commitBytes(repository, result.commits[0], 'app.txt'))?.toString(
         'utf8'
       ),
       'header\nnewA\nkeep\noldB\nfooter\n'
     )
     assert.strictEqual(
-      (await commitBytes(repository, result.commits[1], 'app.txt')).toString(
+      (await commitBytes(repository, result.commits[1], 'app.txt'))?.toString(
         'utf8'
       ),
       updated
