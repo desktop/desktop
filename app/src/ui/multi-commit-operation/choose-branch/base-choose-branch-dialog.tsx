@@ -186,6 +186,7 @@ export class ChooseBranchDialog extends React.Component<
         break
       case MultiCommitOperationKind.CherryPick:
       case MultiCommitOperationKind.Reorder:
+      case MultiCommitOperationKind.Reword:
         break
       default:
         assertNever(option.id, `Unknown operation value: ${option.id}`)

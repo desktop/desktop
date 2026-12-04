@@ -1,0 +1,458 @@
+import { describe, it } from 'node:test'
+import assert from 'node:assert'
+import { access, chmod, mkdir, readFile, writeFile } from 'fs/promises'
+import * as Path from 'path'
+import { exec } from 'dugite'
+import {
+  extractEditableCommitMessage,
+  getCommit,
+  getCommits,
+  getRebaseInternalState,
+  getRawCommitMessage,
+  getTreeSHA,
+  RebaseResult,
+  reword,
+  splitRawCommitMessage,
+} from '../../../src/lib/git'
+import { Repository } from '../../../src/models/repository'
+import { setupEmptyRepositoryDefaultMain } from '../../helpers/repositories'
+import { makeCommit } from '../../helpers/repository-scaffolding'
+import { getStatusOrThrow } from '../../helpers/status'
+
+async function addCommit(
+  repository: Repository,
+  name: string,
+  message: string
+) {
+  await makeCommit(repository, {
+    commitMessage: message,
+    entries: [{ path: `${name}.txt`, contents: `${name} content\n` }],
+  })
+  const commit = await getCommit(repository, 'HEAD')
+  assert.ok(commit, `Expected HEAD commit after creating ${name}`)
+  return commit
+}
+
+describe('git/reword', () => {
+  it('rewords HEAD without absorbing staged or unstaged changes', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const first = await addCommit(repository, 'first', 'Original HEAD')
+    const treeBefore = await getTreeSHA(repository, 'HEAD')
+
+    // Stage a new file and leave an unstaged edit on the tracked file
+    await writeFile(Path.join(repository.path, 'staged.txt'), 'staged\n')
+    await exec(['add', 'staged.txt'], repository.path)
+    await writeFile(Path.join(repository.path, 'first.txt'), 'unstaged edit\n')
+    await writeFile(Path.join(repository.path, 'untracked.txt'), 'untracked\n')
+
+    const result = await reword(
+      repository,
+      first,
+      null,
+      'Edited HEAD\n\n#42 keep hash line\n'
+    )
+
+    assert.equal(result, RebaseResult.CompletedWithoutError)
+    const updated = await getCommit(repository, 'HEAD')
+    assert.ok(updated)
+    assert.notEqual(updated.sha, first.sha)
+    assert.equal(updated.summary, 'Edited HEAD')
+    assert.equal(updated.body, '#42 keep hash line\n')
+    assert.equal(await getTreeSHA(repository, 'HEAD'), treeBefore)
+
+    // Verify working tree and staged index were untouched
+    const status = await getStatusOrThrow(repository)
+    const paths = status.workingDirectory.files.map(f => f.path).sort()
+    assert.deepEqual(paths, ['first.txt', 'staged.txt', 'untracked.txt'])
+    const stagedIndex = await exec(
+      ['diff', '--cached', '--name-only'],
+      repository.path
+    )
+    assert.equal(stagedIndex.stdout.trim(), 'staged.txt')
+    assert.equal(
+      await readFile(Path.join(repository.path, 'first.txt'), 'utf8'),
+      'unstaged edit\n'
+    )
+  })
+
+  it('rewords a merge commit at HEAD while preserving both parents', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    await addCommit(repository, 'base', 'Base')
+
+    await exec(['checkout', '-b', 'side'], repository.path)
+    await addCommit(repository, 'side', 'Side commit')
+
+    await exec(['checkout', 'main'], repository.path)
+    await addCommit(repository, 'main', 'Main commit')
+
+    await exec(
+      ['merge', '--no-ff', 'side', '-m', 'Original merge'],
+      repository.path
+    )
+    const mergeCommit = await getCommit(repository, 'HEAD')
+    assert.ok(mergeCommit)
+    assert.equal(mergeCommit.isMergeCommit, true)
+    const originalParents = [...mergeCommit.parentSHAs]
+
+    const result = await reword(
+      repository,
+      mergeCommit,
+      mergeCommit.parentSHAs[0],
+      'Updated merge message\n\nDetailed merge body\n'
+    )
+
+    assert.equal(result, RebaseResult.CompletedWithoutError)
+    const updated = await getCommit(repository, 'HEAD')
+    assert.ok(updated)
+    assert.equal(updated.summary, 'Updated merge message')
+    assert.equal(updated.body, 'Detailed merge body\n')
+    assert.deepEqual(updated.parentSHAs, originalParents)
+  })
+
+  it('rewords an empty commit at HEAD', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    await addCommit(repository, 'base', 'Base')
+    await exec(
+      ['commit', '--allow-empty', '-m', 'Empty original'],
+      repository.path
+    )
+    const emptyHead = await getCommit(repository, 'HEAD')
+    assert.ok(emptyHead)
+
+    const result = await reword(
+      repository,
+      emptyHead,
+      emptyHead.parentSHAs[0],
+      'Empty updated\n'
+    )
+
+    assert.equal(result, RebaseResult.CompletedWithoutError)
+    const updated = await getCommit(repository, 'HEAD')
+    assert.ok(updated)
+    assert.equal(updated.summary, 'Empty updated')
+  })
+
+  it('rewords an older commit via interactive rebase and preserves # lines and tree', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const first = await addCommit(repository, 'first', 'First')
+    const second = await addCommit(repository, 'second', 'Second original')
+    const third = await addCommit(repository, 'third', 'Third')
+    const treeBefore = await getTreeSHA(repository, 'HEAD')
+
+    const result = await reword(
+      repository,
+      second,
+      first.sha,
+      'Second updated\n\n#99 preserve hash\n$HOME literal\n'
+    )
+
+    assert.equal(result, RebaseResult.CompletedWithoutError)
+    assert.equal(await getTreeSHA(repository, 'HEAD'), treeBefore)
+
+    const commits = await getCommits(repository, 'HEAD', 10)
+    assert.equal(commits.length, 3)
+    assert.equal(commits[0].summary, third.summary)
+    assert.equal(commits[1].summary, 'Second updated')
+    assert.equal(commits[1].body, '#99 preserve hash\n$HOME literal\n')
+    assert.equal(commits[2].sha, first.sha)
+
+    const raw = await getRawCommitMessage(repository, commits[1].sha)
+    assert.equal(raw, 'Second updated\n\n#99 preserve hash\n$HOME literal\n')
+  })
+
+  it('rewords the root commit via --root and keeps empty descendant commits', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const root = await addCommit(repository, 'root', 'Original root')
+    await exec(
+      ['commit', '--allow-empty', '-m', 'Empty middle'],
+      repository.path
+    )
+    await addCommit(repository, 'tip', 'Tip commit')
+
+    const result = await reword(
+      repository,
+      root,
+      null,
+      'Reworded root\n\nRoot details\n'
+    )
+
+    assert.equal(result, RebaseResult.CompletedWithoutError)
+    const commits = await getCommits(repository, 'HEAD', 10)
+    assert.equal(commits.length, 3)
+    assert.equal(commits[0].summary, 'Tip commit')
+    assert.equal(commits[1].summary, 'Empty middle')
+    assert.equal(commits[2].summary, 'Reworded root')
+    assert.equal(commits[2].body, 'Root details\n')
+  })
+
+  it('rejects rewording an older commit when a merge commit exists after it', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const base = await addCommit(repository, 'base', 'Base')
+    const target = await addCommit(repository, 'target', 'Target')
+
+    await exec(['checkout', '-b', 'side'], repository.path)
+    await addCommit(repository, 'side', 'Side')
+
+    await exec(['checkout', 'main'], repository.path)
+    await addCommit(repository, 'main2', 'Main 2')
+    await exec(
+      ['merge', '--no-ff', 'side', '-m', 'Merge side'],
+      repository.path
+    )
+
+    await assert.rejects(
+      reword(repository, target, base.sha, 'Should fail\n'),
+      /merge commit cannot exist/i
+    )
+  })
+
+  it('aborts cleanly if a commit-msg hook fails during non-HEAD reword and honors noVerify', async t => {
+    if (process.platform === 'win32') {
+      return
+    }
+
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const first = await addCommit(repository, 'first', 'First')
+    const second = await addCommit(repository, 'second', 'Second')
+    const third = await addCommit(repository, 'third', 'Third')
+
+    const hooksDir = Path.join(repository.path, '.git', 'hooks')
+    await mkdir(hooksDir, { recursive: true })
+    const hookPath = Path.join(hooksDir, 'commit-msg')
+    await writeFile(
+      hookPath,
+      '#!/bin/sh\necho "commit-msg hook rejected" >&2\nexit 1\n'
+    )
+    await chmod(hookPath, 0o755)
+
+    await assert.rejects(
+      reword(repository, second, first.sha, 'Rejected by hook\n')
+    )
+
+    // Rebase must have been aborted cleanly and HEAD restored
+    assert.equal(await getRebaseInternalState(repository), null)
+    const headAfterFail = await getCommit(repository, 'HEAD')
+    assert.equal(headAfterFail?.sha, third.sha)
+
+    // With noVerify: true, reword succeeds
+    const result = await reword(
+      repository,
+      second,
+      first.sha,
+      'Accepted with noVerify\n',
+      { noVerify: true }
+    )
+    assert.equal(result, RebaseResult.CompletedWithoutError)
+    const commits = await getCommits(repository, 'HEAD', 10)
+    assert.equal(commits[1].summary, 'Accepted with noVerify')
+  })
+
+  it('rejects an empty commit message', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const head = await addCommit(repository, 'first', 'First')
+
+    await assert.rejects(
+      reword(repository, head, null, '   \n  '),
+      /cannot be empty/i
+    )
+  })
+
+  it('rolls back HEAD reword if a pre-commit hook mutates the commit tree', async t => {
+    if (process.platform === 'win32') {
+      return
+    }
+
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const head = await addCommit(repository, 'first', 'Original message')
+    const treeBefore = await getTreeSHA(repository, 'HEAD')
+
+    // Dirty working tree file that a formatting pre-commit hook will stage
+    await writeFile(Path.join(repository.path, 'first.txt'), 'dirty edit\n')
+
+    const hooksDir = Path.join(repository.path, '.git', 'hooks')
+    await mkdir(hooksDir, { recursive: true })
+    const hookPath = Path.join(hooksDir, 'pre-commit')
+    await writeFile(hookPath, '#!/bin/sh\ngit add first.txt\n')
+    await chmod(hookPath, 0o755)
+
+    await assert.rejects(
+      reword(repository, head, null, 'Edited message\n'),
+      /hook modified the commit contents/i
+    )
+
+    assert.equal((await getCommit(repository, 'HEAD'))?.sha, head.sha)
+    assert.equal(await getTreeSHA(repository, 'HEAD'), treeBefore)
+    assert.equal(
+      await readFile(Path.join(repository.path, 'first.txt'), 'utf8'),
+      'dirty edit\n'
+    )
+  })
+
+  it('rolls back non-HEAD reword if a Git hook mutates commit contents', async t => {
+    if (process.platform === 'win32') {
+      return
+    }
+
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const first = await addCommit(repository, 'first', 'First')
+    const second = await addCommit(repository, 'second', 'Second')
+    const third = await addCommit(repository, 'third', 'Third')
+    const treeBefore = await getTreeSHA(repository, 'HEAD')
+
+    const hooksDir = Path.join(repository.path, '.git', 'hooks')
+    await mkdir(hooksDir, { recursive: true })
+    const hookPath = Path.join(hooksDir, 'post-rewrite')
+    await writeFile(
+      hookPath,
+      '#!/bin/sh\nif [ "$1" = "rebase" ]; then\n  printf "hook-mutated\\n" > second.txt\n  git add second.txt\n  git commit --amend --no-verify --no-edit >/dev/null 2>&1\nfi\n'
+    )
+    await chmod(hookPath, 0o755)
+
+    await assert.rejects(
+      reword(repository, second, first.sha, 'Second edited\n'),
+      /hook modified the commit contents/i
+    )
+
+    assert.equal((await getCommit(repository, 'HEAD'))?.sha, third.sha)
+    assert.equal(await getTreeSHA(repository, 'HEAD'), treeBefore)
+    assert.equal(
+      await readFile(Path.join(repository.path, 'second.txt'), 'utf8'),
+      'second content\n'
+    )
+  })
+
+  it('does not abort an already in-progress external rebase', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const first = await addCommit(repository, 'first', 'First')
+    const second = await addCommit(repository, 'second', 'Second')
+    await addCommit(repository, 'third', 'Third')
+
+    // Simulate an external in-progress rebase-merge directory
+    const rebaseMergeDir = Path.join(repository.path, '.git', 'rebase-merge')
+    await mkdir(rebaseMergeDir, { recursive: true })
+    await writeFile(Path.join(rebaseMergeDir, 'head-name'), 'refs/heads/main\n')
+    await writeFile(Path.join(rebaseMergeDir, 'orig-head'), `${second.sha}\n`)
+    await writeFile(Path.join(rebaseMergeDir, 'onto'), `${first.sha}\n`)
+    await writeFile(
+      Path.join(repository.path, '.git', 'REBASE_HEAD'),
+      `${second.sha}\n`
+    )
+
+    await assert.rejects(
+      reword(repository, second, first.sha, 'Should reject\n'),
+      /rebase is already in progress/i
+    )
+    // External rebase-merge state must remain untouched
+    await access(Path.join(rebaseMergeDir, 'orig-head'))
+    assert.notEqual(await getRebaseInternalState(repository), null)
+  })
+
+  it('rejects rewording a shallow clone boundary commit', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const first = await addCommit(repository, 'first', 'Shallow root')
+    await addCommit(repository, 'second', 'Child commit')
+
+    // Mark first commit as a shallow boundary in .git/shallow
+    await writeFile(
+      Path.join(repository.path, '.git', 'shallow'),
+      `${first.sha}\n`
+    )
+
+    await assert.rejects(
+      reword(repository, first, null, 'Should reject\n'),
+      /shallow clone boundary/i
+    )
+  })
+
+  it('splitRawCommitMessage preserves leading indentation on the first body line', () => {
+    const parsed = splitRawCommitMessage(
+      'Fix parser\n\n    indented code block\n    line two\n\n'
+    )
+    assert.equal(parsed.summary, 'Fix parser')
+    assert.equal(parsed.body, '    indented code block\n    line two')
+  })
+
+  it('extractEditableCommitMessage preserves >100 KiB bodies, indentation, and malformed co-author lines', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const longBody = `    ${'x'.repeat(110_000)}`
+    const fullMessage = [
+      'Large commit',
+      '',
+      longBody,
+      '',
+      'Co-authored-by: Valid Dev <valid@example.com>',
+      'Co-authored-by: octocat-no-email',
+      'Signed-off-by: Maintainer <m@example.com>',
+    ].join('\n')
+
+    await writeFile(Path.join(repository.path, 'big.txt'), 'data\n')
+    await exec(['add', 'big.txt'], repository.path)
+    // Pass large (>100 KiB) message via stdin rather than `-m` to avoid
+    // exceeding Windows CreateProcess command-line length limits (ENAMETOOLONG).
+    const commitRes = await exec(['commit', '-F', '-'], repository.path, {
+      stdin: fullMessage,
+    })
+    assert.equal(commitRes.exitCode, 0, commitRes.stderr)
+    const head = await getCommit(repository, 'HEAD')
+    assert.ok(head)
+
+    // Raw message is NOT truncated to 100 KiB unlike Commit.body
+    const raw = await getRawCommitMessage(repository, head.sha)
+    assert.ok(raw !== null && raw.length > 110_000)
+
+    const ghEditable = await extractEditableCommitMessage(repository, raw, true)
+    assert.equal(ghEditable.summary, 'Large commit')
+    assert.equal(ghEditable.coAuthors.length, 1)
+    assert.equal(ghEditable.coAuthors[0].email, 'valid@example.com')
+    assert.ok(ghEditable.description.startsWith('    xxxx'))
+    assert.ok(
+      ghEditable.description.includes('Co-authored-by: octocat-no-email')
+    )
+    assert.ok(
+      ghEditable.description.includes(
+        'Signed-off-by: Maintainer <m@example.com>'
+      )
+    )
+    assert.ok(!ghEditable.description.includes('valid@example.com'))
+
+    // Non-GitHub repo keeps ALL Co-authored-by trailers verbatim in description
+    const nonGhEditable = await extractEditableCommitMessage(
+      repository,
+      raw,
+      false
+    )
+    assert.equal(nonGhEditable.coAuthors.length, 0)
+    assert.ok(
+      nonGhEditable.description.includes(
+        'Co-authored-by: Valid Dev <valid@example.com>'
+      )
+    )
+  })
+
+  it('extractEditableCommitMessage strips folded co-author trailers and respects custom trailer separators', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    await exec(['config', 'trailer.separators', ':#'], repository.path)
+
+    const raw = [
+      'Folded trailer commit',
+      '',
+      'Body text stays.',
+      '',
+      'Co-authored-by: Folded Dev',
+      '  <folded@example.com>',
+      'Co-authored-by# Sep Dev <sep@example.com>',
+      'Signed-off-by: Maintainer <m@example.com>',
+    ].join('\n')
+
+    const editable = await extractEditableCommitMessage(repository, raw, true)
+    assert.equal(editable.summary, 'Folded trailer commit')
+    assert.deepEqual(
+      editable.coAuthors.map(a => `${a.name} <${a.email}>`),
+      ['Folded Dev <folded@example.com>', 'Sep Dev <sep@example.com>']
+    )
+    assert.equal(
+      editable.description,
+      'Body text stays.\n\nSigned-off-by: Maintainer <m@example.com>'
+    )
+  })
+})

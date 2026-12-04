@@ -278,7 +278,14 @@ import {
   getRemoteURL,
   getGlobalConfigPath,
   getFilesDiffText,
+  getCommitterIdentity,
+  getHeadOID,
+  getSymbolicHead,
+  getTreeSHA,
+  mergeTrailers,
+  parseTrailers,
   git,
+  reword,
 } from '../git'
 import {
   installGlobalLFSFilters,
@@ -11788,6 +11795,77 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
+  public async _reword(
+    repository: Repository,
+    targetCommit: Commit,
+    lastRetainedCommitRef: string | null,
+    commitContext: ICommitContext
+  ): Promise<RebaseResult> {
+    return this.withAssistedCommitMutationResources(repository, async () => {
+      this.assistedCommits.state.assertAvailable(repository)
+      return withRepositoryGitOperation(repository.path, 'mutation', () =>
+        this.rewordCore(
+          repository,
+          targetCommit,
+          lastRetainedCommitRef,
+          commitContext
+        )
+      )
+    })
+  }
+
+  private async rewordCore(
+    repository: Repository,
+    targetCommit: Commit,
+    lastRetainedCommitRef: string | null,
+    commitContext: ICommitContext
+  ): Promise<RebaseResult> {
+    const repoState = this.repositoryStateCache.get(repository)
+    const liveHead = await getHeadOID(repository)
+    const isHead = liveHead !== null && liveHead === targetCommit.sha
+
+    let commitMessage = await formatCommitMessage(repository, commitContext)
+    if (repoState.signOffCommits) {
+      const identity =
+        (await getCommitterIdentity(repository)) ?? repoState.commitAuthor
+      if (identity !== null) {
+        const signOffValue = `${identity.name} <${identity.email}>`
+        const existingTrailers = await parseTrailers(repository, commitMessage)
+        const hasSignOff = existingTrailers.some(
+          t =>
+            t.token.toLowerCase() === 'signed-off-by' &&
+            t.value.trim() === signOffValue
+        )
+        if (!hasSignOff) {
+          commitMessage = await mergeTrailers(repository, commitMessage, [
+            { token: 'Signed-off-by', value: signOffValue },
+          ])
+        }
+      }
+    }
+
+    const progressCallback =
+      this.getMultiCommitOperationProgressCallBack(repository)
+    const gitStore = this.gitStoreCache.get(repository)
+    let aborted = false
+    const result = await gitStore.performFailableOperation(() =>
+      reword(repository, targetCommit, lastRetainedCommitRef, commitMessage, {
+        noVerify: repoState.skipCommitHooks,
+        signOff: false,
+        progressCallback: isHead ? undefined : progressCallback,
+        onHookProgress: this.onHookProgress(repository),
+        onHookFailure: this.onHookFailure(() => (aborted = true)),
+      }).catch(err => (aborted ? RebaseResult.Aborted : Promise.reject(err)))
+    )
+
+    if (aborted) {
+      return RebaseResult.Aborted
+    }
+
+    return result || RebaseResult.Error
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
   public async _undoMultiCommitOperation(
     mcos: IMultiCommitOperationState,
     repository: Repository,
@@ -11821,9 +11899,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return false
     }
 
-    const { undoSha, branchName } = multiCommitOperationUndoState
+    const { undoSha, branchName, expectedTipSha } =
+      multiCommitOperationUndoState
 
-    if (workingDirectory.files.length > 0) {
+    if (
+      kind !== MultiCommitOperationKind.Reword &&
+      workingDirectory.files.length > 0
+    ) {
       log.error(
         `[_undoMultiCommitOperation] - Could not undo ${kind}. This would delete the local changes that exist on the branch.`
       )
@@ -11843,6 +11925,21 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return false
     }
 
+    if (
+      kind === MultiCommitOperationKind.Reword &&
+      (expectedTipSha === undefined || tip.branch.tip.sha !== expectedTipSha)
+    ) {
+      log.error(
+        `[_undoMultiCommitOperation] - Could not undo ${kind}. Branch tip has changed or expected tip is unavailable.`
+      )
+      this._pushError(
+        new Error(
+          'Unable to undo commit message edit because the branch has changed since the edit completed.'
+        )
+      )
+      return false
+    }
+
     // If a new branch is created as part of the cherry-pick,
     // We just want to delete it, no need to reset it.
     if (
@@ -11859,8 +11956,52 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     const gitStore = this.gitStoreCache.get(repository)
+    let resetMode = GitResetMode.Hard
+    if (kind === MultiCommitOperationKind.Reword) {
+      const [liveHead, liveSymbolicHead, currentTree, undoTree] =
+        await Promise.all([
+          getHeadOID(repository),
+          getSymbolicHead(repository),
+          getTreeSHA(repository, 'HEAD'),
+          getTreeSHA(repository, undoSha),
+        ])
+      const expectedRef = `refs/heads/${branchName}`
+      if (
+        liveSymbolicHead !== expectedRef ||
+        liveHead === null ||
+        expectedTipSha === undefined ||
+        liveHead !== expectedTipSha
+      ) {
+        log.error(
+          `[_undoMultiCommitOperation] - Could not undo ${kind}. Live HEAD (${liveSymbolicHead} @ ${liveHead}) no longer matches expected tip (${expectedRef} @ ${expectedTipSha}).`
+        )
+        this._pushError(
+          new Error(
+            'Unable to undo commit message edit because the branch has changed since the edit completed.'
+          )
+        )
+        return false
+      }
+      if (
+        currentTree === null ||
+        undoTree === null ||
+        currentTree !== undoTree
+      ) {
+        log.error(
+          `[_undoMultiCommitOperation] - Could not undo ${kind}. Current tree no longer matches pre-reword tree.`
+        )
+        this._pushError(
+          new Error(
+            'Unable to undo commit message edit because the branch contents no longer match the state before the edit.'
+          )
+        )
+        return false
+      }
+      resetMode = GitResetMode.Soft
+    }
+
     const result = await gitStore.performFailableOperation(() =>
-      reset(repository, GitResetMode.Hard, undoSha)
+      reset(repository, resetMode, undoSha)
     )
 
     if (result !== true) {
@@ -11880,6 +12021,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
         banner = {
           type: BannerType.ReorderUndone,
           commitsCount,
+        }
+        break
+      case MultiCommitOperationKind.Reword:
+        banner = {
+          type: BannerType.RewordUndone,
         }
         break
       case MultiCommitOperationKind.CherryPick:
@@ -11954,16 +12100,30 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /** This shouldn't be called directly. See `Dispatcher`. */
   public _setMultiCommitOperationUndoState(
     repository: Repository,
-    tip: IValidBranch
+    tip: IValidBranch,
+    expectedTipSha?: string,
+    undoShaOverride?: string
   ): void {
     // An update is not emitted here because there is no need
     // to trigger a re-render at this point. (storing for later)
     this.repositoryStateCache.updateMultiCommitOperationUndoState(
       repository,
       () => ({
-        undoSha: getTipSha(tip),
+        undoSha: undoShaOverride ?? getTipSha(tip),
         branchName: tip.branch.name,
+        ...(expectedTipSha !== undefined ? { expectedTipSha } : {}),
       })
+    )
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public _updateMultiCommitOperationUndoExpectedTip(
+    repository: Repository,
+    expectedTipSha: string
+  ): void {
+    this.repositoryStateCache.updateMultiCommitOperationUndoState(
+      repository,
+      state => (state !== null ? { ...state, expectedTipSha } : null)
     )
   }
 

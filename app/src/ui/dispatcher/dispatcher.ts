@@ -32,13 +32,23 @@ import {
 import {
   RebaseResult,
   PushOptions,
+  doMergeCommitsExistAfterCommit,
+  getCommit,
+  getCommits,
   getCommitsBetweenCommits,
   getBranches,
+  getHeadOID,
+  getRawCommitMessage,
   getRebaseSnapshot,
   getRepositoryType,
+  getSymbolicHead,
+  getUpstreamCanonicalRef,
+  isAncestorCommit,
   listWorktrees,
+  revRange,
   IAddWorktreeOptions,
 } from '../../lib/git'
+import { formatCommitMessage } from '../../lib/format-commit-message'
 import { isGitOnPath } from '../../lib/is-git-on-path'
 import {
   IOpenRepositoryFromURLAction,
@@ -169,6 +179,7 @@ export type ErrorHandler = (
  */
 export class Dispatcher {
   private readonly errorHandlers = new Array<ErrorHandler>()
+  private readonly rewordingRepositories = new Set<string>()
   public incrementMetric: StatsStore['increment']
 
   public constructor(
@@ -545,11 +556,12 @@ export class Dispatcher {
       return false
     }
 
-    // if the branch is tracking a remote branch
-    const upstreamBranchesMatching = await getBranches(
-      repository,
+    const upstreamRef =
+      (await getUpstreamCanonicalRef(repository, targetBranch.name)) ??
       `refs/remotes/${targetBranch.upstream}`
-    )
+
+    // if the branch is tracking a remote branch
+    const upstreamBranchesMatching = await getBranches(repository, upstreamRef)
 
     if (upstreamBranchesMatching.length === 0) {
       return false
@@ -566,7 +578,7 @@ export class Dispatcher {
     const remoteCommits = await getCommitsBetweenCommits(
       repository,
       oldestCommitRef,
-      targetBranch.upstream
+      upstreamRef
     )
 
     return remoteCommits !== null && remoteCommits.length > 0
@@ -2560,6 +2572,13 @@ export class Dispatcher {
           retryAction.beforeCommit,
           retryAction.lastRetainedCommitRef
         )
+      case RetryActionType.Reword:
+        return this.reword(
+          retryAction.repository,
+          retryAction.targetCommit,
+          retryAction.lastRetainedCommitRef,
+          retryAction.commitContext
+        )
       case RetryActionType.DiscardChanges:
         return this.discardChanges(
           retryAction.repository,
@@ -3904,6 +3923,275 @@ export class Dispatcher {
     )
   }
 
+  /**
+   * Edits the commit message of a single commit on the current branch.
+   *
+   * Uses `git commit --amend --only` when editing `HEAD` (preserving any
+   * staged or unstaged working-tree changes and merge parents), or an
+   * interactive rebase `reword` when editing an earlier commit.
+   */
+  public async reword(
+    repository: Repository,
+    targetCommit: Commit,
+    lastRetainedCommitRef: string | null,
+    commitContext: ICommitContext,
+    continueWithForcePush: boolean = false
+  ): Promise<void> {
+    if (this.rewordingRepositories.has(repository.path)) {
+      log.warn('[reword] - reword already in progress for repository.')
+      return
+    }
+    this.rewordingRepositories.add(repository.path)
+    try {
+      await this.rewordInternal(
+        repository,
+        targetCommit,
+        lastRetainedCommitRef,
+        commitContext,
+        continueWithForcePush
+      )
+    } finally {
+      this.rewordingRepositories.delete(repository.path)
+    }
+  }
+
+  private async rewordInternal(
+    repository: Repository,
+    targetCommit: Commit,
+    lastRetainedCommitRef: string | null,
+    commitContext: ICommitContext,
+    continueWithForcePush: boolean
+  ): Promise<void> {
+    const stateBefore = this.repositoryStateManager.get(repository)
+    const { tip } = stateBefore.branchesState
+
+    if (tip.kind !== TipState.Valid) {
+      this.closePopup(PopupType.CommitMessage)
+      log.info(`[reword] - invalid tip state - could not perform reword.`)
+      return
+    }
+
+    const [liveHead, liveSymbolicHead] = await Promise.all([
+      getHeadOID(repository),
+      getSymbolicHead(repository),
+    ])
+    if (
+      liveHead === null ||
+      liveSymbolicHead !== `refs/heads/${tip.branch.name}`
+    ) {
+      this.closePopup(PopupType.CommitMessage)
+      await this.postError(
+        new Error(
+          'Unable to edit commit message because the checked-out branch changed.'
+        )
+      )
+      await this.refreshRepository(repository)
+      return
+    }
+
+    const isHead = targetCommit.sha === liveHead
+
+    // Avoid rewriting history when the submitted message is identical to the
+    // existing commit message and no sign-off is requested.
+    if (!stateBefore.signOffCommits) {
+      const [existingRaw, formatted] = await Promise.all([
+        getRawCommitMessage(repository, targetCommit.sha),
+        formatCommitMessage(repository, commitContext),
+      ])
+      const normalize = (s: string) =>
+        s
+          .replace(/\r\n/g, '\n')
+          .replace(/\n+$/, '')
+          .replace(/^co-authored-by:/gim, 'Co-Authored-By:')
+      if (
+        existingRaw !== null &&
+        normalize(existingRaw) === normalize(formatted)
+      ) {
+        this.closePopup(PopupType.CommitMessage)
+        return
+      }
+    }
+
+    if (!isHead) {
+      if (
+        targetCommit.isMergeCommit ||
+        (await doMergeCommitsExistAfterCommit(
+          repository,
+          lastRetainedCommitRef
+        ))
+      ) {
+        this.closePopup(PopupType.CommitMessage)
+        await this.postError(
+          new Error(
+            'Unable to edit commit message. Editing an earlier commit replays all commits after it, and a merge commit cannot exist among those commits.'
+          )
+        )
+        return
+      }
+
+      const retry: RetryAction = {
+        type: RetryActionType.Reword,
+        repository,
+        targetCommit,
+        lastRetainedCommitRef,
+        commitContext,
+      }
+
+      if (this.appStore._checkForUncommittedChanges(repository, retry)) {
+        this.closePopup(PopupType.CommitMessage)
+        return
+      }
+    }
+
+    let offsetFromHead = 0
+    if (!isHead) {
+      const rangeCommits = await getCommits(
+        repository,
+        lastRetainedCommitRef === null
+          ? undefined
+          : revRange(lastRetainedCommitRef, 'HEAD')
+      )
+      const idx = rangeCommits.findIndex(c => c.sha === targetCommit.sha)
+      if (idx === -1) {
+        this.closePopup(PopupType.CommitMessage)
+        await this.postError(
+          new Error(
+            'Unable to edit commit message because the commit is no longer on the current branch.'
+          )
+        )
+        return
+      }
+      offsetFromHead = idx
+    }
+
+    this.initializeMultiCommitOperation(
+      repository,
+      {
+        kind: MultiCommitOperationKind.Reword,
+        lastRetainedCommitRef,
+        targetCommit,
+        commitContext,
+        commits: [targetCommit],
+        currentTip: liveHead,
+      },
+      tip.branch,
+      [targetCommit],
+      liveHead
+    )
+
+    this.closePopup(PopupType.CommitMessage)
+    this.showPopup({
+      type: PopupType.MultiCommitOperation,
+      repository,
+    })
+
+    this.appStore._setMultiCommitOperationUndoState(
+      repository,
+      tip,
+      undefined,
+      liveHead
+    )
+
+    const { askForConfirmationOnForcePush } = this.appStore.getState()
+
+    if (askForConfirmationOnForcePush && !continueWithForcePush) {
+      let showWarning = false
+      if (isHead && targetCommit.isMergeCommit) {
+        if (tip.branch.upstream !== null) {
+          const upstreamRef =
+            (await getUpstreamCanonicalRef(repository, tip.branch.name)) ??
+            `refs/remotes/${tip.branch.upstream}`
+          showWarning = await isAncestorCommit(
+            repository,
+            targetCommit.sha,
+            upstreamRef
+          )
+        }
+      } else {
+        showWarning = await this.warnAboutRemoteCommits(
+          repository,
+          tip.branch,
+          lastRetainedCommitRef
+        )
+      }
+
+      if (showWarning) {
+        this.setMultiCommitOperationStep(repository, {
+          kind: MultiCommitOperationStepKind.WarnForcePush,
+          targetBranch: tip.branch,
+          baseBranch: tip.branch,
+          commits: [targetCommit],
+        })
+        return
+      }
+    }
+
+    const result = await this.appStore._reword(
+      repository,
+      targetCommit,
+      lastRetainedCommitRef,
+      commitContext
+    )
+
+    this.logHowToRevertMultiCommitOperation(
+      MultiCommitOperationKind.Reword,
+      tip
+    )
+
+    if (result === RebaseResult.Error || result === RebaseResult.Aborted) {
+      this.closePopup(PopupType.MultiCommitOperation)
+      this.endMultiCommitOperation(repository)
+      await this.refreshRepository(repository)
+      return
+    }
+
+    if (result === RebaseResult.CompletedWithoutError) {
+      const status = await this.appStore._loadStatus(repository)
+      let shaToSelect: string | null = null
+      if (status !== null && status.currentTip !== undefined) {
+        this.appStore._updateMultiCommitOperationUndoExpectedTip(
+          repository,
+          status.currentTip
+        )
+        const rewordedCommit =
+          offsetFromHead > 0
+            ? await getCommit(repository, `HEAD~${offsetFromHead}`)
+            : null
+        shaToSelect = rewordedCommit?.sha ?? status.currentTip
+      }
+
+      await this.completeMultiCommitOperation(repository, 1)
+
+      if (shaToSelect !== null) {
+        let prevLen = -1
+        while (true) {
+          const { commitSHAs } =
+            this.repositoryStateManager.get(repository).compareState
+          if (commitSHAs.includes(shaToSelect)) {
+            this.changeCommitSelection(repository, [shaToSelect], true)
+            await this.loadChangedFilesForCurrentSelection(repository)
+            break
+          }
+          if (commitSHAs.length === prevLen) {
+            break
+          }
+          prevLen = commitSHAs.length
+          await this.appStore._loadNextCommitBatch(repository)
+        }
+      }
+      return
+    }
+
+    return this.processMultiCommitOperationRebaseResult(
+      MultiCommitOperationKind.Reword,
+      repository,
+      result,
+      1,
+      tip.branch.name,
+      `${MultiCommitOperationKind.Reword.toLowerCase()} commit`
+    )
+  }
+
   public initializeMultiCommitOperation(
     repository: Repository,
     operationDetail: MultiCommitOperationDetail,
@@ -3932,8 +4220,10 @@ export class Dispatcher {
     log.info(
       `[${operation}] to restore the previous state if this completed rebase is unsatisfactory:`
     )
+    const resetFlag =
+      kind === MultiCommitOperationKind.Reword ? '--soft' : '--hard'
     log.info(`[${operation}] - git checkout ${tip.branch.name}`)
-    log.info(`[${operation}] - git reset ${beforeSha} --hard`)
+    log.info(`[${operation}] - git reset ${beforeSha} ${resetFlag}`)
   }
 
   /**
@@ -3969,6 +4259,12 @@ export class Dispatcher {
         break
       case RebaseResult.CompletedWithoutError:
         if (status !== null && status.currentTip !== undefined) {
+          if (kind === MultiCommitOperationKind.Reword) {
+            this.appStore._updateMultiCommitOperationUndoExpectedTip(
+              repository,
+              status.currentTip
+            )
+          }
           // This sets the history to the current tip
           // TODO: Look at history back to last retained commit and search for
           // squashed commit based on new commit message ... if there is more
@@ -4112,6 +4408,12 @@ export class Dispatcher {
         break
       case MultiCommitOperationKind.Reorder:
         banner = { ...bannerBase, type: BannerType.SuccessfulReorder }
+        break
+      case MultiCommitOperationKind.Reword:
+        banner = {
+          type: BannerType.SuccessfulReword,
+          onUndo: bannerBase.onUndo,
+        }
         break
       case MultiCommitOperationKind.CherryPick:
         banner = {

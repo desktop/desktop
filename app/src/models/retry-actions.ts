@@ -18,6 +18,7 @@ export enum RetryActionType {
   CreateBranchForCherryPick,
   Squash,
   Reorder,
+  Reword,
   DiscardChanges,
   PopStash,
 }
@@ -81,6 +82,13 @@ export type RetryAction =
       commitsToReorder: ReadonlyArray<Commit>
       beforeCommit: Commit | null
       lastRetainedCommitRef: string | null
+    }
+  | {
+      type: RetryActionType.Reword
+      repository: Repository
+      targetCommit: Commit
+      lastRetainedCommitRef: string | null
+      commitContext: ICommitContext
     }
   | {
       type: RetryActionType.DiscardChanges
