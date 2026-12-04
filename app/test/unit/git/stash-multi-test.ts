@@ -9,6 +9,7 @@ import {
   getStashedFiles,
   getStashes,
 } from '../../../src/lib/git/stash'
+import { git } from '../../../src/lib/git'
 import { setupFixtureRepository } from '../../helpers/repositories'
 import { getStatusOrThrow } from '../../helpers/status'
 
@@ -66,5 +67,19 @@ describe('git/stash multiple entries', () => {
     const status = await getStatusOrThrow(repository)
     assert.equal(status.workingDirectory.files.length, 1)
     assert.equal(status.workingDirectory.files[0].path, 'extra.txt')
+  })
+
+  it('refuses to stash selected files while the index has staged changes', async t => {
+    const testRepoPath = await setupFixtureRepository(t, 'test-repo')
+    const repository = new Repository(testRepoPath, -1, null, false)
+    const readme = path.join(repository.path, 'README.md')
+
+    await appendFile(readme, 'staged change\n')
+    await git(['add', 'README.md'], repository.path, 'test-stage')
+
+    await assert.rejects(
+      () => createDesktopStashEntry(repository, 'master', [], ['README.md']),
+      /staged changes/
+    )
   })
 })

@@ -144,9 +144,12 @@ export class LocalChangesOverwrittenDialog extends React.Component<
 
     this.setState({ stashing: true })
 
-    const createdStash = await dispatcher.createStashForCurrentBranch(
-      repository
-    )
+    let createdStash = false
+    try {
+      createdStash = await dispatcher.createStashForCurrentBranch(repository)
+    } finally {
+      this.setState({ stashing: false })
+    }
 
     this.props.onDismissed()
 

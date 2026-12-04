@@ -152,6 +152,24 @@ export async function createDesktopStashEntry(
   untrackedFilesToStage: ReadonlyArray<WorkingDirectoryFileChange>,
   paths?: ReadonlyArray<string>
 ): Promise<boolean> {
+  if (paths !== undefined && paths.length > 0) {
+    // `git stash push -- <paths>` also records the current index in the stash
+    // entry, which would pull unrelated staged changes into the stash. Desktop
+    // never stages tracked changes itself, so a non-empty index comes from an
+    // external tool and can't be safely isolated from the pathspec.
+    const { stdout: stagedChanges } = await git(
+      ['diff', '--cached', '--name-only', '-z'],
+      repository.path,
+      'createStashEntry'
+    )
+
+    if (stagedChanges.length > 0) {
+      throw new Error(
+        'Cannot stash only selected files while there are staged changes. Unstage the staged changes first or use Stash all changes.'
+      )
+    }
+  }
+
   // We must ensure that no untracked files are present before stashing
   // See https://github.com/desktop/desktop/pull/8085
   // First ensure that all changes in file are selected

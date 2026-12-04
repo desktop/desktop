@@ -166,6 +166,8 @@ export class GitStore extends BaseStore {
 
   private _desktopStashEntries: ReadonlyArray<IStashEntry> = []
 
+  private readonly stashFilesLoading = new Set<string>()
+
   private _stashEntryCount = 0
 
   private _repository: Repository
@@ -1395,29 +1397,52 @@ export class GitStore extends BaseStore {
    * Loads the files for every stash entry of the current branch.
    */
   private async loadFilesForCurrentBranchStashEntries(): Promise<void> {
-    for (const stashEntry of this.currentBranchStashEntries) {
-      if (stashEntry.files.kind !== StashedChangesLoadStates.NotLoaded) {
+    for (const candidate of this.currentBranchStashEntries) {
+      const stashSha = candidate.stashSha
+
+      if (
+        this.stashFilesLoading.has(stashSha) ||
+        candidate.files.kind !== StashedChangesLoadStates.NotLoaded
+      ) {
         continue
       }
 
-      this.updateStashEntryFiles(stashEntry.stashSha, {
-        kind: StashedChangesLoadStates.Loading,
-      })
-      this.emitUpdate()
-
-      const files = await getStashedFiles(this.repository, stashEntry.stashSha)
-
-      // It's possible that we've refreshed the list of stash entries since we
-      // started getStashedFiles. Bail out if the entry no longer exists.
-      if (this.getStashEntry(stashEntry.stashSha) === null) {
+      const stashEntry = this.getStashEntry(stashSha)
+      if (
+        stashEntry === null ||
+        stashEntry.files.kind !== StashedChangesLoadStates.NotLoaded
+      ) {
         continue
       }
 
-      this.updateStashEntryFiles(stashEntry.stashSha, {
-        kind: StashedChangesLoadStates.Loaded,
-        files,
-      })
-      this.emitUpdate()
+      this.stashFilesLoading.add(stashSha)
+      try {
+        this.updateStashEntryFiles(stashSha, {
+          kind: StashedChangesLoadStates.Loading,
+        })
+        this.emitUpdate()
+
+        const files = await getStashedFiles(this.repository, stashSha)
+
+        // The entry may have been dropped or reloaded while its files were
+        // being read. Only apply the result if it is still the entry we
+        // started loading.
+        const currentEntry = this.getStashEntry(stashSha)
+        if (
+          currentEntry === null ||
+          currentEntry.files.kind !== StashedChangesLoadStates.Loading
+        ) {
+          continue
+        }
+
+        this.updateStashEntryFiles(stashSha, {
+          kind: StashedChangesLoadStates.Loaded,
+          files,
+        })
+        this.emitUpdate()
+      } finally {
+        this.stashFilesLoading.delete(stashSha)
+      }
     }
   }
 

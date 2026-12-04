@@ -523,9 +523,27 @@ export class FilterChangesList extends React.Component<
   }
 
   private onStashCheckedChanges = () => {
-    const paths = this.props.workingDirectory.files
-      .filter(file => file.isIncludedInCommit())
-      .map(file => file.path)
+    const paths = new Array<string>()
+
+    for (const file of this.props.workingDirectory.files) {
+      if (!file.isIncludedInCommit()) {
+        continue
+      }
+
+      if (!paths.includes(file.path)) {
+        paths.push(file.path)
+      }
+
+      // A rename is represented by the destination path, but the stash also
+      // needs the source path to remove the deletion from the working tree.
+      const { status } = file
+      if (
+        status.kind === AppFileStatusKind.Renamed &&
+        !paths.includes(status.oldPath)
+      ) {
+        paths.push(status.oldPath)
+      }
+    }
 
     if (paths.length === 0) {
       return

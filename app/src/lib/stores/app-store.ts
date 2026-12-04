@@ -5308,8 +5308,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const { tip } = repositoryState.branchesState
 
     if (tip.kind === TipState.Valid && workingDirectory.files.length > 0) {
-      await this.createStashEntry(repository, tip.branch)
-      this.statsStore.increment('stashCreatedOnCurrentBranchCount')
+      const gitStore = this.gitStoreCache.get(repository)
+      const createdStash = await gitStore.performFailableOperation(() =>
+        this.createStashEntry(repository, tip.branch)
+      )
+
+      if (createdStash === true) {
+        this.statsStore.increment('stashCreatedOnCurrentBranchCount')
+      }
     }
 
     return this.checkoutIgnoringChanges(repository, branch, currentRemote)
@@ -5489,7 +5495,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return false
     }
 
-    if (await this.createStashEntry(repository, currentBranch, filePaths)) {
+    const gitStore = this.gitStoreCache.get(repository)
+    const createdStash = await gitStore.performFailableOperation(() =>
+      this.createStashEntry(repository, currentBranch, filePaths)
+    )
+
+    if (createdStash === true) {
       this.statsStore.increment('stashCreatedOnCurrentBranchCount')
       await this._refreshRepository(repository)
       return true
