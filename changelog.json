@@ -1,5 +1,8 @@
 {
   "releases": {
+    "3.7.2": [
+      "[Fixed] Eliminate input delay before committing, fetching, pulling, and pushing - #23219"
+    ],
     "3.7.1": [
       "[Fixed] Improve protection against revoked certificate authorities - #23217",
       "[Fixed] Commit-range and branch-comparison diffs ignore configured `diff.external` tools - #23214",
