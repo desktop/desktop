@@ -176,6 +176,7 @@ export type ErrorHandler = (
  */
 export class Dispatcher {
   private readonly errorHandlers = new Array<ErrorHandler>()
+  private readonly rewordingRepositories = new Set<string>()
   public incrementMetric: StatsStore['increment']
 
   public constructor(
@@ -573,7 +574,7 @@ export class Dispatcher {
     const remoteCommits = await getCommitsBetweenCommits(
       repository,
       oldestCommitRef,
-      targetBranch.upstream
+      `refs/remotes/${targetBranch.upstream}`
     )
 
     return remoteCommits !== null && remoteCommits.length > 0
@@ -3932,6 +3933,31 @@ export class Dispatcher {
     commitContext: ICommitContext,
     continueWithForcePush: boolean = false
   ): Promise<void> {
+    if (this.rewordingRepositories.has(repository.path)) {
+      log.warn('[reword] - reword already in progress for repository.')
+      return
+    }
+    this.rewordingRepositories.add(repository.path)
+    try {
+      await this.rewordInternal(
+        repository,
+        targetCommit,
+        lastRetainedCommitRef,
+        commitContext,
+        continueWithForcePush
+      )
+    } finally {
+      this.rewordingRepositories.delete(repository.path)
+    }
+  }
+
+  private async rewordInternal(
+    repository: Repository,
+    targetCommit: Commit,
+    lastRetainedCommitRef: string | null,
+    commitContext: ICommitContext,
+    continueWithForcePush: boolean
+  ): Promise<void> {
     const stateBefore = this.repositoryStateManager.get(repository)
     const { tip } = stateBefore.branchesState
 
@@ -3951,7 +3977,10 @@ export class Dispatcher {
         formatCommitMessage(repository, commitContext),
       ])
       const normalize = (s: string) =>
-        s.replace(/\r\n/g, '\n').replace(/\n+$/, '')
+        s
+          .replace(/\r\n/g, '\n')
+          .replace(/\n+$/, '')
+          .replace(/^co-authored-by:/gim, 'Co-Authored-By:')
       if (
         existingRaw !== null &&
         normalize(existingRaw) === normalize(formatted)
@@ -4104,8 +4133,21 @@ export class Dispatcher {
       await this.completeMultiCommitOperation(repository, 1)
 
       if (shaToSelect !== null) {
-        this.changeCommitSelection(repository, [shaToSelect], true)
-        await this.loadChangedFilesForCurrentSelection(repository)
+        let prevLen = -1
+        while (true) {
+          const { commitSHAs } =
+            this.repositoryStateManager.get(repository).compareState
+          if (commitSHAs.includes(shaToSelect)) {
+            this.changeCommitSelection(repository, [shaToSelect], true)
+            await this.loadChangedFilesForCurrentSelection(repository)
+            break
+          }
+          if (commitSHAs.length === prevLen) {
+            break
+          }
+          prevLen = commitSHAs.length
+          await this.appStore._loadNextCommitBatch(repository)
+        }
       }
       return
     }
@@ -4148,8 +4190,10 @@ export class Dispatcher {
     log.info(
       `[${operation}] to restore the previous state if this completed rebase is unsatisfactory:`
     )
+    const resetFlag =
+      kind === MultiCommitOperationKind.Reword ? '--soft' : '--hard'
     log.info(`[${operation}] - git checkout ${tip.branch.name}`)
-    log.info(`[${operation}] - git reset ${beforeSha} --hard`)
+    log.info(`[${operation}] - git reset ${beforeSha} ${resetFlag}`)
   }
 
   /**
