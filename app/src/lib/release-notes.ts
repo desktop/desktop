@@ -160,7 +160,17 @@ export async function generateDevReleaseSummary(): Promise<
   const releases = [...(await generateReleaseSummary('3.0.0'))]
 
   if (releases.length === 0) {
-    return releases
+    releases.push({
+      latestVersion: getVersion(),
+      datePublished: formatDate(new Date(), { time: false }),
+      pretext: [],
+      enhancements: [
+        { kind: 'new', message: 'Latest GitHub Desktop improvements' },
+      ],
+      bugfixes: [{ kind: 'fixed', message: 'Stability and reliability fixes' }],
+      other: [],
+      thankYous: [],
+    })
   }
 
   const pretextDraft = await readFile(
