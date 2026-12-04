@@ -64,6 +64,13 @@ if (
 ) {
   app.setPath('documents', process.env.DESKTOP_E2E_DOCUMENTS_DIR)
 }
+if (
+  __E2E__ &&
+  process.env.DESKTOP_E2E === '1' &&
+  process.env.DESKTOP_E2E_HEADLESS === '1'
+) {
+  app.dock?.hide()
+}
 enableSourceMaps()
 
 let mainWindow: AppWindow | null = null

@@ -664,7 +664,11 @@ export function emit(name: MenuEvent): ClickHandler {
         ? focusedWindow
         : BrowserWindow.getAllWindows()[0]
     if (window !== undefined) {
-      if (!window.isVisible()) {
+      const isHeadlessE2E =
+        __E2E__ &&
+        process.env.DESKTOP_E2E === '1' &&
+        process.env.DESKTOP_E2E_HEADLESS === '1'
+      if (!window.isVisible() && !isHeadlessE2E) {
         window.show()
       }
       ipcWebContents.send(window.webContents, 'menu-event', name)
