@@ -217,7 +217,6 @@ describe('standalone assisted coordinator', () => {
           changeNotifications++
         },
         error: () => {},
-        recordMetric: () => {},
       }
     )
 
