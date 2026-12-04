@@ -14,7 +14,7 @@ import {
 import * as Fs from 'fs'
 
 import { AppWindow } from './app-window'
-import { buildDefaultMenu, getAllMenuItems } from './menu'
+import { buildDefaultMenu, getAllMenuItems, MenuEvent } from './menu'
 import { shellNeedsPatching, updateEnvironmentForProcess } from '../lib/shell'
 import { parseAppURL } from '../lib/parse-app-url'
 import {
@@ -52,6 +52,7 @@ import {
   showNotification,
 } from 'desktop-notifications'
 import { initializeDesktopNotifications } from './notifications'
+import * as ipcWebContents from './ipc-webcontents'
 import parseCommandLineArgs from 'minimist'
 import { CLIAction } from '../lib/cli-action'
 
@@ -768,6 +769,13 @@ app.on('ready', () => {
    * Note: This will return null when not running on Darwin
    */
   ipcMain.handle('is-in-application-folder', async () => {
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_SHOW_MOVE_TO_APPLICATIONS !== '1'
+    ) {
+      return true
+    }
     // Contrary to what the types tell you the `isInApplicationsFolder` will be undefined
     // when not on macOS
     return app.isInApplicationsFolder?.() ?? null
@@ -828,12 +836,68 @@ app.on('ready', () => {
     showNotification(title, body, userInfo)
   )
 
-  ipcMain.handle('get-notifications-permission', async () =>
-    getNotificationsPermission()
-  )
-  ipcMain.handle('request-notifications-permission', async () =>
-    requestNotificationsPermission()
-  )
+  type E2ENotificationPermission = Awaited<
+    ReturnType<typeof getNotificationsPermission>
+  >
+  let e2eNotificationsPermission: E2ENotificationPermission | null =
+    __E2E__ &&
+    process.env.DESKTOP_E2E === '1' &&
+    process.env.DESKTOP_E2E_NOTIFICATIONS_PERMISSION
+      ? (process.env
+          .DESKTOP_E2E_NOTIFICATIONS_PERMISSION as E2ENotificationPermission)
+      : null
+
+  if (__E2E__ && process.env.DESKTOP_E2E === '1') {
+    ;(globalThis as Record<string, unknown>).__desktopE2E = {
+      sendMenuEvent: (event: MenuEvent) => {
+        onDidLoad(window => window.sendMenuEvent(event))
+      },
+      handleAppURL: (url: string) => {
+        handleAppURL(url)
+      },
+      triggerNotification: (
+        event: 'click',
+        id: string,
+        userInfo: Record<string, unknown>
+      ) => {
+        onDidLoad(window => {
+          ipcWebContents.send(
+            window.webContents,
+            'notification-event',
+            event,
+            id,
+            userInfo as never
+          )
+        })
+      },
+      setNotificationsPermission: (
+        permission: E2ENotificationPermission | null
+      ) => {
+        e2eNotificationsPermission = permission
+      },
+    }
+  }
+
+  ipcMain.handle('get-notifications-permission', async () => {
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      e2eNotificationsPermission
+    ) {
+      return e2eNotificationsPermission
+    }
+    return getNotificationsPermission()
+  })
+  ipcMain.handle('request-notifications-permission', async () => {
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      e2eNotificationsPermission
+    ) {
+      return e2eNotificationsPermission === 'granted'
+    }
+    return requestNotificationsPermission()
+  })
 })
 
 app.on('activate', () => {
