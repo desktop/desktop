@@ -382,14 +382,16 @@ export async function reword(
 
     await git(args, repository.path, 'reword', {
       stdin: commitMessage,
-      interceptHooks: [
-        'pre-commit',
-        'prepare-commit-msg',
-        'commit-msg',
-        'post-commit',
-        'post-rewrite',
-        'pre-auto-gc',
-      ],
+      interceptHooks: options?.noVerify
+        ? undefined
+        : [
+            'pre-commit',
+            'prepare-commit-msg',
+            'commit-msg',
+            'post-commit',
+            'post-rewrite',
+            'pre-auto-gc',
+          ],
       onHookProgress: options?.onHookProgress,
       onHookFailure: options?.onHookFailure,
       onTerminalOutputAvailable: options?.onTerminalOutputAvailable,
@@ -494,6 +496,16 @@ export async function reword(
         keepEmpty: true,
         noVerify: options?.noVerify,
         hooksPath: emptyHooksDir,
+        interceptHooks: options?.noVerify
+          ? undefined
+          : [
+              'pre-rebase',
+              'pre-commit',
+              'prepare-commit-msg',
+              'commit-msg',
+              'post-commit',
+              'post-rewrite',
+            ],
         progressCallback: options?.progressCallback,
         onHookProgress: options?.onHookProgress,
         onHookFailure: options?.onHookFailure,
