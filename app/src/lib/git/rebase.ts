@@ -558,6 +558,22 @@ export type RebaseInteractiveOptions = {
   progressCallback?: (progress: IMultiCommitOperationProgress) => void
   commits?: ReadonlyArray<Commit>
   noVerify?: boolean
+  /**
+   * Optional commit.cleanup mode passed via `-c commit.cleanup=<mode>`
+   * (e.g. 'whitespace' so reworded messages preserve `#` comment-style lines).
+   */
+  cleanup?: 'whitespace'
+  /**
+   * When true, passes `--empty=keep` to `git rebase -i` so existing empty
+   * commits in the replayed range are preserved instead of dropped.
+   */
+  keepEmpty?: boolean
+  /**
+   * Optional `core.hooksPath` override passed via `-c core.hooksPath=<path>`.
+   * Used when `noVerify` must also bypass `commit-msg` during `reword`
+   * (since `git rebase --no-verify` only bypasses `pre-rebase`).
+   */
+  hooksPath?: string
 } & HookCallbackOptions
 
 /**
@@ -616,11 +632,16 @@ export async function rebaseInteractive(
   const ref = lastRetainedCommitRef == null ? '--root' : lastRetainedCommitRef
   const result = await git(
     [
+      ...(opts?.cleanup ? ['-c', `commit.cleanup=${opts.cleanup}`] : []),
+      ...(opts?.hooksPath !== undefined
+        ? ['-c', `core.hooksPath=${opts.hooksPath}`]
+        : []),
       '-c',
       // This replaces interactive todo with contents of file at pathOfGeneratedTodo
       `sequence.editor=cat "${pathOfGeneratedTodo}" >`,
       'rebase',
       ...(opts?.noVerify ? ['--no-verify'] : []),
+      ...(opts?.keepEmpty ? ['--empty=keep'] : []),
       '-i',
       ref,
     ],
