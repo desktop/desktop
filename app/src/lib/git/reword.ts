@@ -1,11 +1,14 @@
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import * as Path from 'path'
+import { KnownAuthor } from '../../models/author'
 import { Commit } from '../../models/commit'
+import { GitAuthor } from '../../models/git-author'
 import { MultiCommitOperationKind } from '../../models/multi-commit-operation'
 import { IMultiCommitOperationProgress } from '../../models/progress'
 import { Repository } from '../../models/repository'
 import { git, IGitExecutionOptions } from './core'
+import { isCoAuthoredByTrailer, parseTrailers } from './interpret-trailers'
 import { getCommits } from './log'
 import {
   abortRebase,
@@ -67,6 +70,90 @@ export function splitRawCommitMessage(rawMessage: string): {
   // any leading spaces/tabs on the first line of the body intact.
   const body = remainder.startsWith('\n') ? remainder.slice(1) : remainder
   return { summary, body }
+}
+
+/**
+ * Parse a full untruncated commit message for prefilling the Edit Commit
+ * Message dialog. Preserves leading body indentation and (when co-author UI is
+ * enabled) extracts only valid `Co-authored-by` trailers from the trailing
+ * trailer block while keeping malformed lines intact in the description.
+ */
+export async function extractEditableCommitMessage(
+  repository: Repository,
+  rawMessage: string,
+  supportsCoAuthorInput: boolean
+): Promise<{
+  readonly summary: string
+  readonly description: string
+  readonly coAuthors: ReadonlyArray<KnownAuthor>
+}> {
+  const { summary, body } = splitRawCommitMessage(rawMessage)
+  if (!supportsCoAuthorInput || body.length === 0) {
+    return { summary, description: body, coAuthors: [] }
+  }
+
+  const parsedTrailers = await parseTrailers(repository, rawMessage)
+  const validCoAuthorValues = new Set<string>()
+  const coAuthors: KnownAuthor[] = []
+  const seenAuthors = new Set<string>()
+
+  for (const trailer of parsedTrailers) {
+    if (!isCoAuthoredByTrailer(trailer)) {
+      continue
+    }
+    const parsed = GitAuthor.parse(trailer.value)
+    if (parsed === null) {
+      continue
+    }
+    validCoAuthorValues.add(trailer.value.trim())
+    const key = `${parsed.name}\0${parsed.email}`
+    if (!seenAuthors.has(key)) {
+      seenAuthors.add(key)
+      coAuthors.push({
+        kind: 'known',
+        name: parsed.name,
+        email: parsed.email,
+        username: null,
+      })
+    }
+  }
+
+  if (coAuthors.length === 0) {
+    return { summary, description: body, coAuthors: [] }
+  }
+
+  // Only remove valid Co-authored-by lines within the trailing trailer block
+  // (after the last blank line in the body) so prose or malformed lines remain.
+  const lines = body.split('\n')
+  const trailerBlockStart = lines.lastIndexOf('') + 1
+  const coAuthorLineRe = /^co-authored-by[:=]\s*(.+)$/i
+  const keptTrailing: string[] = []
+  for (let i = trailerBlockStart; i < lines.length; i++) {
+    const match = coAuthorLineRe.exec(lines[i])
+    if (match !== null && validCoAuthorValues.has(match[1].trim())) {
+      continue
+    }
+    keptTrailing.push(lines[i])
+  }
+
+  const prefixLines = lines.slice(0, trailerBlockStart)
+  const combinedLines =
+    keptTrailing.length === 0 ? prefixLines : [...prefixLines, ...keptTrailing]
+
+  // Trim trailing blank separator lines left behind after removing trailers,
+  // without altering leading indentation on the first line of the body.
+  while (
+    combinedLines.length > 0 &&
+    combinedLines[combinedLines.length - 1] === ''
+  ) {
+    combinedLines.pop()
+  }
+
+  return {
+    summary,
+    description: combinedLines.join('\n'),
+    coAuthors,
+  }
 }
 
 /**

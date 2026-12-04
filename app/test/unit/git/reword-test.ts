@@ -4,6 +4,7 @@ import { access, chmod, mkdir, readFile, writeFile } from 'fs/promises'
 import * as Path from 'path'
 import { exec } from 'dugite'
 import {
+  extractEditableCommitMessage,
   getCommit,
   getCommits,
   getRebaseInternalState,
@@ -336,5 +337,58 @@ describe('git/reword', () => {
     )
     assert.equal(parsed.summary, 'Fix parser')
     assert.equal(parsed.body, '    indented code block\n    line two')
+  })
+
+  it('extractEditableCommitMessage preserves >100 KiB bodies, indentation, and malformed co-author lines', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const longBody = `    ${'x'.repeat(110_000)}`
+    const fullMessage = [
+      'Large commit',
+      '',
+      longBody,
+      '',
+      'Co-authored-by: Valid Dev <valid@example.com>',
+      'Co-authored-by: octocat-no-email',
+      'Signed-off-by: Maintainer <m@example.com>',
+    ].join('\n')
+
+    await makeCommit(repository, {
+      commitMessage: fullMessage,
+      entries: [{ path: 'big.txt', contents: 'data\n' }],
+    })
+    const head = await getCommit(repository, 'HEAD')
+    assert.ok(head)
+
+    // Raw message is NOT truncated to 100 KiB unlike Commit.body
+    const raw = await getRawCommitMessage(repository, head.sha)
+    assert.ok(raw !== null && raw.length > 110_000)
+
+    const ghEditable = await extractEditableCommitMessage(repository, raw, true)
+    assert.equal(ghEditable.summary, 'Large commit')
+    assert.equal(ghEditable.coAuthors.length, 1)
+    assert.equal(ghEditable.coAuthors[0].email, 'valid@example.com')
+    assert.ok(ghEditable.description.startsWith('    xxxx'))
+    assert.ok(
+      ghEditable.description.includes('Co-authored-by: octocat-no-email')
+    )
+    assert.ok(
+      ghEditable.description.includes(
+        'Signed-off-by: Maintainer <m@example.com>'
+      )
+    )
+    assert.ok(!ghEditable.description.includes('valid@example.com'))
+
+    // Non-GitHub repo keeps ALL Co-authored-by trailers verbatim in description
+    const nonGhEditable = await extractEditableCommitMessage(
+      repository,
+      raw,
+      false
+    )
+    assert.equal(nonGhEditable.coAuthors.length, 0)
+    assert.ok(
+      nonGhEditable.description.includes(
+        'Co-authored-by: Valid Dev <valid@example.com>'
+      )
+    )
   })
 })
