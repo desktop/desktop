@@ -2,7 +2,10 @@ import * as React from 'react'
 import { PublishRepository } from './publish-repository'
 import { Dispatcher } from '../dispatcher'
 import { Account, isDotComAccount, isSameAccount } from '../../models/account'
-import { Repository } from '../../models/repository'
+import {
+  Repository,
+  getRepositoryAccountIdentity,
+} from '../../models/repository'
 import { Dialog, DialogFooter, DialogContent, DialogError } from '../dialog'
 import { CallToAction } from '../lib/call-to-action'
 import { LinkButton } from '../lib/link-button'
@@ -52,18 +55,18 @@ interface IPublishState {
 /**
  * The signed-in account assigned to the repository, if any.
  *
- * A repository whose remote has been removed keeps its account assignment, so
- * publishing it again starts out with that account selected.
+ * A repository whose remote has been removed keeps its account assignment, and
+ * a new repository can be assigned an account before it's published, so
+ * publishing starts out with that account selected.
  */
 function getAssignedAccount(
   repository: Repository,
   accounts: ReadonlyArray<Account>
 ): Account | null {
-  const { gitHubRepository, login } = repository
-  if (gitHubRepository === null || login === null) {
+  const assigned = getRepositoryAccountIdentity(repository)
+  if (assigned === null) {
     return null
   }
-  const assigned = { endpoint: gitHubRepository.endpoint, login }
   return accounts.find(a => isSameAccount(a, assigned)) ?? null
 }
 

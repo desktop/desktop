@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, rm, writeFile } from 'fs/promises'
+import { copyFile, mkdir, rm, utimes, writeFile } from 'fs/promises'
 import { CommitIdentity } from '../../../models/commit-identity'
 import { join } from 'path'
 import {
@@ -19,10 +19,11 @@ import {
 } from './error'
 import {
   ensureNoRepositoryOperation,
-  indexStatesEqual,
+  indexStatesEquivalent,
   installIndex,
   IOwnedIndexLock,
   lockIndex,
+  materializeIndexSeed,
   privateGit,
   readHead,
   readIndexState,
@@ -45,6 +46,16 @@ import {
   IIndexState,
   validatedPlans,
 } from './state'
+
+/** Use frozen reflog authorship without redirecting the real ref transaction to private Git paths. */
+function getFrozenIdentityEnvironment(data: IAssistedCommitData) {
+  return {
+    GIT_AUTHOR_NAME: data.environment.GIT_AUTHOR_NAME,
+    GIT_AUTHOR_EMAIL: data.environment.GIT_AUTHOR_EMAIL,
+    GIT_COMMITTER_NAME: data.environment.GIT_COMMITTER_NAME,
+    GIT_COMMITTER_EMAIL: data.environment.GIT_COMMITTER_EMAIL,
+  }
+}
 
 /** Hook interception and transaction controls, with no per-commit option overrides. */
 export interface IAssistedCommitExecutionOptions
@@ -361,7 +372,8 @@ async function recover(
         ownedTip,
         data.snapshot.originalHead.sha,
         'rollback: interrupted assisted commits',
-        () => verifyHead(data, ownedTip)
+        () => verifyHead(data, ownedTip),
+        { env: getFrozenIdentityEnvironment(data) }
       )
       await verifyHead(data, data.snapshot.originalHead.sha)
       history = 'restored'
@@ -385,7 +397,7 @@ async function recover(
   }
   try {
     const current = await readIndexState(data.indexPath)
-    if (!indexStatesEqual(current, data.originalIndex)) {
+    if (!(await indexStatesEquivalent(data, current, data.originalIndex))) {
       if (history === 'interfered') {
         index = 'interfered'
         errors.push(
@@ -396,7 +408,7 @@ async function recover(
         )
       } else if (
         installedIndex !== undefined &&
-        indexStatesEqual(current, installedIndex)
+        (await indexStatesEquivalent(data, current, installedIndex))
       ) {
         const recoveryLock =
           lock === undefined || lock.consumed
@@ -449,7 +461,7 @@ async function recover(
     errors.push(error)
     try {
       const current = await readIndexState(data.indexPath)
-      index = indexStatesEqual(current, data.originalIndex)
+      index = (await indexStatesEquivalent(data, current, data.originalIndex))
         ? attemptedIndexRestoration
           ? 'restored'
           : 'unchanged'
@@ -534,7 +546,11 @@ export async function executeAssistedCommitPlan(
       )
     }
     checkAssistedCommitCancellation(options.signal)
-    lock = await lockIndex(data, owned => ownedLocks.push(owned))
+    lock = await lockIndex(
+      data,
+      owned => ownedLocks.push(owned),
+      options.signal
+    )
     await verifyIndex(data)
     for (const [index, commit] of validated.plan.commits.entries()) {
       const tree = validated.trees[index]
@@ -673,7 +689,8 @@ export async function executeAssistedCommitPlan(
             await verifyIndex(data)
             await verifySelectedFiles(data)
             checkAssistedCommitCancellation(options.signal)
-          }
+          },
+          { env: getFrozenIdentityEnvironment(data) }
         )
       } catch (error) {
         try {
@@ -708,12 +725,48 @@ export async function executeAssistedCommitPlan(
       '-c',
       `core.hooksPath=${join(data.temporaryDirectory, 'no-hooks')}`,
     ]
+    let seededFinalIndex = false
+    if (data.originalIndex.bytes !== null) {
+      await writeFile(finalIndexPath, data.originalIndex.bytes)
+      seededFinalIndex = await materializeIndexSeed(data, finalIndexPath)
+      if (seededFinalIndex) {
+        if (data.originalIndex.timestamps !== undefined) {
+          await utimes(
+            finalIndexPath,
+            data.originalIndex.timestamps.atimeMs / 1000,
+            data.originalIndex.timestamps.mtimeMs / 1000
+          )
+        }
+      } else {
+        await rm(finalIndexPath, { force: true })
+      }
+    }
     await privateGit(
       data,
-      [...configuration, 'read-tree', snapshot.selectedTree],
+      [
+        ...configuration,
+        'read-tree',
+        ...(seededFinalIndex ? ['--reset'] : []),
+        snapshot.selectedTree,
+      ],
       'assistedCommitFinalIndex',
       {
         env: { GIT_INDEX_FILE: finalIndexPath },
+      }
+    )
+    await privateGit(
+      data,
+      [
+        ...configuration,
+        'update-index',
+        '-q',
+        '--ignore-submodules',
+        '--refresh',
+      ],
+      'assistedCommitRefreshFinalIndex',
+      {
+        env: { GIT_INDEX_FILE: finalIndexPath },
+        successExitCodes: new Set([0, 1]),
       }
     )
     const finalTree = await privateGit(
@@ -734,12 +787,14 @@ export async function executeAssistedCommitPlan(
     await verifyHead(data, expectedTip)
     await verifySelectedFiles(data)
     checkAssistedCommitCancellation(options.signal)
+    const finalState = await readIndexState(finalIndexPath)
     installedIndex = {
-      bytes: await readFile(finalIndexPath),
+      bytes: finalState.bytes,
       mode:
         data.originalIndex.bytes === null
           ? lock.stat.mode & 0o777
           : data.originalIndex.mode,
+      timestamps: finalState.timestamps,
     }
     const finalLock = lock
     const finalIndex = installedIndex
@@ -982,8 +1037,10 @@ export async function acceptVerifiedAssistedCommitTransaction(
   let indexLock: IOwnedIndexLock | undefined
   let accepted = false
   try {
-    indexLock = await lockIndex(transaction.data, owned =>
-      transaction.ownedLocks.push(owned)
+    indexLock = await lockIndex(
+      transaction.data,
+      owned => transaction.ownedLocks.push(owned),
+      options.signal
     )
     await withRefLock(
       transaction.data.repository,

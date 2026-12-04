@@ -138,7 +138,10 @@ Updater behavior is tested through a local HTTP server defined in
 
 `app/app-info.ts` now uses `DESKTOP_E2E_UPDATES_URL` when present. This is what
 lets E2E builds point the app at the local mock update server instead of the
-real update service.
+real update service. When `DESKTOP_E2E_UPDATES_URL` is set, `__CHANGELOG_URL__`
+also resolves to `/changelog.json` on the same mock server (unless overridden
+with `DESKTOP_E2E_CHANGELOG_URL`), preventing release notes fetches from hitting
+`central.github.com` during E2E runs.
 
 ### macOS behavior
 

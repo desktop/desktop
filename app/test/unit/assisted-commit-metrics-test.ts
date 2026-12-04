@@ -2,16 +2,174 @@ import assert from 'node:assert'
 import { describe, it } from 'node:test'
 import {
   AssistedCommitMeasure,
+  AssistedCommitErrorStage,
   createAssistedCommitMetrics,
 } from '../../src/lib/assisted-commit/metrics'
 import { assistedCommitErrorCauses } from '../../src/lib/assisted-commit-run'
 import { ErrorWithMetadata } from '../../src/lib/error-with-metadata'
+import { CopilotAssistedCommitError } from '../../src/lib/copilot-assisted-commit'
+import { CopilotError } from '../../src/lib/copilot-error'
+import { AccountRequiresSignInError } from '../../src/lib/credential-sessions'
 import {
   AssistedCommitError,
   IAssistedCommitRecovery,
 } from '../../src/lib/git/assisted-commit'
 
 describe('assisted commit processing metrics', () => {
+  it('records exactly one bounded type per failure, traversing wrappers without inspecting text', async () => {
+    const cases: ReadonlyArray<
+      readonly [unknown, boolean, AssistedCommitMeasure]
+    > = [
+      [
+        new AccountRequiresSignInError(),
+        false,
+        'copilotAssistedCommitErrorAuthorizationCount',
+      ],
+      [
+        new Error('Access changed'),
+        true,
+        'copilotAssistedCommitErrorAuthorizationCount',
+      ],
+      [
+        new CopilotError('Private billing text', 402),
+        false,
+        'copilotAssistedCommitErrorQuotaOrBillingCount',
+      ],
+      [
+        new CopilotAssistedCommitError('timed-out', 'Private text'),
+        false,
+        'copilotAssistedCommitErrorTimeoutCount',
+      ],
+      [
+        new CopilotAssistedCommitError('invalid-response', 'Private text'),
+        false,
+        'copilotAssistedCommitErrorInvalidPlanCount',
+      ],
+      [
+        new AssistedCommitError('unsafe-plan', 'Private text'),
+        false,
+        'copilotAssistedCommitErrorInvalidPlanCount',
+      ],
+      [
+        new AssistedCommitError('invalid-plan', 'Private text'),
+        false,
+        'copilotAssistedCommitErrorInvalidPlanCount',
+      ],
+      [
+        new CopilotAssistedCommitError('prompt-too-large', 'Private text'),
+        false,
+        'copilotAssistedCommitErrorInvalidRequestCount',
+      ],
+      [
+        new AssistedCommitError('unsafe-selection', 'Private text'),
+        false,
+        'copilotAssistedCommitErrorInvalidRequestCount',
+      ],
+      [
+        new AssistedCommitError('selection-changed', 'Private path'),
+        false,
+        'copilotAssistedCommitErrorInputChangedCount',
+      ],
+      [
+        new AssistedCommitError('index-changed', 'Private path'),
+        false,
+        'copilotAssistedCommitErrorInputChangedCount',
+      ],
+      [
+        new AssistedCommitError('repository-changed', 'Private ref'),
+        false,
+        'copilotAssistedCommitErrorInputChangedCount',
+      ],
+      [
+        new AssistedCommitError('commit-failed', 'Private hook output'),
+        false,
+        'copilotAssistedCommitErrorCommitCount',
+      ],
+      [
+        new AssistedCommitError('cleanup-failed', 'Private path', {
+          cause: new CopilotAssistedCommitError('timed-out', 'Private text'),
+        }),
+        false,
+        'copilotAssistedCommitErrorRecoveryCount',
+      ],
+      [
+        new AssistedCommitError('recovery-failed', 'Private path', {
+          cause: new AssistedCommitError('commit-failed', 'Private output'),
+        }),
+        false,
+        'copilotAssistedCommitErrorRecoveryCount',
+      ],
+      [
+        new Error(
+          '401 quota_exceeded timed-out invalid-plan /private/path https://private.example'
+        ),
+        false,
+        'copilotAssistedCommitErrorOtherCount',
+      ],
+      [
+        { code: 'timed-out', statusCode: 402 },
+        false,
+        'copilotAssistedCommitErrorOtherCount',
+      ],
+    ]
+    for (const [error, authorizationChanged, measure] of cases) {
+      const counts = new Map<AssistedCommitMeasure, number>()
+      const metrics = createAssistedCommitMetrics(
+        true,
+        async (key, value = 1) => {
+          counts.set(key, (counts.get(key) ?? 0) + value)
+        }
+      )
+      const wrapped = new ErrorWithMetadata(
+        new AggregateError([new Error('Wrapper', { cause: error })]),
+        {}
+      )
+      metrics.diagnose(wrapped)
+      assert.strictEqual(counts.has('copilotAssistedCommitErrorCount'), false)
+      metrics.failed(wrapped, authorizationChanged)
+      await metrics.flush()
+      metrics.failed(new Error('Different retry failure'), false)
+      await metrics.flush()
+      const errors = [...counts].filter(([key]) =>
+        key.startsWith('copilotAssistedCommitError')
+      )
+      assert.deepStrictEqual(errors, [
+        ['copilotAssistedCommitErrorCount', 1],
+        [measure, 1],
+        ['copilotAssistedCommitErrorBeforePlanningCount', 1],
+      ])
+    }
+  })
+
+  it('records the current stage once, including fresh planning after rejected split validation', async () => {
+    const stages: ReadonlyArray<
+      readonly [AssistedCommitErrorStage, AssistedCommitMeasure]
+    > = [
+      ['before-planning', 'copilotAssistedCommitErrorBeforePlanningCount'],
+      ['planning', 'copilotAssistedCommitErrorPlanningCount'],
+      ['validation', 'copilotAssistedCommitErrorValidationCount'],
+      ['execution', 'copilotAssistedCommitErrorExecutionCount'],
+    ]
+    for (const [stage, measure] of stages) {
+      const counts: string[] = []
+      const metrics = createAssistedCommitMetrics(true, async key => {
+        counts.push(key)
+      })
+      metrics.setStage('planning')
+      metrics.setStage('validation')
+      metrics.setStage(stage)
+      metrics.failed(new Error('Failure'), false)
+      metrics.setStage('execution')
+      metrics.failed(new Error('Retry failure'), false)
+      await metrics.flush()
+      assert.deepStrictEqual(counts, [
+        'copilotAssistedCommitErrorCount',
+        'copilotAssistedCommitErrorOtherCount',
+        measure,
+      ])
+    }
+  })
+
   it('diagnoses nested cyclic recovery errors once without changing shared failure traversal', async () => {
     const counts = new Map<AssistedCommitMeasure, number>()
     const metrics = createAssistedCommitMetrics(
@@ -165,6 +323,7 @@ describe('assisted commit processing metrics', () => {
       counts.push(key)
     })
     metrics.once('copilotAssistedCommitStartedCount')
+    metrics.failed(new AccountRequiresSignInError(), true)
     metrics.recovery('started')
     metrics.recovery('succeeded')
     now = 130000

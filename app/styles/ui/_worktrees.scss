@@ -83,6 +83,23 @@
   }
 }
 
+.worktree-list-item-tooltip {
+  &.list-item-tooltip {
+    > div:last-child {
+      margin-bottom: 0;
+    }
+
+    .label {
+      flex-shrink: 0;
+    }
+
+    .value {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+  }
+}
+
 #add-worktree {
   width: 500px;
 

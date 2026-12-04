@@ -46,10 +46,14 @@ export function updateLastThankYou(
 
 export async function getThankYouByUser(
   isOnlyLastRelease: boolean
-): Promise<Map<string, ReadonlyArray<ReleaseNote>>> {
+): Promise<Map<string, ReadonlyArray<ReleaseNote>> | null> {
   // 250 is more than total number beta release to date (5/5/2021) and the
   // purpose of getting more is to retroactively thank contributors to date.
   let releaseMetaData = await getChangeLog(250)
+  if (releaseMetaData === null) {
+    return null
+  }
+
   if (isOnlyLastRelease) {
     releaseMetaData = releaseMetaData.slice(0, 1)
   }
@@ -93,6 +97,9 @@ export async function getUserContributions(
   login: string
 ): Promise<ReadonlyArray<ReleaseNote> | null> {
   const allThankYous = await getThankYouByUser(isOnlyLastRelease)
-  const byLogin = allThankYous.get(login)
-  return byLogin !== undefined ? byLogin : null
+  if (allThankYous === null) {
+    return null
+  }
+
+  return allThankYous.get(login) ?? []
 }

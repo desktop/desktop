@@ -24,9 +24,14 @@ export function getAccountForStatsAttribution(
   repository: Repository
 ): Account | null {
   const endpoint = repository.gitHubRepository?.endpoint
+  if (endpoint === undefined) {
+    // Activity in a repository without a GitHub repository isn't GitHub
+    // activity, even when the repository has an assigned account.
+    return null
+  }
   return (
     getAccountForRepository(accounts, repository) ??
-    accounts.find(a => endpoint !== undefined && a.endpoint === endpoint) ??
+    accounts.find(a => a.endpoint === endpoint) ??
     null
   )
 }

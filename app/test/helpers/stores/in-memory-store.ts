@@ -25,6 +25,10 @@ export class InMemoryStore {
     }
   }
 
+  public removeItem(key: string) {
+    delete this.store[key]
+  }
+
   public deleteItem(key: string, login: string) {
     delete this.store[this.secureKey(key, login)]
   }

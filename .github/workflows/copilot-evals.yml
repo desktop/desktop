@@ -1,0 +1,93 @@
+name: Copilot Evaluations
+
+on:
+  push:
+    branches:
+      - development
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+
+permissions: {}
+
+jobs:
+  dispatch-pr:
+    if: >-
+      github.repository == 'desktop/desktop' && github.event_name ==
+      'pull_request' && github.event.pull_request.head.repo.full_name ==
+      'desktop/desktop' && github.actor != 'dependabot[bot]' &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mint App token for desktop/copilot-evals
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.COPILOT_EVALS_APP_ID }}
+          private-key: ${{ secrets.COPILOT_EVALS_APP_PRIVATE_KEY }}
+          owner: desktop
+          repositories: copilot-evals
+
+      - name: Dispatch private Copilot evaluation for PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const payload = {
+              event_type: "desktop-pr-eval",
+              client_payload: {
+                deliveryId: crypto.randomUUID(),
+                repository: "desktop/desktop",
+                prNumber: Number(process.env.PR_NUMBER),
+                headSha: process.env.HEAD_SHA,
+                baseSha: process.env.BASE_SHA,
+              },
+            };
+            process.stdout.write(JSON.stringify(payload));
+          ' | gh api repos/desktop/copilot-evals/dispatches --method POST --input -
+
+  dispatch-development:
+    if: >-
+      github.repository == 'desktop/desktop' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/development' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mint App token for desktop/copilot-evals
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.COPILOT_EVALS_APP_ID }}
+          private-key: ${{ secrets.COPILOT_EVALS_APP_PRIVATE_KEY }}
+          owner: desktop
+          repositories: copilot-evals
+
+      - name: Dispatch private Copilot evaluation for development push
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const payload = {
+              event_type: "desktop-development-push",
+              client_payload: {
+                deliveryId: crypto.randomUUID(),
+                repository: "desktop/desktop",
+                ref: "refs/heads/development",
+                before: process.env.BEFORE_SHA,
+                after: process.env.AFTER_SHA,
+              },
+            };
+            process.stdout.write(JSON.stringify(payload));
+          ' | gh api repos/desktop/copilot-evals/dispatches --method POST --input -

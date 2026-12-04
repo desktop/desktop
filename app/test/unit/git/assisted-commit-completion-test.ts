@@ -15,6 +15,7 @@ import {
   single,
   indexPath,
   count,
+  rawGit,
 } from '../../helpers/assisted-commit'
 import { createTempDirectory } from '../../helpers/temp'
 
@@ -101,6 +102,55 @@ describe('assisted local completion fence', () => {
       await readFile(join(repository.path, 'selected'), 'utf8'),
       'AFTER!\n'
     )
+  })
+
+  it('preserves racy-stat detection for unselected files when installing the final index', async t => {
+    const repository = await seed(t, {
+      selected: 'before\n',
+      unselected: 'AAAA\n',
+    })
+    const index = await indexPath(repository)
+    // Backdate the index and apply a same-size edit to `unselected` with the
+    // exact same mtime so `unselected` is a racy-stat entry in the original index.
+    const racyTime = new Date(Date.now() - 5_000)
+    await utimes(index, racyTime, racyTime)
+    await writeFile(join(repository.path, 'unselected'), 'BBBB\n')
+    await utimes(join(repository.path, 'unselected'), racyTime, racyTime)
+    await writeFile(join(repository.path, 'selected'), 'after\n')
+
+    const result = await single(
+      repository,
+      await request(repository, ['selected'])
+    )
+    await acceptVerifiedAssistedCommitTransaction(result, () => {})
+
+    const diffOutput = await rawGit(repository, ['diff', '--name-only'])
+    assert.strictEqual(diffOutput, 'unselected')
+  })
+
+  it('completes assisted commits in a repository using core.splitIndex while preserving racy-stat detection', async t => {
+    const repository = await seed(t, {
+      selected: 'before\n',
+      unselected: 'AAAA\n',
+    })
+    await rawGit(repository, ['config', 'core.splitIndex', 'true'])
+    await writeFile(join(repository.path, 'selected'), 'staged\n')
+    await rawGit(repository, ['add', '--', 'selected'])
+    const index = await indexPath(repository)
+    const racyTime = new Date(Date.now() - 5_000)
+    await utimes(index, racyTime, racyTime)
+    await writeFile(join(repository.path, 'unselected'), 'BBBB\n')
+    await utimes(join(repository.path, 'unselected'), racyTime, racyTime)
+
+    const result = await single(
+      repository,
+      await request(repository, ['selected'])
+    )
+    await acceptVerifiedAssistedCommitTransaction(result, () => {})
+
+    assert.strictEqual(await count(repository), 2)
+    const diffOutput = await rawGit(repository, ['diff', '--name-only'])
+    assert.strictEqual(diffOutput, 'unselected')
   })
 
   it('accepts synchronously only while real HEAD, branch and index locks are held', async t => {

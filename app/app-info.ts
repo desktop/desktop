@@ -12,6 +12,23 @@ const s = JSON.stringify
 const optionalStringReplacement = (value: string | undefined) =>
   value === undefined || value.length === 0 ? 'undefined' : s(value)
 
+const defaultChangelogURL =
+  'https://central.github.com/deployments/desktop/desktop/changelog.json'
+
+function getChangelogURL() {
+  const changelogURL = process.env.DESKTOP_E2E_CHANGELOG_URL?.trim()
+  if (changelogURL !== undefined && changelogURL.length > 0) {
+    return changelogURL
+  }
+
+  const updatesURL = process.env.DESKTOP_E2E_UPDATES_URL?.trim()
+  if (updatesURL !== undefined && updatesURL.length > 0) {
+    return new URL('/changelog.json', updatesURL).toString()
+  }
+
+  return defaultChangelogURL
+}
+
 export function getReplacements() {
   const isDevBuild = channel === 'development'
 
@@ -29,6 +46,7 @@ export function getReplacements() {
     __DEV_SECRETS__: isDevBuild || !process.env.DESKTOP_OAUTH_CLIENT_SECRET,
     __RELEASE_CHANNEL__: s(channel),
     __UPDATES_URL__: s(process.env.DESKTOP_E2E_UPDATES_URL ?? getUpdatesURL()),
+    __CHANGELOG_URL__: s(getChangelogURL()),
     __ERROR_REPORTING_ENDPOINT__: optionalStringReplacement(
       process.env.DESKTOP_ERROR_REPORTING_ENDPOINT
     ),

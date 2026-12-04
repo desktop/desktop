@@ -6,6 +6,7 @@
 @import 'dialogs/publish-repository';
 @import 'dialogs/repository-settings';
 @import 'dialogs/repository-account';
+@import 'dialogs/manage-account-repositories';
 @import 'dialogs/release-notes';
 @import 'dialogs/usage-reporting';
 @import 'dialogs/stash-changes';
@@ -551,6 +552,11 @@ dialog {
         overflow: auto;
       }
 
+      &.git-preferences {
+        max-height: $default-tab-height;
+        overflow: auto;
+      }
+
       &.copilot-tab {
         padding: 0;
 
@@ -569,6 +575,10 @@ dialog {
 
   &#create-repository {
     width: 400px;
+
+    .account-picker {
+      width: 100%;
+    }
 
     #create-repo-path-msg {
       margin-bottom: var(--spacing);

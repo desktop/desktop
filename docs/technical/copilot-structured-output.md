@@ -25,11 +25,16 @@ schema, references, string constraints or array-count constraints are needed.
 Provider budgets and model capabilities can impose further limits.
 
 OpenAI strict mode cannot directly express the old assisted root union or
-omitted optional fields. The model-facing assisted envelope puts the outcome
-union under `result`; descriptions are strings, with `""` representing no body.
-`parseCopilotAssistedCommitStructuredResponse` accepts only this explicit bare
-JSON envelope, checks its size and fields, then delegates to the existing
-`validateCopilotAssistedCommitResponse`. The backend-independent bare-outcome
+omitted optional fields, and Anthropic's constrained-decoding grammar can
+degrade on nested `anyOf` object branches (causing `claude-sonnet-5` to emit
+minimal placeholder stubs or empty commit plans). The model-facing assisted
+envelope therefore uses a single flat object under `result` (`kind`,
+`snapshotId`, `commits`, `title`, `description`) with no `anyOf` union: `plan`
+sets top-level `title` and `description` to `""`, and `uncertain-boundaries`
+sets `commits` to `[]`. Descriptions are strings, with `""` representing no
+body. `parseCopilotAssistedCommitStructuredResponse` accepts only this explicit
+bare JSON envelope, checks its size and branch fields, strips unused branch
+fields, then delegates to the existing `validateCopilotAssistedCommitResponse`. The backend-independent bare-outcome
 parser and application types expose those same two outcomes. A plan may contain
 one or multiple commits; uncertainty supplies one whole-selection message.
 There is no model-selected refusal outcome. Unsupported outcomes are invalid

@@ -14,6 +14,8 @@ Object.assign(globalThis, {
   __APP_VERSION__: packageInfo.version,
   __RELEASE_CHANNEL__: 'development',
   __UPDATES_URL__: '',
+  __CHANGELOG_URL__:
+    'https://central.github.com/deployments/desktop/desktop/changelog.json',
   __SHA__: 'test',
   __DARWIN__: process.platform === 'darwin',
   __WIN32__: process.platform === 'win32',

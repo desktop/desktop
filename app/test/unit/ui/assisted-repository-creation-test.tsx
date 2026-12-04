@@ -43,6 +43,7 @@ describe('repository creation during assisted runs', () => {
         initialPath={root}
         onDismissed={() => {}}
         isTopMost={true}
+        accounts={[]}
       />
     )
     await waitFor(() => assert.strictEqual(ref.current?.state.fullPath, root))
@@ -133,6 +134,7 @@ describe('repository creation during assisted runs', () => {
         initialPath={root}
         onDismissed={() => {}}
         isTopMost={true}
+        accounts={[]}
       />
     )
     try {
