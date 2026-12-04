@@ -1038,16 +1038,14 @@ export async function captureAssistedCommitSnapshot(
               )
               const frozenLines: FrozenHunkLine[] = []
               let changedLineCount = 0
-              const formattedLines: string[] = []
+              const rawLines: string[] = []
               for (const line of hunk.lines) {
                 const suffix = line.noTrailingNewLine
                   ? '\n\\ No newline at end of file\n'
                   : '\n'
-                if (line.type === DiffLineType.Hunk) {
-                  formattedLines.push(`${line.text}${suffix}`)
-                } else if (line.type === DiffLineType.Context) {
+                rawLines.push(`${line.text}${suffix}`)
+                if (line.type === DiffLineType.Context) {
                   frozenLines.push({ type: 'context', bytes: lineBytes(line) })
-                  formattedLines.push(`${line.text}${suffix}`)
                 } else if (
                   line.type === DiffLineType.Add ||
                   line.type === DiffLineType.Delete
@@ -1058,12 +1056,9 @@ export async function captureAssistedCommitSnapshot(
                     bytes: lineBytes(line),
                     changeLineIndex: changedLineCount,
                   })
-                  formattedLines.push(
-                    `[${changedLineCount}]${line.text}${suffix}`
-                  )
                 }
               }
-              const hunkText = formattedLines.join('')
+              const hunkText = rawLines.join('')
               changes.push(
                 Object.freeze({
                   id,

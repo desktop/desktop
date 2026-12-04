@@ -684,6 +684,38 @@ describe('Copilot assisted commit prompt and session policy', () => {
     assert.match(system, /zero gaps, and zero duplicates/)
   })
 
+  it('numbers changed lines only when formatting text-hunk diffs for the prompt', () => {
+    const rawAnalysis: IAssistedCommitAnalysis = {
+      snapshotId: 'synthetic-raw-diff',
+      changes: [
+        {
+          id: 'hunk-1',
+          kind: 'text-hunk',
+          path: 'app.ts',
+          changedLineCount: 2,
+          diff: 'diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1,3 +1,3 @@\n keep\n-old\n+new\n tail\n',
+        },
+        {
+          id: 'atomic-1',
+          kind: 'atomic',
+          path: 'bin.dat',
+          diff: 'diff --git a/bin.dat b/bin.dat\n--- a/bin.dat\n+++ b/bin.dat\n@@ -1 +1 @@\n-old\n+new\n',
+        },
+      ],
+    }
+    const prompt = buildAssistedCommitUserPrompt(rawAnalysis, tags)
+    const data = prompt.slice(
+      tags.diffOpen.length + 1,
+      -(tags.diffClose.length + 1)
+    )
+    const parsed = JSON.parse(data) as IAssistedCommitAnalysis
+    assert.strictEqual(
+      parsed.changes[0].diff,
+      'diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n@@ -1,3 +1,3 @@\n keep\n[1]-old\n[2]+new\n tail\n'
+    )
+    assert.strictEqual(parsed.changes[1].diff, rawAnalysis.changes[1].diff)
+  })
+
   it('leaves custom instruction loading and applicability to the SDK', () => {
     for (const mode of ['plan', 'single-commit'] as const) {
       const system = buildAssistedCommitSystemPrompt(tags, mode)

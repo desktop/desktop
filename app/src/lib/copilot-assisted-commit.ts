@@ -7,7 +7,9 @@ import {
   IAssistedCommitPlan,
   IAssistedCommitPlanCommit,
 } from '../models/assisted-commit'
+import { DiffLineType } from '../models/diff'
 import { IRepoRulesMetadataRule } from '../models/repo-rules'
+import { DiffParser } from './diff-parser'
 import type { CopilotModelRequest } from './stores/copilot-store'
 import type { ICommitMessagePromptTags } from './copilot-prompt'
 
@@ -736,6 +738,43 @@ ${
 `
 }
 
+function formatPromptDiff(diff: string, kind: 'text-hunk' | 'atomic'): string {
+  if (kind !== 'text-hunk') {
+    return diff
+  }
+  try {
+    const parsed = new DiffParser().parse(diff)
+    if (parsed.hunks.length === 0) {
+      return diff
+    }
+    let changedLineIndex = 0
+    const formattedHunks = parsed.hunks
+      .map(hunk =>
+        hunk.lines
+          .map(line => {
+            const suffix = line.noTrailingNewLine
+              ? '\n\\ No newline at end of file\n'
+              : '\n'
+            if (
+              line.type === DiffLineType.Add ||
+              line.type === DiffLineType.Delete
+            ) {
+              changedLineIndex++
+              return `[${changedLineIndex}]${line.text}${suffix}`
+            }
+            return `${line.text}${suffix}`
+          })
+          .join('')
+      )
+      .join('')
+    return parsed.header.length > 0
+      ? `${parsed.header}\n${formattedHunks}`
+      : formattedHunks
+  } catch {
+    return diff
+  }
+}
+
 /** Serialize only the analysis whitelist, without private snapshot handles or live files. */
 export function buildAssistedCommitUserPrompt(
   analysis: IAssistedCommitAnalysis,
@@ -753,7 +792,7 @@ export function buildAssistedCommitUserPrompt(
       ...(change.changedLineCount === undefined
         ? {}
         : { changedLineCount: change.changedLineCount }),
-      diff: change.diff,
+      diff: formatPromptDiff(change.diff, change.kind),
     })),
   }
   const rules =
