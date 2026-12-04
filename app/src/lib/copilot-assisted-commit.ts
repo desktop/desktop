@@ -663,11 +663,12 @@ A single commit is correct for one purpose or unavoidable indivisibility.
 
 When to split into multiple commits and use partialChanges:
 - Put each independent feature, tool, module, script, or unrelated fix in its own focused commit rather than collapsing them under an umbrella title hiding independent features or bucketing multiple features together.
+- If the selected changes introduce multiple independent features or components alongside shared scaffolding, split them into a minimal foundation/shell commit followed by one cohesive commit per independent feature instead of collapsing everything into one commit.
 - Check every proposed commit title: if a commit title lists multiple distinct features, tools, or modules (for example, "Add A, B, and C" or "Add X and Y") whose changes are separable, split them into one focused commit per independent feature or module instead of combining them.
 - Do not merge distinct features or tools merely because they live in the same app/folder or share a broad theme, category, or storage mechanism.
-- When a text-hunk contains both shared foundation/shell lines and lines belonging to individual features (for example, a shared entry point, HTML page, stylesheet, or README that introduces a base shell plus sections/imports/styles/docs for several features), split that text-hunk across commits with partialChanges:
-  * Assign the minimal base/shell lines (including opening/closing wrappers so intermediate files remain valid and coherent) to the earlier foundation commit.
-  * Assign each feature's specific lines (such as its script/import tag, markup section, styles, and doc entry) to that feature's commit alongside its own files.
+- Do NOT put an entire shared file into the foundation commit if that file references, wires up, styles, or documents features introduced in later commits. Instead, split EVERY such shared text-hunk (entry points, markup, stylesheets, configs, and documentation/READMEs) with partialChanges:
+  * Assign only the minimal shared foundation/shell lines (such as wrappers, base layout/styles, and base overview without feature-specific blocks) to the earlier foundation commit.
+  * Inspect EVERY shared text-hunk for feature-specific lines (script/import tags, markup sections, feature-specific CSS rules/selectors, and feature-specific documentation paragraphs) and assign each feature's lines to that feature's commit alongside its own files.
 - When an entire change unit belongs to one commit, put its id in changeIds (do not list it in partialChanges).
 - When splitting a text-hunk with partialChanges, omit its id from changeIds and partition ALL changed lines 1..changedLineCount across commits using non-overlapping inclusive ranges {"end":<int>,"start":<int>} with no gaps and no duplicates. Keep each commit's intermediate file syntactically coherent.`
     : 'This turn is a whole-selection fallback, not a partitioning turn. Describe all selected units together.'
@@ -702,6 +703,7 @@ Before returning your final JSON, verify:
 - snapshotId exactly matches the supplied snapshotId.
 - A plan contains at least one commit (NEVER return "commits":[] for a "plan"; populate "commits" with one or more commit objects covering every selected change).
 - Every selected change ID is covered completely: either once in changeIds, or (for text-hunk) partitioned across partialChanges covering every changed line 1..changedLineCount exactly once with no gaps or overlaps.
+- For EVERY text-hunk split with partialChanges, check all of its lineRanges across all commits together: every integer 1..changedLineCount must appear in exactly one range, with zero overlaps (no line claimed by two commits) and zero gaps.
 - Every commit has at least one changeId or partialChanges entry and a nonblank title.
 - An uncertain-boundaries response includes a nonblank whole-selection title.
 - For "plan", set top-level "title" and "description" to ""; for "uncertain-boundaries", set "commits" to [].${

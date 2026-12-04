@@ -642,7 +642,7 @@ describe('Copilot assisted commit prompt and session policy', () => {
     assert.match(system, /Atomic changes are indivisible/)
     assert.match(
       system,
-      /split that text-hunk across commits with partialChanges/
+      /split EVERY such shared text-hunk .* with partialChanges/
     )
     assert.match(system, /partition ALL changed lines 1\.\.changedLineCount/)
     assert.match(system, /no gaps and no duplicates/)
