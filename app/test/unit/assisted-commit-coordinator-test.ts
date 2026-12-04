@@ -256,5 +256,18 @@ describe('standalone assisted coordinator', () => {
       false
     )
     assert.strictEqual(changeNotifications, 2)
+
+    // isAvailable() also re-checks eligibility after awaiting runtime availability
+    accounts = [account]
+    const pendingCheck = deferred<boolean>()
+    t.mock.method(
+      planner.store,
+      'isAssistedCommitRuntimeAvailable',
+      () => pendingCheck.promise
+    )
+    const availabilityPromise = coordinator.context.isAvailable(repository)
+    accounts = []
+    pendingCheck.resolve(true)
+    assert.strictEqual(await availabilityPromise, false)
   })
 })
