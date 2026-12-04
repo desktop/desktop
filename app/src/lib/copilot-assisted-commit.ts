@@ -602,7 +602,7 @@ The supplied snapshot contains changes that need a commit message. Return a
 usable plan even when a change is small, its intent is unclear, or meaningful
 commit boundaries cannot be identified. Describe observable changes without
 inventing intent. A brief factual title is sufficient for a small change.
-One commit covering every selected ID is a valid answer. Zero commits is not a completion.
+Zero commits is not a completion.
 A single commit covering ALL selected changes is an acceptable outcome only when the changes share one purpose or cannot be confidently split into multiple commits.
 Missing test execution or a behavior change alone must not prevent a commit plan.
 
@@ -674,8 +674,8 @@ When to split into multiple commits and use partialChanges:
 - Check every proposed commit title: if a commit title lists multiple distinct features, tools, or modules (for example, "Add A, B, and C" or "Add X and Y") whose changes are separable, split them into one focused commit per independent feature or module instead of combining or pairing them.
 - Do not merge distinct features or tools merely because they live in the same app/folder or share a broad theme, category, or storage mechanism.
 - Do NOT put an entire shared file into the foundation commit — and do NOT defer a shared scaffolding, entry point, stylesheet, or documentation file to a trailing catch-all commit at the end — if that file contains both shared base lines and feature-specific lines for features introduced in separate commits. Instead, split EVERY such shared text-hunk (entry points, markup, stylesheets, configs, and documentation/READMEs) with partialChanges:
-  * Assign only the minimal shared foundation/shell lines (such as wrappers, base layout/styles, and base overview without feature-specific blocks) to the FIRST foundation commit.
-  * Inspect EVERY shared text-hunk for feature-specific lines (script/import tags, markup sections, feature-specific CSS rules/selectors, and feature-specific documentation paragraphs) and assign each feature's lines to that feature's commit alongside its own files.
+  * Assign only the minimal shared foundation/shell lines (such as wrappers, base layout/styles, and base overview without feature-specific blocks) to the FIRST foundation commit. The foundation commit must NEVER import, load (<script>, import, require), style, or document features whose files are added in later commits.
+  * Inspect EVERY shared text-hunk for feature-specific lines (script/import/wiring tags, markup sections, feature-specific CSS rules/selectors, and feature-specific documentation paragraphs) and assign each feature's lines to that feature's commit alongside its own files.
 - When an entire change unit belongs to one commit, put its id in changeIds (do not list it in partialChanges).
 - When splitting a text-hunk with partialChanges, NEVER include its id in changeIds in ANY commit (not even the foundation commit). Instead, partition ALL changed lines 1..changedLineCount across commits using non-overlapping inclusive ranges {"from":<int>,"to":<int>} with from <= to, zero gaps, and zero duplicates. Attach every blank separator line ([n]+ or [n]-) to the range of its adjacent block so consecutive blocks form contiguous ranges (next.from = prev.to + 1) rather than leaving gaps or putting scattered blank lines in the foundation commit. Keep each commit's intermediate file syntactically coherent.`
     : 'This turn is a whole-selection fallback, not a partitioning turn. Describe all selected units together.'
