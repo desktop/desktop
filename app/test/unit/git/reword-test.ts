@@ -385,10 +385,14 @@ describe('git/reword', () => {
       'Signed-off-by: Maintainer <m@example.com>',
     ].join('\n')
 
-    await makeCommit(repository, {
-      commitMessage: fullMessage,
-      entries: [{ path: 'big.txt', contents: 'data\n' }],
+    await writeFile(Path.join(repository.path, 'big.txt'), 'data\n')
+    await exec(['add', 'big.txt'], repository.path)
+    // Pass large (>100 KiB) message via stdin rather than `-m` to avoid
+    // exceeding Windows CreateProcess command-line length limits (ENAMETOOLONG).
+    const commitRes = await exec(['commit', '-F', '-'], repository.path, {
+      stdin: fullMessage,
     })
+    assert.equal(commitRes.exitCode, 0, commitRes.stderr)
     const head = await getCommit(repository, 'HEAD')
     assert.ok(head)
 
