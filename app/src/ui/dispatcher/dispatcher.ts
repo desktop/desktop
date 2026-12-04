@@ -169,6 +169,8 @@ export type ErrorHandler = (
  */
 export class Dispatcher {
   private readonly errorHandlers = new Array<ErrorHandler>()
+  private initialStatePromise: Promise<void> = Promise.resolve()
+  private e2eSeedAccountPromise: Promise<void> = Promise.resolve()
   public incrementMetric: StatsStore['increment']
 
   public constructor(
@@ -182,7 +184,8 @@ export class Dispatcher {
 
   /** Load the initial state for the app. */
   public loadInitialState(): Promise<void> {
-    return this.appStore.loadInitialState()
+    this.initialStatePromise = this.appStore.loadInitialState()
+    return this.initialStatePromise
   }
 
   /**
@@ -2257,7 +2260,40 @@ export class Dispatcher {
   }
 
   public async dispatchCLIAction(action: CLIAction) {
+    if (__E2E__ && action.kind === 'test-seed-account') {
+      const endpoint = action.endpoint ?? getDotComAPIEndpoint()
+      const email = action.email ?? `${action.login}@users.noreply.github.com`
+      const account = new Account(
+        action.login,
+        endpoint,
+        action.token,
+        [
+          {
+            email,
+            verified: true,
+            primary: true,
+            visibility: 'public',
+          },
+        ],
+        '',
+        action.id ?? 1,
+        action.name ?? action.login,
+        action.plan ?? 'pro',
+        undefined,
+        true,
+        ['desktop_copilot_assisted_commits'],
+        'pro'
+      )
+      this.e2eSeedAccountPromise = this.initialStatePromise.then(() =>
+        this.appStore._seedE2EAccount(account)
+      )
+      await this.e2eSeedAccountPromise
+      return
+    }
+
     if (__E2E__ && action.kind === 'test-add-repositories') {
+      await this.initialStatePromise
+      await this.e2eSeedAccountPromise
       await this.endWelcomeFlow()
       const added = await this.addRepositories(action.paths)
       if (added.length > 0) {

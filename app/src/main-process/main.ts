@@ -292,6 +292,37 @@ async function handleCommandLineArguments(argv: string[]) {
   }
 
   if (__E2E__ && process.env.DESKTOP_E2E === '1') {
+    let handledE2E = false
+    const rawSeedAccount = args['test-seed-account']
+    if (typeof rawSeedAccount === 'string' && rawSeedAccount.length > 0) {
+      try {
+        const parsed = JSON.parse(rawSeedAccount) as {
+          login?: string
+          endpoint?: string
+          token?: string
+          name?: string
+          id?: number
+          email?: string
+          plan?: string
+        }
+        if (parsed.login && parsed.token) {
+          handleCLIAction({
+            kind: 'test-seed-account',
+            login: parsed.login,
+            endpoint: parsed.endpoint,
+            token: parsed.token,
+            name: parsed.name,
+            id: parsed.id,
+            email: parsed.email,
+            plan: parsed.plan,
+          })
+          handledE2E = true
+        }
+      } catch (e) {
+        log.error('Failed to parse --test-seed-account JSON', e)
+      }
+    }
+
     const rawTestRepos = args['test-add-repositories']
     const testRepoPaths = (
       Array.isArray(rawTestRepos)
@@ -306,6 +337,10 @@ async function handleCommandLineArguments(argv: string[]) {
         kind: 'test-add-repositories',
         paths: testRepoPaths,
       })
+      handledE2E = true
+    }
+
+    if (handledE2E) {
       return
     }
   }

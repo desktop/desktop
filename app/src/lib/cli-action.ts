@@ -12,3 +12,13 @@ export type CLIAction =
       readonly kind: 'test-add-repositories'
       readonly paths: ReadonlyArray<string>
     }
+  | {
+      readonly kind: 'test-seed-account'
+      readonly login: string
+      readonly endpoint?: string
+      readonly token: string
+      readonly name?: string
+      readonly id?: number
+      readonly email?: string
+      readonly plan?: string
+    }
