@@ -9,10 +9,11 @@ export interface IAssistedCommitHead {
 }
 
 /**
- * An indivisible, snapshot-owned selection unit.
+ * A snapshot-owned selection unit.
  *
- * Diff text is for analysis only. A planner may return IDs, never replacement
- * paths, patches, modes, or object IDs.
+ * Diff text is for analysis only. A planner may return IDs (and optional
+ * 1-based changed-line ranges within a text-hunk), never replacement paths,
+ * patches, modes, or object IDs.
  */
 export interface IAssistedCommitChange {
   /** An opaque ID valid only within this snapshot. */
@@ -23,6 +24,8 @@ export interface IAssistedCommitChange {
   readonly path: string
   /** The original path for an atomic rename or copy. */
   readonly oldPath?: string
+  /** Number of 1-based selectable changed (+/-) lines in a text-hunk. */
+  readonly changedLineCount?: number
   /** A diff containing selected changes and original, unchanged context only. */
   readonly diff: string
 }
@@ -63,14 +66,28 @@ export interface IAssistedCommitSnapshot {
   readonly originalSelection: ReadonlyArray<WorkingDirectoryFileChange>
 }
 
+/** Inclusive 1-based range of changed (+/-) lines inside a text-hunk unit. */
+export interface IAssistedCommitLineRange {
+  readonly start: number
+  readonly end: number
+}
+
+/** Partial ownership of specific changed lines within one text-hunk unit. */
+export interface IAssistedCommitPartialChange {
+  readonly changeId: string
+  readonly lineRanges: ReadonlyArray<IAssistedCommitLineRange>
+}
+
 /** One proposed commit. Content comes exclusively from snapshot change IDs. */
 export interface IAssistedCommitPlanCommit {
   /** A required nonblank, single-line commit title. */
   readonly title: string
   /** An optional commit description. */
   readonly description?: string
-  /** Exact ownership of one or more selected units. */
+  /** Exact whole-unit ownership of zero or more selected units. */
   readonly changeIds: ReadonlyArray<string>
+  /** Optional partial line-range ownership inside text-hunk units. */
+  readonly partialChanges?: ReadonlyArray<IAssistedCommitPartialChange>
 }
 
 /**

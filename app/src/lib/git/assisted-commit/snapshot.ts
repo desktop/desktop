@@ -60,6 +60,7 @@ import {
 } from './git'
 import {
   disposedSnapshots,
+  FrozenHunkLine,
   IAssistedCommitData,
   IFrozenFile,
   ITreeEntry,
@@ -1033,21 +1034,38 @@ export async function captureAssistedCommitSnapshot(
                   )
                   .map(lineBytes)
               )
-              const hunkText = hunk.lines
-                .map(
-                  line =>
-                    `${line.text}\n${
-                      line.noTrailingNewLine
-                        ? '\\ No newline at end of file\n'
-                        : ''
-                    }`
-                )
-                .join('')
+              const frozenLines: FrozenHunkLine[] = []
+              let changedLineCount = 0
+              const formattedLines: string[] = []
+              for (const line of hunk.lines) {
+                const suffix = line.noTrailingNewLine
+                  ? '\n\\ No newline at end of file\n'
+                  : '\n'
+                if (line.type === DiffLineType.Hunk) {
+                  formattedLines.push(`${line.text}${suffix}`)
+                } else if (line.type === DiffLineType.Context) {
+                  frozenLines.push({ type: 'context', bytes: lineBytes(line) })
+                  formattedLines.push(`${line.text}${suffix}`)
+                } else if (
+                  line.type === DiffLineType.Add ||
+                  line.type === DiffLineType.Delete
+                ) {
+                  changedLineCount++
+                  frozenLines.push({
+                    type: line.type === DiffLineType.Add ? 'add' : 'delete',
+                    bytes: lineBytes(line),
+                    changeLineIndex: changedLineCount,
+                  })
+                  formattedLines.push(`[${changedLineCount}]${line.text}${suffix}`)
+                }
+              }
+              const hunkText = formattedLines.join('')
               changes.push(
                 Object.freeze({
                   id,
                   kind: 'text-hunk',
                   path: file.path,
+                  changedLineCount,
                   diff: `${selectedDiff.parsed?.header ?? ''}\n${hunkText}`,
                 })
               )
@@ -1056,6 +1074,8 @@ export async function captureAssistedCommitSnapshot(
                 start,
                 end: start + hunk.header.oldLineCount,
                 replacement,
+                changedLineCount,
+                lines: Object.freeze(frozenLines),
               }
             })
       if (atomicId !== null) {
