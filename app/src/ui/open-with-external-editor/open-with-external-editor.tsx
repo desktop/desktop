@@ -81,8 +81,6 @@ export class OpenWithExternalEditor extends React.Component<
 
   private async applySuggestion(availableEditors: ReadonlyArray<string>) {
     const { repositoryPath } = this.props
-    // TEMP DEBUG: remove before committing
-    log.info(`[OpenWith DEBUG] mounted with path=${repositoryPath}`)
     if (repositoryPath === null || availableEditors.length === 0) {
       return
     }
@@ -102,11 +100,6 @@ export class OpenWithExternalEditor extends React.Component<
     }
 
     const suggested = suggestEditor(projectTypes, availableEditors)
-    // TEMP DEBUG: remove before committing
-    log.info(
-      `[OpenWith DEBUG] path=${repositoryPath} types=${[...projectTypes]} ` +
-        `editors=${availableEditors} suggested=${suggested}`
-    )
     if (suggested === null) {
       return
     }
