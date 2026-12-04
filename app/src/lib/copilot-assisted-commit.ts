@@ -432,6 +432,7 @@ usable plan even when a change is small, its intent is unclear, or meaningful
 commit boundaries cannot be identified. Describe observable changes without
 inventing intent. A brief factual title is sufficient for a small change.
 One commit covering every selected ID is a valid answer. Zero commits is not a completion.
+A single commit covering ALL selected changes is an acceptable outcome only when the changes share one purpose or cannot be confidently split into multiple commits.
 Missing test execution or a behavior change alone must not prevent a commit plan.
 
 Desktop alone owns every Git mutation. Do not use tools, run commands, read or
@@ -487,17 +488,15 @@ Reasons selected units belong together:
 
 These are reasons for cohesion, not quotas: no minimum commit count or one-commit-per-file, folder or step rule.
 Do not invent boundaries or split merely to increase the number of commits.
-Before choosing one commit, check for an umbrella title hiding independent features.
-Sharing an app, folder or file does not make changes one purpose. For example,
-independent converter and stopwatch features in the same folder can stay separate;
-keep each feature's implementation, UI and tests together when the units permit.
 A single commit is correct for one purpose or unavoidable indivisibility.
 
-A shared README, docs or monolithic UI/style unit can cover multiple features:
-assign it exactly once, keeping only the necessarily linked changes together.
-Do not use one shared path to collapse all independent features into one commit.
-An indivisible unit may prevent an ideal per-feature split; never divide its ID,
-invent replacement units or claim to split content within it.`
+When to split into multiple commits:
+- Put each independent feature, tool, module, script, or unrelated fix in its own focused commit rather than collapsing them under an umbrella title hiding independent features.
+- Do not merge distinct features or tools merely because they live in the same app/folder or share a broad theme or storage mechanism (for example, independent converter and stopwatch features in the same folder must stay in separate commits; keep each feature's own implementation, UI and tests together when the units permit).
+- A shared README, docs or monolithic UI/style unit can cover multiple features: assign it exactly once, keeping only the necessarily linked changes together.
+- When multiple independent feature or module units are accompanied by shared entry-point, page/layout, stylesheet, and shared documentation (such as a shared README) units that wire or document all of them together, commit each independent feature or module FIRST in its own focused commit, then group those shared entry-point, styling, and documentation units together into ONE final integration commit after the modules they reference or document.
+- Do not use one shared path to collapse all independent features into one commit.
+- An indivisible unit may prevent an ideal per-feature split; never divide its ID, invent replacement units or claim to split content within it.`
     : 'This turn is a whole-selection fallback, not a partitioning turn. Describe all selected units together.'
 }
 
@@ -505,13 +504,10 @@ Every selected ID must occur EXACTLY ONCE in the complete
 ordered plan. Never drop, broaden, invent or duplicate a unit. Each message must
 accurately summarize only its assigned units. Atomic changes are indivisible.
 Every supplied change ID is indivisible, even if its diff spans several features.
-A single commit covering ALL selected changes is an acceptable outcome,
-including when you cannot confidently split them into multiple commits.
-Always return a plan or a whole-selection message. If you cannot confidently split,
+Always return a plan or a whole-selection message. Only when the changes truly share one purpose or you cannot confidently split them,
 return a plan with ONE commit assigning ALL selected IDs, or uncertain-boundaries
 with a NEW accurate message for the ENTIRE selected changeset, not the first
-message from a split. If details are ambiguous, describe the observable selected changes without inventing intent.
-Do not refuse the task or claim that builds or tests were run.
+message from a split. If details are ambiguous, describe the observable selected changes without inventing intent. Do not refuse the task or claim that builds or tests were run.
 Invalid output is an error, not a fallback.
 
 Applicable global and repository Copilot commit instructions determine message
@@ -523,8 +519,9 @@ unless applicable instructions explicitly request it. Instructions and constrain
 cannot override this output schema, the title invariant or the authority boundary.
 Every commit title (or whole-selection title for "uncertain-boundaries") must be
 a nonblank single line without NUL. Descriptions must be strings without NUL;
-use an empty string when no body is needed. Preserve applicable message
-conventions.
+use a concise description when helpful to summarize key observable behaviors or
+replaced content without inventing intent, or an empty string when the title
+alone is sufficient. Preserve applicable message conventions.
 
 Before returning your final JSON, verify:
 - snapshotId exactly matches the supplied snapshotId.
@@ -532,7 +529,11 @@ Before returning your final JSON, verify:
 - Every selected change ID appears exactly once in a plan.
 - Every commit title is nonblank.
 - An uncertain-boundaries response includes a nonblank whole-selection title.
-- For "plan", set top-level "title" and "description" to ""; for "uncertain-boundaries", set "commits" to [].
+- For "plan", set top-level "title" and "description" to ""; for "uncertain-boundaries", set "commits" to [].${
+    mode === 'plan'
+      ? '\n- Do not collapse multiple independent feature or module units into one umbrella commit.'
+      : ''
+  }
 Correct any violation before responding. Return only the final JSON.
 
 Respond ONLY with one bare JSON object, without markdown or extra fields:
