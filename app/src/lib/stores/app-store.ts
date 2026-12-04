@@ -227,6 +227,8 @@ import {
   getAuthorIdentity,
   getChangedFiles,
   getCommitDiff,
+  getLatestCommitMessage,
+  amendLatestCommitMessage,
   getMergeBase,
   getRemotes,
   isCoAuthoredByTrailer,
@@ -287,6 +289,13 @@ import {
 } from '../git/lfs'
 import { inferLastPushForRepository } from '../infer-last-push-for-repository'
 import { updateMenuState } from '../menu-update'
+import {
+  addCISkipKeyword,
+  getCISkipStrategy,
+  getHostnameFromEndpoint,
+  hasCISkipKeyword,
+  isPushOptionsUnsupportedError,
+} from '../ci-skip'
 import { merge } from '../merge'
 import {
   chooseAccountForRemoteRepository,
@@ -6185,6 +6194,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       const retryAction: RetryAction = {
         type: RetryActionType.Push,
         repository,
+        ciSkip: options?.ciSkip,
       }
 
       // This is most likely not necessary and is only here out of
@@ -6245,7 +6255,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
           ),
           {
             repository,
-            retryAction: { type: RetryActionType.Push, repository },
+            retryAction: {
+              type: RetryActionType.Push,
+              repository,
+              ciSkip: options?.ciSkip,
+            },
           }
         )
       )
@@ -6260,6 +6274,16 @@ export class AppStore extends TypedBaseStore<IAppState> {
     options?: PushOptions
   ): Promise<void> {
     const gitStore = this.gitStoreCache.get(repository)
+
+    const ciSkipStrategy =
+      options?.ciSkip === true
+        ? getCISkipStrategy(remote.url, this.getKnownGitHubHosts(repository))
+        : null
+
+    if (ciSkipStrategy === 'commit-message') {
+      await this.addCISkipToLatestCommit(repository)
+    }
+
     const pushTitle = `Pushing to ${remote.name}`
     const pushWeight = (2.5 / 3.5) * 0.9
     const fetchWeight = (1 / 3.5) * 0.9
@@ -6273,8 +6297,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
     let aborted = false
     const hookFailure =
       options?.onHookFailure ?? this.onHookFailure(() => (aborted = true))
-    try {
-      await pushRepo(
+
+    const pushToRemote = (pushOptions?: ReadonlyArray<string>) =>
+      pushRepo(
         repository,
         remote,
         branch.name,
@@ -6282,6 +6307,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         gitStore.tagsToPush,
         {
           ...options,
+          pushOptions,
           onHookFailure: hookFailure,
         },
         progress => {
@@ -6292,11 +6318,26 @@ export class AppStore extends TypedBaseStore<IAppState> {
           })
         }
       )
+
+    try {
+      await pushToRemote(
+        ciSkipStrategy === 'push-option' ? ['ci.skip'] : undefined
+      )
     } catch (error) {
-      if (!aborted) {
+      if (
+        !aborted &&
+        ciSkipStrategy === 'push-option' &&
+        isPushOptionsUnsupportedError(error)
+      ) {
+        // The server doesn't support push options, fall back to the keyword
+        // in the commit message which GitHub and other CI systems understand.
+        await this.addCISkipToLatestCommit(repository)
+        await pushToRemote(undefined)
+      } else if (!aborted) {
         throw error
+      } else {
+        return
       }
-      return
     }
     if (aborted) {
       return
@@ -6330,6 +6371,69 @@ export class AppStore extends TypedBaseStore<IAppState> {
     })
     await this.refreshBranchProtectionState(repository)
     await this._refreshRepository(repository)
+  }
+
+  /**
+   * The hostnames of GitHub endpoints known to the app. Used to tell GitHub
+   * remotes apart from other providers, since GitHub doesn't support push
+   * options and requires a commit message keyword instead.
+   */
+  private getKnownGitHubHosts(repository: Repository): ReadonlyArray<string> {
+    const hosts = new Array<string>()
+
+    const endpoint = repository.gitHubRepository?.endpoint
+    if (endpoint !== undefined) {
+      const host = getHostnameFromEndpoint(endpoint)
+      if (host !== null) {
+        hosts.push(host)
+      }
+    }
+
+    for (const account of this.accounts) {
+      const host = getHostnameFromEndpoint(account.endpoint)
+      if (host !== null) {
+        hosts.push(host)
+      }
+    }
+
+    return hosts
+  }
+
+  /**
+   * Whether HEAD is already reachable from any remote-tracking branch.
+   */
+  private async isHeadPublished(repository: Repository): Promise<boolean> {
+    const { stdout } = await git(
+      [
+        'for-each-ref',
+        '--contains=HEAD',
+        '--format=%(refname)',
+        'refs/remotes',
+      ],
+      repository.path,
+      'isHeadPublished'
+    )
+
+    return stdout.trim().length > 0
+  }
+
+  /**
+   * Adds a CI skip keyword to the message of the latest commit so that GitHub
+   * and other commit message based CI systems don't run for this push.
+   */
+  private async addCISkipToLatestCommit(repository: Repository): Promise<void> {
+    if (await this.isHeadPublished(repository)) {
+      throw new Error(
+        'The latest commit has already been published. CI can only be skipped for unpushed commits.'
+      )
+    }
+
+    const message = await getLatestCommitMessage(repository)
+    if (hasCISkipKeyword(message)) {
+      return
+    }
+
+    await amendLatestCommitMessage(repository, addCISkipKeyword(message))
   }
 
   private async withIsCommitting(

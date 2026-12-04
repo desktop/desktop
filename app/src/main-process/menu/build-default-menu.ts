@@ -320,6 +320,11 @@ export function buildDefaultMenuTemplate({
         click: emit(pushEventType),
       },
       {
+        id: 'push-with-ci-skip',
+        label: __DARWIN__ ? 'Push with CI Skip' : 'Push with CI S&kip',
+        click: emit('push-with-ci-skip'),
+      },
+      {
         id: 'pull',
         label: __DARWIN__ ? 'Pull' : 'Pu&ll',
         accelerator: 'CmdOrCtrl+Shift+P',
