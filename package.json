@@ -19,7 +19,7 @@
     "test:e2e:unpackaged": "npm run test:e2e:build:unpackaged && npm run test:e2e:run:unpackaged --",
     "test:e2e:build": "npm run test:e2e:build:packaged --",
     "test:e2e:build:packaged": "cross-env DESKTOP_E2E_UPDATES_URL=http://127.0.0.1:51789/update NODE_ENV=production RELEASE_CHANNEL=production DESKTOP_E2E=1 npm run build:prod --",
-    "test:e2e:build:unpackaged": "cross-env DESKTOP_E2E_UPDATES_URL=http://127.0.0.1:51789/update NODE_ENV=production RELEASE_CHANNEL=production DESKTOP_SKIP_PACKAGE=1 npm run build:prod --",
+    "test:e2e:build:unpackaged": "cross-env DESKTOP_E2E_UPDATES_URL=http://127.0.0.1:51789/update NODE_ENV=production RELEASE_CHANNEL=production DESKTOP_E2E=1 DESKTOP_SKIP_PACKAGE=1 npm run build:prod --",
     "test:e2e:run": "npm run test:e2e:run:packaged --",
     "test:e2e:run:packaged": "playwright test --config app/test/e2e/playwright.config.ts",
     "test:e2e:run:unpackaged": "cross-env DESKTOP_E2E_APP_MODE=unpackaged playwright test --config app/test/e2e/playwright.config.ts",
