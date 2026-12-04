@@ -4,16 +4,14 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
-import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createRequire } from 'node:module'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const repoRoot = path.resolve(__dirname, '..', '..', '..', '..')
-const require = createRequire(import.meta.url)
+const daemonScript = path.join(__dirname, 'desktop-daemon.mjs')
 
 const CURRENT_RUN_FILE = path.join(os.tmpdir(), 'desktop-verify-current')
 const SEED_FILE_NAME = 'verify-change.txt'
@@ -71,9 +69,7 @@ function resolveRunId(flags) {
   }
   if (fs.existsSync(CURRENT_RUN_FILE)) {
     const id = fs.readFileSync(CURRENT_RUN_FILE, 'utf8').trim()
-    if (id) {
-      return id
-    }
+    if (id) return id
   }
   fail('No active verification run. Pass --run-id <id> or run `launch` first.')
 }
@@ -96,71 +92,65 @@ function isPidAlive(pid) {
   }
 }
 
-function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer()
-    srv.unref()
-    srv.on('error', reject)
-    srv.listen(0, '127.0.0.1', () => {
-      const addr = srv.address()
-      const port = typeof addr === 'object' && addr ? addr.port : 0
-      srv.close(() => resolve(port))
-    })
-  })
+function listChildPids(pid) {
+  try {
+    const out = execFileSync('pgrep', ['-P', String(pid)], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+    if (!out) return []
+    return out
+      .split(/\s+/)
+      .map(s => Number.parseInt(s, 10))
+      .filter(n => Number.isInteger(n) && n > 0)
+  } catch {
+    return []
+  }
 }
 
-function fetchJson(url) {
-  return new Promise((resolve, reject) => {
-    const req = http.get(url, res => {
-      let body = ''
-      res.on('data', chunk => {
-        body += chunk
-      })
-      res.on('end', () => {
-        try {
-          resolve(JSON.parse(body))
-        } catch (err) {
-          reject(err)
-        }
-      })
-    })
-    req.on('error', reject)
-    req.setTimeout(3000, () => {
-      req.destroy(new Error(`Timed out fetching ${url}`))
-    })
-  })
+function collectPidTree(pid, seen = new Set()) {
+  if (!Number.isInteger(pid) || pid <= 0 || seen.has(pid)) {
+    return []
+  }
+  seen.add(pid)
+  const result = []
+  for (const child of listChildPids(pid)) {
+    result.push(...collectPidTree(child, seen))
+  }
+  result.push(pid)
+  return result
 }
 
-async function waitForCdp(port, timeoutMs = 30000) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
+async function killPidTree(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], {
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+    return
+  }
+  const tree = collectPidTree(pid)
+  for (const p of tree) {
     try {
-      const version = await fetchJson(`http://127.0.0.1:${port}/json/version`)
-      if (version && version.webSocketDebuggerUrl) {
-        return version
-      }
+      process.kill(p, 'SIGTERM')
     } catch {
-      // keep polling
+      // already gone
     }
-    await new Promise(r => setTimeout(r, 250))
   }
-  throw new Error(
-    `CDP endpoint on 127.0.0.1:${port} did not become ready within ${timeoutMs}ms`
-  )
-}
-
-function getElectronBinary() {
-  const electronPkg = require(path.join(repoRoot, 'node_modules', 'electron'))
-  if (typeof electronPkg === 'string' && fs.existsSync(electronPkg)) {
-    return electronPkg
+  const deadline = Date.now() + 5000
+  while (Date.now() < deadline && tree.some(isPidAlive)) {
+    await new Promise(r => setTimeout(r, 200))
   }
-  fail(
-    'Could not resolve Electron binary from node_modules/electron. Run `npm ci` first.'
-  )
-}
-
-function getPlaywright() {
-  return require(path.join(repoRoot, 'node_modules', 'playwright'))
+  for (const p of collectPidTree(pid)) {
+    if (isPidAlive(p)) {
+      try {
+        process.kill(p, 'SIGKILL')
+      } catch {
+        // ignore
+      }
+    }
+  }
 }
 
 function getIsolatedGitEnv(homeDir) {
@@ -182,12 +172,12 @@ function getIsolatedGitEnv(homeDir) {
     XDG_CONFIG_HOME: path.join(homeDir, '.config'),
     SSH_AUTH_SOCK: '',
     GIT_SSH_COMMAND: 'false',
-    DESKTOP_E2E_UPDATES_URL: 'http://127.0.0.1:51789/update',
   }
 }
 
-function initIsolatedHome(homeDir) {
+function initIsolatedHome(homeDir, documentsDir) {
   fs.mkdirSync(homeDir, { recursive: true })
+  fs.mkdirSync(documentsDir, { recursive: true })
   fs.mkdirSync(path.join(homeDir, '.config'), { recursive: true })
   fs.mkdirSync(path.join(homeDir, '.appdata'), { recursive: true })
   fs.mkdirSync(path.join(homeDir, '.localappdata'), { recursive: true })
@@ -222,6 +212,7 @@ const VALID_FIXTURES = new Set([
   'diverged',
   'hook-failing',
   'push-failing',
+  'github-repo',
 ])
 
 function seedRepository(repoDir, env, fixture = 'basic') {
@@ -395,6 +386,37 @@ function seedRepository(repoDir, env, fixture = 'basic') {
     return
   }
 
+  if (fixture === 'github-repo') {
+    const bareDir = `${repoDir}-remote.git`
+    fs.rmSync(bareDir, { recursive: true, force: true })
+    fs.mkdirSync(bareDir, { recursive: true })
+    runGit(['init', '--bare', '-b', 'main'], bareDir)
+    const repoName = path.basename(repoDir)
+    runGit([
+      'remote',
+      'add',
+      'origin',
+      `https://github.com/desktop-qa-user/${repoName}.git`,
+    ])
+    runGit(['config', 'remote.origin.pushurl', bareDir])
+    runGit(['push', '-u', 'origin', 'main'])
+    const mainSha = runGit(['rev-parse', 'HEAD']).stdout.trim()
+    runGit(['update-ref', 'refs/remotes/origin/main', mainSha])
+
+    runGit(['checkout', '-b', 'feature-pr'])
+    fs.writeFileSync(path.join(repoDir, 'feature.ts'), 'export const pr = 1\n')
+    runGit(['add', 'feature.ts'])
+    runGit(['commit', '-m', 'Add PR feature'])
+    runGit(['push', '-u', 'origin', 'feature-pr'])
+    const prSha = runGit(['rev-parse', 'HEAD']).stdout.trim()
+    runGit(['update-ref', 'refs/remotes/origin/feature-pr', prSha])
+    fs.writeFileSync(
+      path.join(repoDir, SEED_FILE_NAME),
+      `${SEED_FILE_CONTENTS}\n`
+    )
+    return
+  }
+
   if (fixture === 'diverged' || fixture === 'push-failing') {
     const remoteDir = `${repoDir}-remote.git`
     fs.rmSync(remoteDir, { recursive: true, force: true })
@@ -434,67 +456,53 @@ function seedRepository(repoDir, env, fixture = 'basic') {
   }
 }
 
-async function connectMainWindow(state, timeoutMs = 30000) {
-  const { chromium } = getPlaywright()
-  const browser = await chromium.connectOverCDP(
-    `http://127.0.0.1:${state.cdpPort}`
-  )
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    const contexts = browser.contexts()
-    for (const ctx of contexts) {
-      for (const page of ctx.pages()) {
-        if (page.url().includes('index.html')) {
-          return { browser, page }
-        }
+function callDaemon(state, action, payload = {}, timeoutMs = 60000) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(payload)
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: state.controlPort,
+        path: `/${action}`,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+          Authorization: `Bearer ${state.controlToken}`,
+        },
+        timeout: timeoutMs,
+      },
+      res => {
+        const chunks = []
+        res.on('data', c => chunks.push(c))
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8')
+          let parsed
+          try {
+            parsed = text ? JSON.parse(text) : {}
+          } catch {
+            reject(new Error(`Invalid JSON from daemon: ${text}`))
+            return
+          }
+          if (res.statusCode && res.statusCode >= 400) {
+            reject(
+              new Error(parsed.error ?? `Daemon returned ${res.statusCode}`)
+            )
+            return
+          }
+          resolve(parsed)
+        })
       }
-    }
-    await new Promise(r => setTimeout(r, 200))
-  }
-  await browser.close()
-  throw new Error(
-    `No Electron main BrowserWindow (index.html) found over CDP within ${timeoutMs}ms.`
-  )
-}
-
-function buildLocator(page, flags) {
-  let loc
-  if (typeof flags.selector === 'string') {
-    loc = page.locator(flags.selector)
-  } else if (typeof flags.role === 'string') {
-    const opts = {}
-    if (typeof flags.name === 'string') {
-      opts.name = flags.name
-    }
-    if (flags.exact === true) {
-      opts.exact = true
-    }
-    loc = page.getByRole(flags.role, opts)
-  } else if (typeof flags.text === 'string') {
-    loc = page.getByText(flags.text)
-  } else {
-    fail(
-      'Provide --selector <css>, --role <role> [--name <name>], or --text <text>.'
     )
-  }
-  return flags.first ? loc.first() : loc
-}
-
-async function dismissMoveToApplications(page, timeoutMs = 1500) {
-  if (process.platform !== 'darwin') {
-    return
-  }
-  const btn = page.locator(
-    'button:has-text("Not Now"), button:has-text("Not now")'
-  )
-  const visible = await btn
-    .waitFor({ state: 'visible', timeout: timeoutMs })
-    .then(() => true)
-    .catch(() => false)
-  if (visible) {
-    await btn.click()
-    await btn.waitFor({ state: 'hidden', timeout: 10000 }).catch(() => {})
-  }
+    req.on('error', reject)
+    req.on('timeout', () => {
+      req.destroy(
+        new Error(`Daemon call '${action}' timed out after ${timeoutMs}ms`)
+      )
+    })
+    req.write(body)
+    req.end()
+  })
 }
 
 async function cmdLaunch(flags) {
@@ -523,8 +531,11 @@ async function cmdLaunch(flags) {
   const runDir = getRunDir(runId)
   const userDataDir = path.join(runDir, 'user-data')
   const homeDir = path.join(runDir, 'home')
+  const documentsDir = path.join(homeDir, 'Documents')
   const repoDir = path.join(runDir, 'repo')
-  const logFile = path.join(runDir, 'electron.log')
+  const logFile = path.join(runDir, 'daemon.log')
+  const configFile = path.join(runDir, 'daemon-config.json')
+  const stateFile = getStateFile(runId)
   const evidenceDir =
     typeof flags['evidence-dir'] === 'string'
       ? path.resolve(flags['evidence-dir'])
@@ -532,740 +543,157 @@ async function cmdLaunch(flags) {
 
   fs.rmSync(runDir, { recursive: true, force: true })
   fs.mkdirSync(userDataDir, { recursive: true })
-  initIsolatedHome(homeDir)
+  initIsolatedHome(homeDir, documentsDir)
   fs.mkdirSync(evidenceDir, { recursive: true })
 
-  const env = getIsolatedGitEnv(homeDir)
-  if (flags['preview-features'] === true) {
-    env.GITHUB_DESKTOP_PREVIEW_FEATURES = '1'
-  }
+  const gitEnv = getIsolatedGitEnv(homeDir)
   const fixture = typeof flags.fixture === 'string' ? flags.fixture : 'basic'
   if (!flags['no-seed']) {
-    seedRepository(repoDir, env, fixture)
+    seedRepository(repoDir, gitEnv, fixture)
   }
 
-  const cdpPort = await getFreePort()
-  const electronBin = getElectronBinary()
-  const args = [
-    entryPoint,
-    `--remote-debugging-port=${cdpPort}`,
-    `--user-data-dir=${userDataDir}`,
-  ]
-  if (!flags['no-seed']) {
-    args.push(`--cli-open=${repoDir}`)
+  let seedAccount = null
+  if (flags['seed-account'] === true) {
+    seedAccount = {
+      login: 'desktop-qa-user',
+      email: 'desktop-qa@example.com',
+      name: 'Desktop QA User',
+      token: 'e2e-mock-oauth-token',
+      plan: 'pro',
+    }
+  } else if (typeof flags['seed-account'] === 'string') {
+    try {
+      const parsed = JSON.parse(flags['seed-account'])
+      seedAccount = {
+        login: parsed.login ?? 'desktop-qa-user',
+        email: parsed.email ?? 'desktop-qa@example.com',
+        name: parsed.name ?? 'Desktop QA User',
+        token: parsed.token ?? 'e2e-mock-oauth-token',
+        ...(parsed.endpoint ? { endpoint: parsed.endpoint } : {}),
+        plan: parsed.plan ?? 'pro',
+      }
+    } catch (e) {
+      fail(`Invalid JSON for --seed-account: ${e.message}`)
+    }
   }
+
+  const addRepoPaths = []
+  if (typeof flags['add-repos'] === 'string') {
+    for (const p of flags['add-repos']
+      .split(',')
+      .map(s => s.trim())
+      .filter(Boolean)) {
+      addRepoPaths.push(path.resolve(p))
+    }
+  }
+  const autoOnboard =
+    flags['auto-onboard'] === true ||
+    addRepoPaths.length > 0 ||
+    seedAccount !== null
+  if (!flags['no-seed'] && autoOnboard && !addRepoPaths.includes(repoDir)) {
+    addRepoPaths.unshift(repoDir)
+  }
+
+  const useMockApi =
+    flags['mock-api'] === true ||
+    seedAccount !== null ||
+    typeof flags['mock-preset'] === 'string' ||
+    flags['mock-copilot'] === true
+  const useMockCopilot =
+    flags['mock-copilot'] === true || typeof flags['copilot-mode'] === 'string'
+
+  const daemonConfig = {
+    runId,
+    entryPoint,
+    buildMtimeMs: fs.statSync(entryPoint).mtimeMs,
+    runDir,
+    userDataDir,
+    homeDir,
+    documentsDir,
+    repoDir: flags['no-seed'] ? null : repoDir,
+    fixture: flags['no-seed'] ? null : fixture,
+    evidenceDir,
+    logFile,
+    stateFile,
+    gitEnv,
+    seedAccount,
+    addRepoPaths,
+    cliOpenRepoPath: !flags['no-seed'] && !autoOnboard ? repoDir : null,
+    useMockApi,
+    useMockCopilot,
+    mockPreset:
+      typeof flags['mock-preset'] === 'string' ? flags['mock-preset'] : null,
+    copilotMode:
+      typeof flags['copilot-mode'] === 'string' ? flags['copilot-mode'] : null,
+    updateBehavior:
+      typeof flags['update-behavior'] === 'string'
+        ? flags['update-behavior']
+        : null,
+    previewFeatures: flags['preview-features'] === true,
+    noEditors: flags['no-editors'] === true,
+    skipAccountRefresh: flags['skip-account-refresh'] === true,
+    notificationsPermission:
+      typeof flags['notifications-permission'] === 'string'
+        ? flags['notifications-permission']
+        : null,
+    recordVideo: flags['record-video'] === true,
+  }
+
+  fs.writeFileSync(configFile, JSON.stringify(daemonConfig, null, 2))
+  fs.writeFileSync(CURRENT_RUN_FILE, runId)
 
   const logFd = fs.openSync(logFile, 'w')
-  const child = spawn(electronBin, args, {
+  const child = spawn(process.execPath, [daemonScript, configFile], {
     cwd: repoRoot,
-    env,
     detached: true,
     stdio: ['ignore', logFd, logFd],
   })
   child.unref()
   fs.closeSync(logFd)
 
-  const state = {
-    runId,
-    pid: child.pid,
-    cdpPort,
-    runDir,
-    userDataDir,
-    homeDir,
-    repoDir: flags['no-seed'] ? null : repoDir,
-    fixture: flags['no-seed'] ? null : fixture,
-    evidenceDir,
-    logFile,
-    buildPath: entryPoint,
-    buildMtimeMs: fs.statSync(entryPoint).mtimeMs,
-    launchedAt: new Date().toISOString(),
-  }
-
-  fs.writeFileSync(getStateFile(runId), JSON.stringify(state, null, 2))
-  fs.writeFileSync(CURRENT_RUN_FILE, runId)
-
-  try {
-    await waitForCdp(cdpPort, 30000)
-    const { browser, page } = await connectMainWindow(state)
-    try {
-      await page.waitForFunction(
-        () =>
-          (document.getElementById('desktop-app-container')?.innerHTML.length ??
-            0) > 100,
-        null,
-        { timeout: 30000 }
-      )
-    } finally {
-      await browser.close()
+  const deadline = Date.now() + 45000
+  while (Date.now() < deadline) {
+    if (fs.existsSync(stateFile)) {
+      const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'))
+      const publicState = { ...state }
+      delete publicState.controlToken
+      process.stdout.write(`${JSON.stringify(publicState, null, 2)}\n`)
+      return
     }
-  } catch (err) {
-    fail(
-      `Electron launched (PID ${child.pid}) but failed readiness check: ${err.message}. Run cleanup --run-id ${runId} and inspect ${logFile}.`
-    )
+    if (!isPidAlive(child.pid)) {
+      const logTail = fs.existsSync(logFile)
+        ? fs.readFileSync(logFile, 'utf8').slice(-1500)
+        : ''
+      fail(`Daemon exited prematurely.\n${logTail}`)
+    }
+    await new Promise(r => setTimeout(r, 200))
   }
 
-  process.stdout.write(`${JSON.stringify(state, null, 2)}\n`)
+  await killPidTree(child.pid)
+  const logTail = fs.existsSync(logFile)
+    ? fs.readFileSync(logFile, 'utf8').slice(-1500)
+    : ''
+  fail(`Timed out waiting for desktop-daemon readiness.\n${logTail}`)
 }
 
 async function cmdDoctor(flags) {
   const state = loadState(flags)
-  const checks = {
-    runId: state.runId,
-    pid: state.pid,
-    pidAlive: isPidAlive(state.pid),
-    cdpPort: state.cdpPort,
-    cdpReachable: false,
-    buildMatches: false,
-    reactMounted: false,
-    appErrorVisible: false,
-    repoExists: state.repoDir ? fs.existsSync(state.repoDir) : true,
-    evidenceDir: state.evidenceDir,
-    title: null,
-  }
-
-  if (fs.existsSync(state.buildPath)) {
-    checks.buildMatches =
-      fs.statSync(state.buildPath).mtimeMs === state.buildMtimeMs
-  }
-
-  if (checks.pidAlive) {
-    try {
-      const version = await fetchJson(
-        `http://127.0.0.1:${state.cdpPort}/json/version`
-      )
-      checks.cdpReachable = Boolean(version?.webSocketDebuggerUrl)
-      checks.browserVersion = version?.Browser ?? null
-    } catch {
-      checks.cdpReachable = false
+  if (!isPidAlive(state.daemonPid)) {
+    const result = {
+      runId: state.runId,
+      pid: state.pid,
+      daemonPid: state.daemonPid,
+      pidAlive: isPidAlive(state.pid),
+      daemonAlive: false,
+      healthy: false,
     }
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+    process.exit(1)
   }
-
-  if (checks.cdpReachable) {
-    const { browser, page } = await connectMainWindow(state)
-    try {
-      checks.title = await page.title()
-      checks.reactMounted = await page.evaluate(
-        () =>
-          (document.getElementById('desktop-app-container')?.innerHTML.length ??
-            0) > 100
-      )
-      checks.appErrorVisible = await page
-        .locator('dialog#app-error')
-        .isVisible()
-        .catch(() => false)
-    } finally {
-      await browser.close()
-    }
-  }
-
-  const healthy =
-    checks.pidAlive &&
-    checks.cdpReachable &&
-    checks.buildMatches &&
-    checks.reactMounted &&
-    !checks.appErrorVisible &&
-    checks.repoExists
-
-  checks.healthy = healthy
+  const checks = await callDaemon(state, 'doctor', {})
   process.stdout.write(`${JSON.stringify(checks, null, 2)}\n`)
-  if (!healthy) {
+  if (!checks.healthy) {
     process.exit(1)
-  }
-}
-
-async function cmdCompleteWelcome(flags) {
-  const state = loadState(flags)
-  const name =
-    typeof flags.name === 'string' ? flags.name : 'GitHub Desktop Verify'
-  const email =
-    typeof flags.email === 'string' ? flags.email : 'desktop-verify@example.com'
-
-  const { browser, page } = await connectMainWindow(state)
-  try {
-    const skipButton = page.locator('a.skip-button')
-    if (await skipButton.isVisible({ timeout: 5000 }).catch(() => false)) {
-      await skipButton.click()
-      const nameInput = page.locator('input[placeholder="Your Name"]')
-      await nameInput.waitFor({ state: 'visible', timeout: 15000 })
-      if ((await nameInput.inputValue()) === '') {
-        await nameInput.fill(name)
-      }
-      const emailInput = page.locator(
-        'input[placeholder="your-email@example.com"]'
-      )
-      if ((await emailInput.inputValue()) === '') {
-        await emailInput.fill(email)
-      }
-      await page.locator('button:has-text("Finish")').click()
-      await page.waitForSelector('#welcome', {
-        state: 'hidden',
-        timeout: 15000,
-      })
-    }
-
-    await dismissMoveToApplications(page)
-
-    if (state.repoDir) {
-      const repoReady =
-        state.fixture === 'basic' || !state.fixture
-          ? page
-              .locator(`//*[contains(normalize-space(), "${SEED_FILE_NAME}")]`)
-              .first()
-          : page.locator('#changes-tab').first()
-      const addDialog = page.locator('dialog#add-existing-repository')
-      const addButton = page
-        .locator(
-          '//*[contains(normalize-space(), "Add an Existing Repository from your Local Drive") or contains(normalize-space(), "Add an Existing Repository from your local drive")]'
-        )
-        .first()
-
-      await Promise.race([
-        repoReady.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {}),
-        addDialog.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {}),
-        addButton.waitFor({ state: 'visible', timeout: 10000 }).catch(() => {}),
-      ])
-
-      if (!(await repoReady.isVisible().catch(() => false))) {
-        if (!(await addDialog.isVisible().catch(() => false))) {
-          await addButton.click()
-        }
-        await addDialog.waitFor({ state: 'visible', timeout: 10000 })
-        const pathInput = addDialog.locator(
-          'input[placeholder="repository path"]'
-        )
-        await pathInput.waitFor({ state: 'visible', timeout: 10000 })
-        if ((await pathInput.inputValue()) !== state.repoDir) {
-          await pathInput.fill(state.repoDir)
-        }
-        await addDialog
-          .locator(
-            'button:has-text("Add Repository"), button:has-text("Add repository")'
-          )
-          .click()
-        await repoReady.waitFor({ state: 'visible', timeout: 15000 })
-      }
-    }
-
-    await dismissMoveToApplications(page, 2500)
-
-    process.stdout.write(
-      `${JSON.stringify({ ok: true, repoDir: state.repoDir })}\n`
-    )
-  } finally {
-    await browser.close()
-  }
-}
-
-async function cmdClick(flags) {
-  const state = loadState(flags)
-  const timeout = Number(flags.timeout ?? 15000)
-  const { browser, page } = await connectMainWindow(state)
-  try {
-    await dismissMoveToApplications(page, 300)
-    const loc = buildLocator(page, flags)
-    // Visually hidden inputs (e.g. .sr-only SideBySideDiffRow line/hunk checkboxes)
-    // are covered by their visible <label for="..."> element; route clicks to that label.
-    const labelProxySelector = await loc
-      .first()
-      .evaluate(el => {
-        if (!(el instanceof HTMLInputElement)) return null
-        const rect = el.getBoundingClientRect()
-        const isHidden =
-          el.classList.contains('sr-only') ||
-          rect.width <= 2 ||
-          rect.height <= 2 ||
-          window.getComputedStyle(el).clip === 'rect(0px, 0px, 0px, 0px)'
-        if (!isHidden) return null
-        const id = el.getAttribute('id')
-        const label =
-          (id
-            ? document.querySelector(`label[for="${CSS.escape(id)}"]`)
-            : null) ?? el.closest('label')
-        if (!label) return null
-        const lRect = label.getBoundingClientRect()
-        if (lRect.width <= 0 || lRect.height <= 0) return null
-        const marker = `dv-label-${Date.now()}`
-        label.setAttribute('data-dv-label-proxy', marker)
-        return `[data-dv-label-proxy="${marker}"]`
-      })
-      .catch(() => null)
-
-    if (labelProxySelector) {
-      await page.locator(labelProxySelector).first().click({ timeout })
-    } else {
-      await loc.waitFor({ state: 'visible', timeout })
-      await loc.click({ timeout })
-    }
-    process.stdout.write(`${JSON.stringify({ ok: true })}\n`)
-  } finally {
-    await browser.close()
-  }
-}
-
-async function cmdFill(flags) {
-  if (typeof flags.value !== 'string') {
-    fail('Provide --value <text>.')
-  }
-  const state = loadState(flags)
-  const timeout = Number(flags.timeout ?? 15000)
-  const { browser, page } = await connectMainWindow(state)
-  try {
-    const loc = buildLocator(page, flags)
-    await loc.waitFor({ state: 'visible', timeout })
-    const reactFill = async () => {
-      await loc.evaluate((el, value) => {
-        const proto =
-          el instanceof HTMLTextAreaElement
-            ? HTMLTextAreaElement.prototype
-            : HTMLInputElement.prototype
-        Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(el, value)
-        el.dispatchEvent(new Event('input', { bubbles: true }))
-        el.dispatchEvent(new Event('change', { bubbles: true }))
-      }, flags.value)
-    }
-    if (flags.react === true) {
-      await reactFill()
-    } else {
-      await loc.fill(flags.value, { timeout })
-      const actual = await loc.inputValue({ timeout: 2000 }).catch(() => null)
-      if (actual !== null && actual !== flags.value) {
-        await reactFill()
-      }
-    }
-    process.stdout.write(`${JSON.stringify({ ok: true })}\n`)
-  } finally {
-    await browser.close()
-  }
-}
-
-async function cmdPress(flags) {
-  if (typeof flags.key !== 'string') {
-    fail('Provide --key <key>.')
-  }
-  const state = loadState(flags)
-  const { browser, page } = await connectMainWindow(state)
-  try {
-    await page.bringToFront().catch(() => {})
-    await page.keyboard.press(flags.key)
-    process.stdout.write(`${JSON.stringify({ ok: true })}\n`)
-  } finally {
-    await browser.close()
-  }
-}
-
-async function cmdHover(flags) {
-  const state = loadState(flags)
-  const timeout = Number(flags.timeout ?? 15000)
-  const { browser, page } = await connectMainWindow(state)
-  try {
-    const loc = buildLocator(page, flags)
-    await loc.waitFor({ state: 'attached', timeout })
-    await loc.hover({ force: flags.force === true, timeout })
-    process.stdout.write(`${JSON.stringify({ ok: true })}\n`)
-  } finally {
-    await browser.close()
-  }
-}
-
-async function cmdSelect(flags) {
-  if (typeof flags.option !== 'string') {
-    fail('Provide --option <label-or-value>.')
-  }
-  const state = loadState(flags)
-  const timeout = Number(flags.timeout ?? 15000)
-  const { browser, page } = await connectMainWindow(state)
-  try {
-    const loc = buildLocator(page, flags)
-    await loc.waitFor({ state: 'visible', timeout })
-    let selected
-    try {
-      selected = await loc.selectOption(
-        { label: flags.option },
-        { timeout: 5000 }
-      )
-    } catch {
-      try {
-        selected = await loc.selectOption(
-          { value: flags.option },
-          { timeout: 5000 }
-        )
-      } catch {
-        const matchedValue = await loc.evaluate((el, query) => {
-          const norm = s =>
-            s
-              .toLowerCase()
-              .replace(/\u2026/g, '...')
-              .trim()
-          const target = norm(query)
-          for (const opt of Array.from(el.options || [])) {
-            const l = norm(opt.label || opt.textContent || '')
-            const v = norm(opt.value)
-            if (
-              l === target ||
-              v === target ||
-              l.includes(target) ||
-              v.includes(target)
-            ) {
-              return opt.value
-            }
-          }
-          return null
-        }, flags.option)
-        if (matchedValue === null) {
-          fail(`No option matching "${flags.option}" found.`)
-        }
-        selected = await loc.selectOption(
-          { value: matchedValue },
-          { timeout: 5000 }
-        )
-      }
-    }
-    process.stdout.write(`${JSON.stringify({ ok: true, selected })}\n`)
-  } finally {
-    await browser.close()
-  }
-}
-
-async function cmdDrag(flags) {
-  if (typeof flags['from-selector'] !== 'string') {
-    fail('Provide --from-selector <css>.')
-  }
-  if (
-    typeof flags['to-selector'] !== 'string' &&
-    typeof flags['to-text'] !== 'string'
-  ) {
-    fail('Provide --to-selector <css> or --to-text <text>.')
-  }
-  const state = loadState(flags)
-  const timeout = Number(flags.timeout ?? 15000)
-  const position =
-    flags.position === 'top' || flags.position === 'bottom'
-      ? flags.position
-      : 'center'
-  const { browser, page } = await connectMainWindow(state)
-  try {
-    const fromLoc = page.locator(flags['from-selector']).first()
-    await fromLoc.waitFor({ state: 'visible', timeout })
-    const fromBox = await fromLoc.boundingBox({ timeout })
-    if (!fromBox) {
-      fail(`Source element "${flags['from-selector']}" has no bounding box.`)
-    }
-    const startX = fromBox.x + fromBox.width / 2
-    const startY = fromBox.y + fromBox.height / 2
-
-    // Match Desktop's Draggable (100ms hold + stepped pointer movement past threshold)
-    await page.mouse.move(startX, startY)
-    await page.mouse.down()
-    await new Promise(r => setTimeout(r, 120))
-    await page.mouse.move(startX + 10, startY + 10, { steps: 3 })
-    await new Promise(r => setTimeout(r, 60))
-
-    if (typeof flags['hover-selector'] === 'string') {
-      const hoverLoc = page.locator(flags['hover-selector']).first()
-      const hoverBox = await hoverLoc
-        .boundingBox({ timeout: 5000 })
-        .catch(() => null)
-      if (hoverBox) {
-        await page.mouse.move(
-          hoverBox.x + hoverBox.width / 2,
-          hoverBox.y + hoverBox.height / 2,
-          { steps: 12 }
-        )
-        await new Promise(r => setTimeout(r, 450))
-      }
-    }
-
-    const toLoc =
-      typeof flags['to-selector'] === 'string'
-        ? page.locator(flags['to-selector']).first()
-        : page
-            .locator('[role="option"], [role="listitem"], .branches-list-item')
-            .filter({ hasText: flags['to-text'] })
-            .first()
-    await toLoc.waitFor({ state: 'visible', timeout })
-    const toBox = await toLoc.boundingBox({ timeout })
-    if (!toBox) {
-      await page.mouse.up()
-      fail('Drag target has no bounding box.')
-    }
-    const endX = toBox.x + toBox.width / 2
-    const endY =
-      position === 'top'
-        ? toBox.y + 2
-        : position === 'bottom'
-        ? toBox.y + Math.max(2, toBox.height - 2)
-        : toBox.y + toBox.height / 2
-
-    await page.mouse.move(endX, endY, { steps: 16 })
-    await new Promise(r => setTimeout(r, 150))
-    await page.mouse.up()
-    process.stdout.write(`${JSON.stringify({ ok: true })}\n`)
-  } finally {
-    await browser.close()
-  }
-}
-
-async function triggerFocusRefresh(state) {
-  if (!isPidAlive(state.pid)) {
-    return false
-  }
-  const { browser, page } = await connectMainWindow(state, 5000)
-  try {
-    await page.evaluate(() => {
-      require('electron').ipcRenderer.emit('focus', {})
-    })
-    return true
-  } finally {
-    await browser.close()
-  }
-}
-
-async function cmdRefresh(flags) {
-  const state = loadState(flags)
-  const refreshed = await triggerFocusRefresh(state)
-  process.stdout.write(`${JSON.stringify({ ok: refreshed })}\n`)
-  if (!refreshed) {
-    process.exit(1)
-  }
-}
-
-async function cmdMessages(flags) {
-  const state = loadState(flags)
-  const { browser, page } = await connectMainWindow(state)
-  try {
-    const messages = await page.evaluate(() => {
-      const isVisible = el => {
-        const style = window.getComputedStyle(el)
-        if (
-          style.display === 'none' ||
-          style.visibility === 'hidden' ||
-          Number.parseFloat(style.opacity || '1') === 0
-        ) {
-          return false
-        }
-        const rect = el.getBoundingClientRect()
-        return rect.width > 0 && rect.height > 0
-      }
-
-      const selectors = [
-        '.input-error',
-        '.input-description-error',
-        '.input-description-warning',
-        '.form-error',
-        '.dialog-error',
-        '.warning-helper-text',
-        '.diff-contents-warning',
-        '.submodule-diff .item .content',
-        '.commit-warning-component',
-        '.assisted-commit-error',
-        '#undo-commit .commit-info',
-        '.changes-interstitial h1',
-        'dialog[open] .dialog-content',
-        '[role="alert"]',
-        '[role="status"]',
-      ].join(',')
-
-      const out = []
-      const seen = new Set()
-      const push = text => {
-        const normalized = String(text || '')
-          .replace(/\s+/g, ' ')
-          .trim()
-          .slice(0, 300)
-        if (normalized && !seen.has(normalized)) {
-          seen.add(normalized)
-          out.push(normalized)
-        }
-      }
-
-      for (const el of Array.from(document.querySelectorAll(selectors))) {
-        if (!isVisible(el)) continue
-        const raw =
-          el.innerText && el.innerText.trim().length > 0
-            ? el.innerText
-            : el.textContent
-        push(raw)
-      }
-
-      for (const svg of Array.from(
-        document.querySelectorAll('.header svg.status[aria-label]')
-      )) {
-        if (!isVisible(svg)) continue
-        push(`Diff header status: ${svg.getAttribute('aria-label')}`)
-      }
-
-      for (const iframe of Array.from(
-        document.querySelectorAll(
-          '.comment-bubble iframe, .sandboxed-markdown-component'
-        )
-      )) {
-        if (!isVisible(iframe)) continue
-        let bodyText = ''
-        try {
-          if (iframe.contentDocument?.body) {
-            bodyText =
-              iframe.contentDocument.body.innerText ??
-              iframe.contentDocument.body.textContent ??
-              ''
-          }
-        } catch {
-          // sandboxed iframe without allow-same-origin
-        }
-        if (!bodyText) {
-          const srcdoc = iframe.getAttribute('srcdoc') ?? ''
-          bodyText = srcdoc
-            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-            .replace(/<[^>]+>/g, ' ')
-        }
-        push(bodyText)
-      }
-
-      return out
-    })
-    process.stdout.write(`${JSON.stringify({ ok: true, messages }, null, 2)}\n`)
-  } finally {
-    await browser.close()
-  }
-}
-
-async function cmdWait(flags) {
-  const state = loadState(flags)
-  const timeout = Number(flags.timeout ?? 15000)
-  const waitState = typeof flags.state === 'string' ? flags.state : 'visible'
-  const { browser, page } = await connectMainWindow(state)
-  try {
-    const loc = buildLocator(page, flags)
-    await loc.waitFor({ state: waitState, timeout })
-    if (typeof flags.contains === 'string') {
-      const deadline = Date.now() + timeout
-      while (Date.now() < deadline) {
-        const text = (await loc.textContent()) ?? ''
-        if (text.includes(flags.contains)) {
-          process.stdout.write(`${JSON.stringify({ ok: true })}\n`)
-          return
-        }
-        await new Promise(r => setTimeout(r, 200))
-      }
-      fail(`Element did not contain "${flags.contains}" within ${timeout}ms.`)
-    }
-    process.stdout.write(`${JSON.stringify({ ok: true })}\n`)
-  } finally {
-    await browser.close()
-  }
-}
-
-async function cmdMenu(flags, positional) {
-  const eventName = positional[0]
-  if (!eventName) {
-    fail('Provide a menu event name, e.g. `menu show-about`.')
-  }
-  const state = loadState(flags)
-  const { browser, page } = await connectMainWindow(state)
-  try {
-    await page.evaluate(ev => {
-      require('electron').ipcRenderer.emit('menu-event', {}, ev)
-    }, eventName)
-    process.stdout.write(`${JSON.stringify({ ok: true, event: eventName })}\n`)
-  } finally {
-    await browser.close()
-  }
-}
-
-async function cmdSnapshot(flags) {
-  const state = loadState(flags)
-  const outPath =
-    typeof flags.path === 'string'
-      ? path.resolve(flags.path)
-      : path.join(state.evidenceDir, `snapshot-${Date.now()}.aria.txt`)
-  const { browser, page } = await connectMainWindow(state)
-  try {
-    const aria = await page.locator('#desktop-app-container').ariaSnapshot()
-    fs.mkdirSync(path.dirname(outPath), { recursive: true })
-    fs.writeFileSync(outPath, `${aria}\n`)
-    process.stdout.write(`${JSON.stringify({ ok: true, path: outPath })}\n`)
-  } finally {
-    await browser.close()
-  }
-}
-
-async function cmdScreenshot(flags) {
-  const state = loadState(flags)
-  const outPath =
-    typeof flags.path === 'string'
-      ? path.resolve(flags.path)
-      : path.join(state.evidenceDir, `screenshot-${Date.now()}.png`)
-  const { browser, page } = await connectMainWindow(state)
-  try {
-    fs.mkdirSync(path.dirname(outPath), { recursive: true })
-    await page.screenshot({ path: outPath })
-    process.stdout.write(`${JSON.stringify({ ok: true, path: outPath })}\n`)
-  } finally {
-    await browser.close()
-  }
-}
-
-async function cmdRecord(flags) {
-  const state = loadState(flags)
-  const durationMs = Number(flags['duration-ms'] ?? 3000)
-  const fps = Number(flags.fps ?? 4)
-  if (!Number.isFinite(durationMs) || durationMs <= 0) {
-    fail('--duration-ms must be a positive number.')
-  }
-  if (!Number.isFinite(fps) || fps <= 0) {
-    fail('--fps must be a positive number.')
-  }
-  const outPath =
-    typeof flags.path === 'string'
-      ? path.resolve(flags.path)
-      : path.join(state.evidenceDir, `recording-${Date.now()}.mp4`)
-  const framesDir = path.join(state.runDir, `record-frames-${Date.now()}`)
-  fs.mkdirSync(framesDir, { recursive: true })
-  fs.mkdirSync(path.dirname(outPath), { recursive: true })
-
-  const { browser, page } = await connectMainWindow(state)
-  try {
-    const intervalMs = Math.round(1000 / fps)
-    const frameCount = Math.max(1, Math.round(durationMs / intervalMs))
-    for (let i = 0; i < frameCount; i++) {
-      const framePath = path.join(
-        framesDir,
-        `frame-${String(i).padStart(4, '0')}.png`
-      )
-      await page.screenshot({ path: framePath })
-      if (i + 1 < frameCount) {
-        await new Promise(r => setTimeout(r, intervalMs))
-      }
-    }
-    execFileSync(
-      'ffmpeg',
-      [
-        '-y',
-        '-framerate',
-        String(fps),
-        '-i',
-        path.join(framesDir, 'frame-%04d.png'),
-        '-c:v',
-        'libx264',
-        '-pix_fmt',
-        'yuv420p',
-        '-vf',
-        'pad=ceil(iw/2)*2:ceil(ih/2)*2',
-        outPath,
-      ],
-      { stdio: 'pipe' }
-    )
-    process.stdout.write(
-      `${JSON.stringify({
-        ok: true,
-        path: outPath,
-        frames: frameCount,
-        fps,
-      })}\n`
-    )
-  } finally {
-    await browser.close()
-    fs.rmSync(framesDir, { recursive: true, force: true })
   }
 }
 
@@ -1283,86 +711,32 @@ async function cmdGit(flags, positional) {
     })
     process.stdout.write(output)
     if (flags.refresh === true) {
-      await triggerFocusRefresh(state).catch(() => {})
+      await callDaemon(state, 'refresh', {}).catch(() => {})
     }
   } catch (err) {
-    if (err.stdout) {
-      process.stdout.write(err.stdout)
-    }
-    if (err.stderr) {
-      process.stderr.write(err.stderr)
-    }
+    if (err.stdout) process.stdout.write(err.stdout)
+    if (err.stderr) process.stderr.write(err.stderr)
     process.exit(typeof err.status === 'number' ? err.status : 1)
-  }
-}
-
-function listChildPids(pid) {
-  try {
-    const out = execFileSync('pgrep', ['-P', String(pid)], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim()
-    if (!out) return []
-    return out
-      .split(/\s+/)
-      .map(s => Number.parseInt(s, 10))
-      .filter(n => Number.isInteger(n) && n > 0)
-  } catch {
-    return []
-  }
-}
-
-function collectPidTree(pid, seen = new Set()) {
-  if (!Number.isInteger(pid) || pid <= 0 || seen.has(pid)) {
-    return []
-  }
-  seen.add(pid)
-  const children = listChildPids(pid)
-  const result = []
-  for (const child of children) {
-    result.push(...collectPidTree(child, seen))
-  }
-  result.push(pid)
-  return result
-}
-
-async function killPidTree(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) {
-    return
-  }
-  if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], {
-      stdio: 'ignore',
-      windowsHide: true,
-    })
-    return
-  }
-  const tree = collectPidTree(pid)
-  for (const p of tree) {
-    try {
-      process.kill(p, 'SIGTERM')
-    } catch {
-      // already gone
-    }
-  }
-  const deadline = Date.now() + 5000
-  while (Date.now() < deadline && tree.some(isPidAlive)) {
-    await new Promise(r => setTimeout(r, 200))
-  }
-  for (const p of collectPidTree(pid)) {
-    if (isPidAlive(p)) {
-      try {
-        process.kill(p, 'SIGKILL')
-      } catch {
-        // ignore
-      }
-    }
   }
 }
 
 async function cmdCleanup(flags) {
   const state = loadState(flags)
+  let videoPath = null
+  if (isPidAlive(state.daemonPid)) {
+    try {
+      const res = await callDaemon(state, 'shutdown', {}, 15000)
+      videoPath = res.videoPath ?? null
+    } catch {
+      // fall through to PID-tree kill
+    }
+    const deadline = Date.now() + 5000
+    while (Date.now() < deadline && isPidAlive(state.daemonPid)) {
+      await new Promise(r => setTimeout(r, 150))
+    }
+  }
   await killPidTree(state.pid)
+  await killPidTree(state.daemonPid)
 
   fs.rmSync(state.runDir, { recursive: true, force: true })
 
@@ -1379,8 +753,10 @@ async function cmdCleanup(flags) {
         ok: true,
         runId: state.runId,
         killedPid: state.pid,
+        killedDaemonPid: state.daemonPid,
         removedRunDir: state.runDir,
         preservedEvidenceDir: state.evidenceDir,
+        ...(videoPath ? { videoPath } : {}),
       },
       null,
       2
@@ -1397,16 +773,29 @@ async function main() {
         '',
         'Commands:',
         '  launch [--run-id <id>] [--evidence-dir <dir>] [--no-seed] [--fixture <name>] [--preview-features]',
+        '         [--auto-onboard] [--add-repos <p1,p2>] [--seed-account [json]]',
+        '         [--mock-api] [--mock-copilot] [--mock-preset <p>] [--copilot-mode <m>] [--update-behavior <b>]',
+        '         [--no-editors] [--skip-account-refresh] [--notifications-permission <p>] [--record-video]',
         '  doctor [--run-id <id>]',
         '  complete-welcome [--run-id <id>] [--name <name>] [--email <email>]',
-        '  click [--run-id <id>] (--selector <css> | --role <role> [--name <name>] | --text <text>) [--first]',
+        '  click [--run-id <id>] (--selector <css> | --role <role> [--name <name>] | --text <text>) [--first] [--button left|right|middle] [--click-count <n>] [--modifiers <m1,m2>]',
         '  fill [--run-id <id>] (--selector <css> | --role <role> [--name <name>]) --value <text> [--react]',
         '  press [--run-id <id>] --key <key>',
         '  hover [--run-id <id>] (--selector <css> | --role <role> [--name <name>] | --text <text>) [--first] [--force]',
         '  select [--run-id <id>] (--selector <css> | --role <role> [--name <name>]) --option <label-or-value>',
         '  drag [--run-id <id>] --from-selector <css> (--to-selector <css> | --to-text <text>) [--hover-selector <css>] [--position top|center|bottom]',
-        '  wait [--run-id <id>] (--selector <css> | --role <role> [--name <name>]) [--state visible|hidden] [--contains <text>]',
+        '  wait [--run-id <id>] (--selector <css> | --role <role> [--name <name>]) [--state visible|hidden] [--contains <text>] [--first]',
         '  menu [--run-id <id>] <menu-event>',
+        '  menu-path [--run-id <id>] <Menu> <Item...>',
+        '  context-menu-click [--run-id <id>] <Item...>',
+        '  context-menu-close [--run-id <id>]',
+        '  oauth-callback [--run-id <id>] [--url <url>]',
+        '  trigger-notification [--run-id <id>] --json <userInfoJson> [--permission <granted|denied|default>]',
+        '  git-delay [--run-id <id>] --operation <op> --delay-ms <ms> [--skip-calls <n>]',
+        '  no-editors [--run-id <id>] --enabled <true|false>',
+        '  mock-server [--run-id <id>] --service <github-api|update> [--preset <p>] [--copilot-mode <m>] [--behavior <b>] [--method <M> --route-path <P> --status <S> --body <json> --delay-ms <ms>]',
+        '  clipboard [--run-id <id>]',
+        '  logs [--run-id <id>] [--since-ms <ms>]',
         '  refresh [--run-id <id>]',
         '  messages [--run-id <id>]',
         '  snapshot [--run-id <id>] [--path <file>]',
@@ -1431,54 +820,83 @@ async function main() {
     case 'doctor':
       await cmdDoctor(flags)
       break
-    case 'complete-welcome':
-      await cmdCompleteWelcome(flags)
-      break
-    case 'click':
-      await cmdClick(flags)
-      break
-    case 'fill':
-      await cmdFill(flags)
-      break
-    case 'press':
-      await cmdPress(flags)
-      break
-    case 'hover':
-      await cmdHover(flags)
-      break
-    case 'select':
-      await cmdSelect(flags)
-      break
-    case 'drag':
-      await cmdDrag(flags)
-      break
-    case 'wait':
-      await cmdWait(flags)
-      break
-    case 'menu':
-      await cmdMenu(flags, positional)
-      break
-    case 'refresh':
-      await cmdRefresh(flags)
-      break
-    case 'messages':
-      await cmdMessages(flags)
-      break
-    case 'snapshot':
-      await cmdSnapshot(flags)
-      break
-    case 'screenshot':
-      await cmdScreenshot(flags)
-      break
-    case 'record':
-      await cmdRecord(flags)
-      break
     case 'git':
       await cmdGit(flags, positional)
       break
     case 'cleanup':
       await cmdCleanup(flags)
       break
+    case 'menu': {
+      const eventName = positional[0]
+      if (!eventName) fail('Provide a menu event name, e.g. `menu show-about`.')
+      const res = await callDaemon(loadState(flags), 'menu', {
+        event: eventName,
+      })
+      process.stdout.write(`${JSON.stringify(res)}\n`)
+      break
+    }
+    case 'menu-path': {
+      if (positional.length === 0)
+        fail('Provide menu labels, e.g. `menu-path "File" "New Repository"`.')
+      const res = await callDaemon(loadState(flags), 'menu-path', {
+        path: positional,
+      })
+      process.stdout.write(`${JSON.stringify(res)}\n`)
+      break
+    }
+    case 'context-menu-click': {
+      if (positional.length === 0)
+        fail(
+          'Provide context menu item labels, e.g. `context-menu-click "Copy SHA"`.'
+        )
+      const res = await callDaemon(loadState(flags), 'context-menu-click', {
+        path: positional,
+      })
+      process.stdout.write(`${JSON.stringify(res)}\n`)
+      break
+    }
+    case 'context-menu-close': {
+      const res = await callDaemon(loadState(flags), 'context-menu-close', {})
+      process.stdout.write(`${JSON.stringify(res)}\n`)
+      break
+    }
+    case 'trigger-notification': {
+      if (typeof flags.json !== 'string') fail('Provide --json <userInfoJson>.')
+      const userInfo = JSON.parse(flags.json)
+      const res = await callDaemon(loadState(flags), 'trigger-notification', {
+        userInfo,
+        ...(typeof flags.permission === 'string'
+          ? { permission: flags.permission }
+          : {}),
+        ...(typeof flags.id === 'string' ? { id: flags.id } : {}),
+      })
+      process.stdout.write(`${JSON.stringify(res)}\n`)
+      break
+    }
+    case 'complete-welcome':
+    case 'click':
+    case 'fill':
+    case 'press':
+    case 'hover':
+    case 'select':
+    case 'drag':
+    case 'wait':
+    case 'oauth-callback':
+    case 'git-delay':
+    case 'no-editors':
+    case 'mock-server':
+    case 'clipboard':
+    case 'logs':
+    case 'refresh':
+    case 'messages':
+    case 'snapshot':
+    case 'screenshot':
+    case 'record': {
+      const timeoutMs = command === 'record' ? 120000 : 60000
+      const res = await callDaemon(loadState(flags), command, flags, timeoutMs)
+      process.stdout.write(`${JSON.stringify(res, null, 2)}\n`)
+      break
+    }
     default:
       fail(`Unknown command: ${command}`)
   }
