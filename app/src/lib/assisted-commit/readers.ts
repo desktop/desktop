@@ -9,7 +9,6 @@ import { getWorkingDirectoryDiff, IStatusResult } from '../git'
 import { AssistedCommitError } from '../git/assisted-commit'
 import {
   getAssistedCommitProtectedPaths,
-  hasActiveAssistedCommitProtection,
   isRepositoryGitPaused,
   protectAssistedCommitResources,
   withRepositoryGitErrorPropagation,
@@ -402,9 +401,7 @@ export class AssistedCommitReaders {
     if (status === null) {
       return null
     }
-    if (assistedRun !== undefined || hasActiveAssistedCommitProtection()) {
-      await getAssistedCommitProtectedPaths(repository.path)
-    }
+    await getAssistedCommitProtectedPaths(repository.path)
     try {
       await this.selections.verifyRestored(repository)
     } catch (error) {
