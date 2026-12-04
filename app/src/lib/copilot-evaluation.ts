@@ -177,25 +177,34 @@ function fixtureContent(
     return JSON.stringify({
       result: {
         commits: response.groups.map(group => {
-          const partialChanges = (group.partialPaths ?? []).flatMap(partial =>
-            analysis.changes
-              .filter(change => change.path === partial.path)
-              .map(change => ({
-                changeId: change.id,
-                lineRanges: partial.lineRanges.map(range => ({
-                  from: range.start,
-                  to: range.end,
-                })),
-              }))
-          )
+          const partialChanges = (group.partialPaths ?? []).flatMap(partial => {
+            const matching = analysis.changes.filter(
+              change => change.path === partial.path
+            )
+            const targets =
+              partial.hunkIndex === undefined
+                ? matching
+                : matching[partial.hunkIndex] !== undefined
+                ? [matching[partial.hunkIndex]]
+                : []
+            return targets.map(change => ({
+              changeId: change.id,
+              lineRanges: partial.lineRanges.map(range => ({
+                from: range.start,
+                to: range.end,
+              })),
+            }))
+          })
+          const partialIds = new Set(partialChanges.map(p => p.changeId))
           const changeIds =
             group.paths === undefined && partialChanges.length > 0
               ? []
               : analysis.changes
                   .filter(
                     change =>
-                      group.paths === undefined ||
-                      group.paths.includes(change.path)
+                      !partialIds.has(change.id) &&
+                      (group.paths === undefined ||
+                        group.paths.includes(change.path))
                   )
                   .map(change => change.id)
           return {

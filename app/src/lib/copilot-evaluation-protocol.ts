@@ -68,6 +68,8 @@ export type EvaluationFixtureResponse =
         readonly paths?: ReadonlyArray<string>
         readonly partialPaths?: ReadonlyArray<{
           readonly path: string
+          /** Optional 0-based hunk index within changes for `path`. */
+          readonly hunkIndex?: number
           readonly lineRanges: ReadonlyArray<{
             readonly start: number
             readonly end: number
