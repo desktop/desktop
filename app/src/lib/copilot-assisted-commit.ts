@@ -495,7 +495,7 @@ When to split into multiple commits:
 - Check every proposed commit title: if a commit title lists multiple distinct features, tools, or modules (for example, "Add A, B, and C" or "Add X and Y") whose units are separable, split them into one focused commit per independent feature or module instead of combining them.
 - Do not merge distinct features or tools merely because they live in the same app/folder or share a broad theme, category, or storage mechanism (for example, independent converter and stopwatch features in the same folder must stay in separate commits; keep each feature's own implementation, UI and tests together when the units permit).
 - A shared README, docs or monolithic UI/style unit can cover multiple features: assign it exactly once, keeping only the necessarily linked changes together.
-- When multiple independent feature or module units are accompanied by shared entry-point, page/layout, stylesheet, and shared documentation (such as a shared README) units that wire or document all of them together, commit each independent feature or module FIRST in its own focused commit, then group those shared entry-point, styling, and documentation units together into ONE final integration commit after the modules they reference or document.
+- When multiple independent feature or module units are accompanied by shared entry-point, page/layout, stylesheet, and shared documentation (such as a shared README) units that wire or document all of them together, commit each independent feature or module FIRST in its own focused commit, then group those shared entry-point, styling, and documentation units together into ONE final integration commit after the modules they reference or document. Do not split a shared README or overview documentation unit into a separate commit when it documents the same shared entry-point or shell integration.
 - Do not use one shared path to collapse all independent features into one commit.
 - An indivisible unit may prevent an ideal per-feature split; never divide its ID, invent replacement units or claim to split content within it.`
     : 'This turn is a whole-selection fallback, not a partitioning turn. Describe all selected units together.'
@@ -526,7 +526,7 @@ alone is sufficient. Preserve applicable message conventions.
 
 Before returning your final JSON, verify:
 - snapshotId exactly matches the supplied snapshotId.
-- A plan contains at least one commit.
+- A plan contains at least one commit (NEVER return "commits":[] for a "plan"; populate "commits" with one or more commit objects covering every selected change ID).
 - Every selected change ID appears exactly once in a plan.
 - Every commit title is nonblank.
 - An uncertain-boundaries response includes a nonblank whole-selection title.
