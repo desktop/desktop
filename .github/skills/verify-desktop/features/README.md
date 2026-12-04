@@ -39,6 +39,7 @@ Each feature file starts with an H1 title and one summary paragraph, followed by
 
 - [Welcome and repository setup](./welcome-and-repo-setup.md) covers first-run onboarding, skipping GitHub sign-in, configuring Git identity, and opening a local repository.
 - [Changes, diff, and commit](./changes-diff-and-commit.md) covers viewing changed files, inspecting diffs, creating a commit, and verifying Git history and working-tree state.
+- [Copilot assisted commit](./copilot-assisted-commit.md) covers Copilot commit-mode availability, the commit button split dropdown, preview-flag launch, and zero-keychain authenticated/startup-race verification.
 - [Branches](./branches.md) covers opening the branch dropdown, creating a new branch, and switching between branches.
 - [History](./history.md) covers switching to the History tab, inspecting commit entries, and viewing a commit's changed files and diff.
 - [Preferences and About](./preferences-and-about.md) covers opening the About and Preferences dialogs via app menus, verifying version/tabs, and dismissing dialogs cleanly.

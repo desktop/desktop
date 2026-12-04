@@ -38,6 +38,7 @@ Optional flags:
 - `--run-id <id>` sets a deterministic run identifier (otherwise a random hex ID is generated and stored in `/tmp/desktop-verify-current`).
 - `--evidence-dir <dir>` overrides where proof artifacts are written (default: `/tmp/desktop-verify-evidence-<run-id>`).
 - `--no-seed` skips creating/opening the disposable Git repository.
+- `--preview-features` sets `GITHUB_DESKTOP_PREVIEW_FEATURES=1` so beta/preview features (such as Copilot assisted commits) are enabled in the `RELEASE_CHANNEL=production` unpackaged build.
 
 **Ready condition:** `launch` does not return until the Electron CDP endpoint responds on `127.0.0.1:<cdpPort>` AND `#desktop-app-container` has mounted (`innerHTML.length > 100`). It prints JSON containing `runId`, `pid`, `cdpPort`, `repoDir`, `evidenceDir`, and `buildMtimeMs`.
 
@@ -100,14 +101,24 @@ Store all proof artifacts under the run's `evidenceDir` (`/tmp/desktop-verify-ev
 ```bash
 .github/skills/verify-desktop/scripts/control-desktop.mjs snapshot --path /tmp/desktop-verify-evidence-<run-id>/changes-before.aria.txt
 .github/skills/verify-desktop/scripts/control-desktop.mjs screenshot --path /tmp/desktop-verify-evidence-<run-id>/changes-after.png
+.github/skills/verify-desktop/scripts/control-desktop.mjs record --path /tmp/desktop-verify-evidence-<run-id>/demo.mp4 --duration-ms 4000 --fps 4
 ```
 
 Proof standards:
 
 - Exercise the real user path (UI controls, dialogs, menu events), not internal store setters or test-only endpoints.
 - Capture both the user action / pre-state and the resulting state, not only a final screenshot.
-- Pair visible UI proof (ARIA snapshot + PNG screenshot) with real side-effect proof via `control-desktop.mjs git -- ...` (commit message, working tree status, current branch) or persisted state after reopening a dialog/view.
-- Never mock internal app logic; only external network boundaries (such as `DESKTOP_E2E_UPDATES_URL` pointing to `127.0.0.1`) are isolated.
+- Pair visible UI proof (ARIA snapshot + PNG screenshot, or MP4 recording for timing/transition proofs) with real side-effect proof via `control-desktop.mjs git -- ...` (commit message, working tree status, current branch) or persisted state after reopening a dialog/view.
+- Never mock internal app logic; only external OS/network boundaries (such as `DESKTOP_E2E_UPDATES_URL`, fake API routes, or an in-memory `keytar.node` stub) are isolated.
+
+## Authenticated & Startup-Race Scenarios
+
+When verifying features that require a signed-in GitHub account, Copilot entitlements, or cold-start ordering (such as `accountsStore.refresh()` vs `_loadStatus()`):
+
+- **Never touch macOS Keychain:** Never invoke `security add-generic-password` or let the app call real `keytar.node` against the user's Keychain—doing so triggers interactive macOS password prompts and breaks unattended verification. Instead, stub `keytar.node` completely in-memory via Playwright `context.addInitScript(...)` intercepting `process.dlopen` while keeping `HOME` isolated in `/tmp`.
+- **Enable preview features:** `npm run test:e2e:build:unpackaged` builds with `RELEASE_CHANNEL=production`. Launch with `--preview-features` (`GITHUB_DESKTOP_PREVIEW_FEATURES=1`) when verifying beta/preview features like Copilot assisted commits.
+- **Mock API & Copilot GraphQL routes:** `fetchUserCopilotInfo()` skips GHES (`isGHES(endpoint)`), so fake account endpoints must use a `*.ghe.com` hostname (for example `https://api.verify-<runId>.ghe.com`) and intercept `/user`, `/user/emails`, `/graphql`, and `/desktop_internal/features` via Playwright `context.route(...)`.
+- **Test cold-start races via reload:** Complete onboarding and seed persisted `localStorage` (`users`) + IndexedDB state, then install `context.addInitScript` + delayed `context.route(...)` handlers and call `page.reload()` to reproduce real startup ordering deterministically.
 
 ## Cleanup
 
@@ -125,4 +136,4 @@ Always tear down the instance you launched, even after a failed step:
 
 | Helper | Path | Invocation |
 |---|---|---|
-| `control-desktop.mjs` | `.github/skills/verify-desktop/scripts/control-desktop.mjs` | Executable Node ESM script. Run `--help` for all commands (`launch`, `doctor`, `complete-welcome`, `click`, `fill`, `press`, `wait`, `menu`, `snapshot`, `screenshot`, `git`, `cleanup`). |
+| `control-desktop.mjs` | `.github/skills/verify-desktop/scripts/control-desktop.mjs` | Executable Node ESM script. Run `--help` for all commands (`launch`, `doctor`, `complete-welcome`, `click`, `fill`, `press`, `wait`, `menu`, `snapshot`, `screenshot`, `record`, `git`, `cleanup`). |
