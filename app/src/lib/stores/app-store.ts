@@ -278,7 +278,12 @@ import {
   getRemoteURL,
   getGlobalConfigPath,
   getFilesDiffText,
+  getCommitterIdentity,
+  getHeadOID,
+  getSymbolicHead,
   getTreeSHA,
+  mergeTrailers,
+  parseTrailers,
   git,
   reword,
 } from '../git'
@@ -11820,44 +11825,43 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const isHead =
       tip.kind === TipState.Valid && tip.branch.tip.sha === targetCommit.sha
 
-    let effectiveContext = commitContext
-    if (!isHead && repoState.signOffCommits && repoState.commitAuthor) {
-      const signOffValue = `${repoState.commitAuthor.name} <${repoState.commitAuthor.email}>`
-      const existingTrailers = commitContext.trailers ?? []
-      const hasSignOff =
-        (commitContext.description ?? '').includes(
-          `Signed-off-by: ${signOffValue}`
-        ) ||
-        existingTrailers.some(
+    let commitMessage = await formatCommitMessage(repository, commitContext)
+    if (repoState.signOffCommits) {
+      const identity =
+        (await getCommitterIdentity(repository)) ?? repoState.commitAuthor
+      if (identity !== null) {
+        const signOffValue = `${identity.name} <${identity.email}>`
+        const existingTrailers = await parseTrailers(repository, commitMessage)
+        const hasSignOff = existingTrailers.some(
           t =>
             t.token.toLowerCase() === 'signed-off-by' &&
-            t.value === signOffValue
+            t.value.trim() === signOffValue
         )
-      if (!hasSignOff) {
-        effectiveContext = {
-          ...commitContext,
-          trailers: [
-            ...existingTrailers,
+        if (!hasSignOff) {
+          commitMessage = await mergeTrailers(repository, commitMessage, [
             { token: 'Signed-off-by', value: signOffValue },
-          ],
+          ])
         }
       }
     }
 
     const progressCallback =
       this.getMultiCommitOperationProgressCallBack(repository)
-    const commitMessage = await formatCommitMessage(
-      repository,
-      effectiveContext
-    )
     const gitStore = this.gitStoreCache.get(repository)
+    let aborted = false
     const result = await gitStore.performFailableOperation(() =>
       reword(repository, targetCommit, lastRetainedCommitRef, commitMessage, {
         noVerify: repoState.skipCommitHooks,
-        signOff: isHead && repoState.signOffCommits,
+        signOff: false,
         progressCallback: isHead ? undefined : progressCallback,
+        onHookProgress: this.onHookProgress(repository),
+        onHookFailure: this.onHookFailure(() => (aborted = true)),
       })
     )
+
+    if (aborted) {
+      return RebaseResult.Aborted
+    }
 
     return result || RebaseResult.Error
   }
@@ -11930,6 +11934,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
       log.error(
         `[_undoMultiCommitOperation] - Could not undo ${kind}. Branch tip has changed since the edit completed.`
       )
+      this._pushError(
+        new Error(
+          'Unable to undo commit message edit because the branch has changed since the edit completed.'
+        )
+      )
       return false
     }
 
@@ -11951,10 +11960,29 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const gitStore = this.gitStoreCache.get(repository)
     let resetMode = GitResetMode.Hard
     if (kind === MultiCommitOperationKind.Reword) {
-      const [currentTree, undoTree] = await Promise.all([
-        getTreeSHA(repository, 'HEAD'),
-        getTreeSHA(repository, undoSha),
-      ])
+      const [liveHead, liveSymbolicHead, currentTree, undoTree] =
+        await Promise.all([
+          getHeadOID(repository),
+          getSymbolicHead(repository),
+          getTreeSHA(repository, 'HEAD'),
+          getTreeSHA(repository, undoSha),
+        ])
+      const expectedRef = `refs/heads/${branchName}`
+      if (
+        liveSymbolicHead !== expectedRef ||
+        liveHead === null ||
+        (expectedTipSha !== undefined && liveHead !== expectedTipSha)
+      ) {
+        log.error(
+          `[_undoMultiCommitOperation] - Could not undo ${kind}. Live HEAD (${liveSymbolicHead} @ ${liveHead}) no longer matches expected tip (${expectedRef} @ ${expectedTipSha}).`
+        )
+        this._pushError(
+          new Error(
+            'Unable to undo commit message edit because the branch has changed since the edit completed.'
+          )
+        )
+        return false
+      }
       if (
         currentTree === null ||
         undoTree === null ||
@@ -11962,6 +11990,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
       ) {
         log.error(
           `[_undoMultiCommitOperation] - Could not undo ${kind}. Current tree no longer matches pre-reword tree.`
+        )
+        this._pushError(
+          new Error(
+            'Unable to undo commit message edit because the branch contents no longer match the state before the edit.'
+          )
         )
         return false
       }
