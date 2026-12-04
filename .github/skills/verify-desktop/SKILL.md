@@ -9,11 +9,11 @@ description: >-
 
 # Verify GitHub Desktop
 
-Drive the real GitHub Desktop Electron application (`out/main.js`) in an isolated per-run sandbox using `.github/skills/verify-desktop/scripts/control-desktop.mjs`.
+Drive the real GitHub Desktop Electron application (`out/main.js`) in an isolated per-run sandbox using `.github/skills/verify-desktop/scripts/control-desktop.mjs` (backed by a persistent Playwright `_electron` main-process daemon `desktop-daemon.mjs` and built-in local mock servers `mock-servers.mjs`).
 
-- **Primary surface:** Electron desktop UI (React renderer in `#desktop-app-container`, main process IPC, native menus).
+- **Primary surface:** Electron desktop UI (React renderer in `#desktop-app-container`, main process IPC, native application menus, native right-click context menus).
 - **Secondary surfaces:** Bundled `github` CLI (`app/src/cli/main.ts`) and local Git repository side effects via `dugite`.
-- **Isolation:** Every run gets a short isolated run directory (`<tmpdir>/dv-<runId>` to avoid Windows `MAX_PATH` issues), unique `--user-data-dir`, isolated `HOME`/`USERPROFILE`/`APPDATA`/`LOCALAPPDATA`/`XDG_CONFIG_HOME`, isolated `GIT_CONFIG_GLOBAL` (`init.defaultBranch=main`, `core.autocrlf=false`, `core.longpaths=true`)/`GIT_CONFIG_SYSTEM`, disabled SSH and interactive credential prompts (`SSH_AUTH_SOCK=""`, `GIT_SSH_COMMAND=false`, `GCM_INTERACTIVE=never`, `COPILOT_DISABLE_KEYTAR=1`), a free local CDP port on `127.0.0.1`, and a disposable seeded Git repository. Multiple verification runs can execute concurrently without colliding with each other or the user's real GitHub Desktop session.
+- **Isolation:** Every run gets a short isolated run directory (`<tmpdir>/dv-<runId>` to avoid Windows `MAX_PATH` issues), unique `--user-data-dir`, isolated `HOME`/`USERPROFILE`/`APPDATA`/`LOCALAPPDATA`/`XDG_CONFIG_HOME`/`DESKTOP_E2E_DOCUMENTS_DIR`, isolated `GIT_CONFIG_GLOBAL` (`init.defaultBranch=main`, `core.autocrlf=false`, `core.longpaths=true`)/`GIT_CONFIG_SYSTEM`, E2E in-memory/localStorage `TokenStore` (`DESKTOP_E2E=1`) + `COPILOT_DISABLE_KEYTAR=1` + `GCM_INTERACTIVE=never` (zero OS Keychain prompts), disabled SSH (`SSH_AUTH_SOCK=""`, `GIT_SSH_COMMAND=false`), ephemeral local mock GitHub API (HTTP + HTTPS) & update servers, and a disposable seeded Git repository. Multiple verification runs can execute concurrently without colliding with each other or the user's real GitHub Desktop session.
 
 Read [the feature map](./features/README.md) before driving a feature.
 
@@ -25,7 +25,7 @@ Ensure dependencies are installed (`npm ci`) and build the unpackaged app once (
 npm run test:e2e:build:unpackaged
 ```
 
-This produces `out/main.js` and `out/renderer.js` with `NODE_ENV=production` and `DESKTOP_SKIP_PACKAGE=1` (no webpack dev server port 3000 conflict).
+This produces `out/main.js` and `out/renderer.js` with `NODE_ENV=production`, `DESKTOP_E2E=1` (`__E2E__ = true`), and `DESKTOP_SKIP_PACKAGE=1` (no webpack dev server port 3000 conflict).
 
 Then launch an isolated instance from an empty data directory with a seeded local Git repository (`README.md` committed + untracked `verify-change.txt`):
 
@@ -38,12 +38,15 @@ Optional flags:
 - `--run-id <id>` sets a deterministic run identifier (otherwise a random hex ID is generated and stored in `/tmp/desktop-verify-current`).
 - `--evidence-dir <dir>` overrides where proof artifacts are written (default: `/tmp/desktop-verify-evidence-<run-id>`).
 - `--no-seed` skips creating/opening the disposable Git repository.
-- `--fixture <name>` chooses the seeded repository fixture (`basic` default, `conflict`, `branch-conflict`, `stashed`, `diff-edge-cases`, `history-multi`, `diverged`, `hook-failing`, `push-failing`).
-- `--preview-features` sets `GITHUB_DESKTOP_PREVIEW_FEATURES=1` so beta/preview features (such as Copilot assisted commits) and `test-*` menu events (`enableTestMenuItems()`) are enabled in the `RELEASE_CHANNEL=production` unpackaged build.
+- `--fixture <name>` chooses the seeded repository fixture (`basic` default, `conflict`, `branch-conflict`, `stashed`, `diff-edge-cases`, `history-multi`, `diverged`, `hook-failing`, `push-failing`, `github-repo`).
+- `--auto-onboard` / `--add-repos <p1,p2>` skips `#welcome` and registers repository path(s) via `--test-add-repositories`.
+- `--seed-account [json]` pre-authenticates an account via `--test-seed-account` (defaults to `desktop-qa-user` against the built-in `MockGitHubApiServer` using E2E in-memory/localStorage `TokenStore`).
+- `--mock-api`, `--mock-copilot`, `--mock-preset <preset>`, `--copilot-mode <mode>`, `--update-behavior <behavior>` configure the built-in local `MockGitHubApiServer` (HTTP + ephemeral HTTPS) and `MockUpdateServer` (dynamic runtime `DESKTOP_E2E_UPDATES_URL`).
+- `--no-editors`, `--skip-account-refresh`, `--notifications-permission <granted|denied|default>` enable E2E environment overrides.
+- `--preview-features` sets `GITHUB_DESKTOP_PREVIEW_FEATURES=1` so beta/preview features (such as Copilot assisted commits) are enabled in the `RELEASE_CHANNEL=production` unpackaged build (`test-*` menu items are enabled automatically under `DESKTOP_E2E=1`).
+- `--record-video` enables native Playwright `_electron` WebM video recording (flushed into `evidenceDir` on `cleanup`).
 
-**Note:** `DESKTOP_E2E_UPDATES_URL` is a build-time define (`app/app-info.ts`) in `test:e2e:build:unpackaged`, not read dynamically at launch.
-
-**Ready condition:** `launch` does not return until the Electron CDP endpoint responds on `127.0.0.1:<cdpPort>` AND `#desktop-app-container` has mounted (`innerHTML.length > 100`). It prints JSON containing `runId`, `pid`, `cdpPort`, `repoDir`, `evidenceDir`, and `buildMtimeMs`.
+**Ready condition:** `launch` does not return until the Playwright `_electron` daemon starts, mounts `#desktop-app-container` (`innerHTML.length > 100`), resizes `BrowserWindow` to `1280x800`, and opens its authenticated loopback RPC port. It prints JSON containing `runId`, `pid`, `daemonPid`, `controlPort`, `repoDir`, `documentsDir`, `evidenceDir`, `updatesUrl`, `mockApiUrl`, `mockEnterpriseUrl`, and `buildMtimeMs`.
 
 For journeys that start after onboarding, complete the first-run welcome screen and confirm the seeded repo is open:
 
@@ -61,8 +64,8 @@ Run this read-only health check before driving or whenever anything looks off:
 
 It verifies:
 
-1. The exact `pid` started by this run is alive.
-2. `http://127.0.0.1:<cdpPort>/json/version` is reachable and owned by this run.
+1. The exact Electron `pid` and `daemonPid` started by this run are alive.
+2. The authenticated loopback daemon RPC responds cleanly.
 3. `out/main.js` mtime matches the build launched (catches stale instances after a rebuild).
 4. `#desktop-app-container` is mounted and `dialog#app-error` is not visible.
 5. The seeded `repoDir` exists.
@@ -82,17 +85,30 @@ Drive the running app with `control-desktop.mjs` subcommands (prefer ARIA roles/
 .github/skills/verify-desktop/scripts/control-desktop.mjs fill --selector 'input[placeholder="Your Name"]' --value "GitHub Desktop Verify"
 .github/skills/verify-desktop/scripts/control-desktop.mjs fill --selector '#create-branch input' --first --value "verify-branch" --react
 
-# Press keyboard keys (brings the window to front first so parallel macOS runs don't drop Escape)
+# Press keyboard keys (dispatches matching NSMenu accelerators process-locally; brings window to front for DOM keys)
+.github/skills/verify-desktop/scripts/control-desktop.mjs press --key "Meta+,"
 .github/skills/verify-desktop/scripts/control-desktop.mjs press --key Escape
 
-# Hover (supports --force for disabled controls with tooltips), select native <select>, or drag with pointer steps
+# Hover (supports --force for disabled controls), select native <select>, or drag with pointer steps
 .github/skills/verify-desktop/scripts/control-desktop.mjs hover --selector '.branch-toolbar-button > button'
 .github/skills/verify-desktop/scripts/control-desktop.mjs select --selector '#preferences select' --first --option "Configure Custom Editor..."
 .github/skills/verify-desktop/scripts/control-desktop.mjs drag --from-selector '#commit-list [role="option"]' --to-selector '#commit-list [role="option"]:nth-child(2)' --position bottom
 
-# Trigger Electron menu events (same mechanism as app/test/e2e/app-launch.e2e.ts; test-* events require --preview-features)
+# Invoke native menus (menu-path or __desktopE2E menu events) and non-blocking native right-click context menus
 .github/skills/verify-desktop/scripts/control-desktop.mjs menu show-about
-.github/skills/verify-desktop/scripts/control-desktop.mjs menu show-preferences
+.github/skills/verify-desktop/scripts/control-desktop.mjs menu-path "GitHub Desktop" "About GitHub Desktop"
+.github/skills/verify-desktop/scripts/control-desktop.mjs click --selector '#commit-list [role="option"]' --first --button right
+.github/skills/verify-desktop/scripts/control-desktop.mjs context-menu-click "Copy SHA"
+.github/skills/verify-desktop/scripts/control-desktop.mjs clipboard
+
+# Control mock servers, OAuth callbacks, notifications, git delays, editor availability, and renderer logs
+.github/skills/verify-desktop/scripts/control-desktop.mjs mock-server --service update --behavior update-available
+.github/skills/verify-desktop/scripts/control-desktop.mjs mock-server --service github-api --preset pr-review-approved --copilot-mode split-commits
+.github/skills/verify-desktop/scripts/control-desktop.mjs oauth-callback
+.github/skills/verify-desktop/scripts/control-desktop.mjs trigger-notification --permission granted --json '{"type":"pr-review-submit","owner":"desktop-qa-user","repo":"repo","pull_request_number":42,"state":"APPROVED","review_id":"101"}'
+.github/skills/verify-desktop/scripts/control-desktop.mjs git-delay --operation commit --delay-ms 1500 --skip-calls 1
+.github/skills/verify-desktop/scripts/control-desktop.mjs no-editors --enabled true
+.github/skills/verify-desktop/scripts/control-desktop.mjs logs
 
 # Wait for visible/hidden state or text content, or read visible errors/status/DiffHeader/SandboxedMarkdown iframe text
 .github/skills/verify-desktop/scripts/control-desktop.mjs wait --selector '.diff-container' --contains "This file should appear in the changes list."
@@ -126,12 +142,12 @@ Proof standards:
 
 ## Authenticated & Startup-Race Scenarios
 
-When verifying features that require a signed-in GitHub account, Copilot entitlements, or cold-start ordering (such as `accountsStore.refresh()` vs `_loadStatus()`):
+When verifying features that require a signed-in GitHub account, Copilot entitlements, OAuth flows, PR checks/notifications, or cold-start ordering:
 
-- **Never touch macOS Keychain:** Never invoke `security add-generic-password` or let the app call real `keytar.node` against the user's Keychain—doing so triggers interactive macOS password prompts and breaks unattended verification. Instead, stub `keytar.node` completely in-memory via Playwright `context.addInitScript(...)` intercepting `process.dlopen` while keeping `HOME` isolated in `/tmp`. Note that `getAssistedCommitClientEnvironment()` does not forward `COPILOT_DISABLE_KEYTAR` to the Copilot SDK child process on this branch, so do not invoke live Copilot SDK runs without an explicit keytar-safe runtime configuration.
-- **Enable preview features:** `npm run test:e2e:build:unpackaged` builds with `RELEASE_CHANNEL=production`. Launch with `--preview-features` (`GITHUB_DESKTOP_PREVIEW_FEATURES=1`) when verifying beta/preview features like Copilot assisted commits.
-- **Mock API & Copilot GraphQL routes:** `fetchUserCopilotInfo()` skips GHES (`isGHES(endpoint)`), so fake account endpoints must use a `*.ghe.com` hostname (for example `https://api.verify-<runId>.ghe.com`) and intercept `/user`, `/user/emails`, `/graphql`, and `/desktop_internal/features` via Playwright `context.route(...)`.
-- **Test cold-start races via reload:** Complete onboarding and seed persisted `localStorage` (`users`) + IndexedDB state, then install `context.addInitScript` + delayed `context.route(...)` handlers and call `page.reload()` to reproduce real startup ordering deterministically.
+- **Zero OS Keychain prompts:** Under `__E2E__ && DESKTOP_E2E=1`, Desktop routes `TokenStore` through an in-memory/localStorage store (`desktop-e2e-token-store`) and forwards `COPILOT_DISABLE_KEYTAR=1` into `CopilotStore.createClient()`, so neither Desktop nor the Copilot SDK touches macOS Keychain or Windows Credential Manager. Never invoke `security add-generic-password`.
+- **Pre-seed accounts & offline mocks:** Launch with `--seed-account --mock-api --mock-copilot --preview-features` (and optional `--fixture github-repo --mock-preset <preset> --copilot-mode <mode>`) to authenticate offline against the built-in `MockGitHubApiServer` (`DESKTOP_GITHUB_DOTCOM_API_ENDPOINT` + `DESKTOP_E2E_COPILOT_MOCK_URL`). For synthetic `github.com` fixtures, `remote.origin.pushurl` points at a local bare repo and Desktop redirects `fetch`/`pull` offline automatically.
+- **Offline OAuth sign-in:** Launch with `--no-seed --mock-api`, click `Sign in to GitHub.com` (captured by the daemon's `shell.openExternal` stub), and run `control-desktop.mjs oauth-callback` to replay the captured CSRF `state` through `__desktopE2E.handleAppURL`. For GHES sign-in, use `mockEnterpriseUrl` (ephemeral self-signed HTTPS localhost server).
+- **Enable preview features:** `npm run test:e2e:build:unpackaged` builds with `RELEASE_CHANNEL=production` and `DESKTOP_E2E=1`. Launch with `--preview-features` (`GITHUB_DESKTOP_PREVIEW_FEATURES=1`) when verifying beta/preview features like Copilot assisted commits.
 
 ## Cleanup
 
@@ -141,12 +157,14 @@ Always tear down the instance you launched, even after a failed step:
 .github/skills/verify-desktop/scripts/control-desktop.mjs cleanup
 ```
 
-- Kills **only** the exact `pid` tree recorded in `<tmpdir>/dv-<run-id>/state.json` (`pgrep -P` + `SIGTERM` then `SIGKILL` after 5s on POSIX; `taskkill /F /T /PID` on Windows). Never kills by process name (`pkill`/`killall`).
-- Removes `<tmpdir>/dv-<run-id>/` (user-data, fake home, seeded repo, Electron log, state file).
-- **Preserves `evidenceDir`** (`/tmp/desktop-verify-evidence-<run-id>/` or custom `--evidence-dir`) so proof artifacts survive teardown.
+- Gracefully shuts down the daemon (flushing any `--record-video` `.webm` recording into `evidenceDir`), then kills **only** the exact Electron `pid` tree and `daemonPid` recorded in `<tmpdir>/dv-<run-id>/state.json` (`pgrep -P` + `SIGTERM`/`SIGKILL` on POSIX; `taskkill /F /T /PID` on Windows). Never kills by process name (`pkill`/`killall`).
+- Removes `<tmpdir>/dv-<run-id>/` (user-data, fake home, isolated Documents, seeded repo, mock remotes, daemon log, state file).
+- **Preserves `evidenceDir`** (`/tmp/desktop-verify-evidence-<run-id>/` or custom `--evidence-dir`) so proof artifacts (snapshots, PNGs, MP4s, WebM recordings) survive teardown.
 
 ## Helpers
 
-| Helper                | Path                                                        | Invocation                                                                                                                                                                                                                                            |
-| --------------------- | ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `control-desktop.mjs` | `.github/skills/verify-desktop/scripts/control-desktop.mjs` | Executable Node ESM script. Run `--help` for all commands (`launch`, `doctor`, `complete-welcome`, `click`, `fill`, `press`, `hover`, `select`, `drag`, `wait`, `menu`, `refresh`, `messages`, `snapshot`, `screenshot`, `record`, `git`, `cleanup`). |
+| Helper                | Path                                                        | Invocation                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| --------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `control-desktop.mjs` | `.github/skills/verify-desktop/scripts/control-desktop.mjs` | Executable Node ESM CLI driving `desktop-daemon.mjs` and `mock-servers.mjs`. Run `--help` for all commands (`launch`, `doctor`, `complete-welcome`, `click`, `fill`, `press`, `hover`, `select`, `drag`, `wait`, `menu`, `menu-path`, `context-menu-click`, `context-menu-close`, `oauth-callback`, `trigger-notification`, `git-delay`, `no-editors`, `mock-server`, `clipboard`, `logs`, `refresh`, `messages`, `snapshot`, `screenshot`, `record`, `git`, `cleanup`). |
+| `desktop-daemon.mjs`  | `.github/skills/verify-desktop/scripts/desktop-daemon.mjs`  | Persistent Playwright `_electron` main-process controller spawned by `control-desktop.mjs launch`.                                                                                                                                                                                                                                                                                                                                                                       |
+| `mock-servers.mjs`    | `.github/skills/verify-desktop/scripts/mock-servers.mjs`    | Local ephemeral `MockGitHubApiServer` (HTTP/HTTPS, dumb Git, presets, Copilot mocks) and `MockUpdateServer` (PKZip).                                                                                                                                                                                                                                                                                                                                                     |
