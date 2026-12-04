@@ -636,6 +636,7 @@ async function cmdLaunch(flags) {
       typeof flags['notifications-permission'] === 'string'
         ? flags['notifications-permission']
         : null,
+    headless: flags.headed !== true,
     recordVideo: flags['record-video'] === true,
   }
 
@@ -775,7 +776,7 @@ async function main() {
         '  launch [--run-id <id>] [--evidence-dir <dir>] [--no-seed] [--fixture <name>] [--preview-features]',
         '         [--auto-onboard] [--add-repos <p1,p2>] [--seed-account [json]]',
         '         [--mock-api] [--mock-copilot] [--mock-preset <p>] [--copilot-mode <m>] [--update-behavior <b>]',
-        '         [--no-editors] [--skip-account-refresh] [--notifications-permission <p>] [--record-video]',
+        '         [--no-editors] [--skip-account-refresh] [--notifications-permission <p>] [--record-video] [--headed]',
         '  doctor [--run-id <id>]',
         '  complete-welcome [--run-id <id>] [--name <name>] [--email <email>]',
         '  click [--run-id <id>] (--selector <css> | --role <role> [--name <name>] | --text <text>) [--first] [--button left|right|middle] [--click-count <n>] [--modifiers <m1,m2>]',
