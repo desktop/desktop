@@ -4234,6 +4234,12 @@ export class Dispatcher {
         break
       case RebaseResult.CompletedWithoutError:
         if (status !== null && status.currentTip !== undefined) {
+          if (kind === MultiCommitOperationKind.Reword) {
+            this.appStore._updateMultiCommitOperationUndoExpectedTip(
+              repository,
+              status.currentTip
+            )
+          }
           // This sets the history to the current tip
           // TODO: Look at history back to last retained commit and search for
           // squashed commit based on new commit message ... if there is more
