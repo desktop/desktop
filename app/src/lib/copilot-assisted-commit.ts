@@ -421,8 +421,15 @@ export function validateCopilotAssistedCommitResponse(
       }
       const lineRanges: IAssistedCommitLineRange[] = []
       for (const rawRange of rawRanges) {
-        const range = checkedObject(rawRange, ['from', 'to'])
-        const { from: start, to: end } = range
+        const hasStartEnd =
+          typeof rawRange === 'object' &&
+          rawRange !== null &&
+          Object.prototype.hasOwnProperty.call(rawRange, 'start')
+        const range = hasStartEnd
+          ? checkedObject(rawRange, ['start', 'end'])
+          : checkedObject(rawRange, ['from', 'to'])
+        const start = hasStartEnd ? range.start : range.from
+        const end = hasStartEnd ? range.end : range.to
         if (
           typeof start !== 'number' ||
           typeof end !== 'number' ||

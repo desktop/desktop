@@ -403,8 +403,13 @@ describe('Copilot assisted commit response', () => {
         },
       ],
     }
+    const parsedPartial = validateCopilotAssistedCommitResponse(
+      partialAnalysis,
+      wirePartial
+    )
+    assert.deepStrictEqual(parsedPartial, expectedPartial)
     assert.deepStrictEqual(
-      validateCopilotAssistedCommitResponse(partialAnalysis, wirePartial),
+      validateCopilotAssistedCommitResponse(partialAnalysis, parsedPartial),
       expectedPartial
     )
     for (const bad of [
