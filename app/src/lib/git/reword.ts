@@ -250,6 +250,28 @@ export async function isShallowBoundaryCommit(
 }
 
 /**
+ * Resolve the canonical upstream ref (e.g. `refs/remotes/origin/main`) for a
+ * local branch directly from Git config, avoiding short-name ambiguity when a
+ * local branch shadows a remote-tracking name (e.g. local `origin/main`).
+ */
+export async function getUpstreamCanonicalRef(
+  repository: Repository,
+  branchName: string
+): Promise<string | null> {
+  const result = await git(
+    ['for-each-ref', '--format=%(upstream)', '--', `refs/heads/${branchName}`],
+    repository.path,
+    'getUpstreamCanonicalRef',
+    { successExitCodes: new Set([0, 128]) }
+  )
+  if (result.exitCode !== 0) {
+    return null
+  }
+  const ref = result.stdout.trim()
+  return ref.length > 0 ? ref : null
+}
+
+/**
  * Resolve the tree object SHA for a commit ref (`<ref>^{tree}`).
  * Returns null if the ref cannot be resolved.
  */

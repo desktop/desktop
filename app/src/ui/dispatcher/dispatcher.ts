@@ -40,6 +40,7 @@ import {
   getRawCommitMessage,
   getRebaseSnapshot,
   getRepositoryType,
+  getUpstreamCanonicalRef,
   isAncestorCommit,
   listWorktrees,
   revRange,
@@ -553,11 +554,12 @@ export class Dispatcher {
       return false
     }
 
-    // if the branch is tracking a remote branch
-    const upstreamBranchesMatching = await getBranches(
-      repository,
+    const upstreamRef =
+      (await getUpstreamCanonicalRef(repository, targetBranch.name)) ??
       `refs/remotes/${targetBranch.upstream}`
-    )
+
+    // if the branch is tracking a remote branch
+    const upstreamBranchesMatching = await getBranches(repository, upstreamRef)
 
     if (upstreamBranchesMatching.length === 0) {
       return false
@@ -574,7 +576,7 @@ export class Dispatcher {
     const remoteCommits = await getCommitsBetweenCommits(
       repository,
       oldestCommitRef,
-      `refs/remotes/${targetBranch.upstream}`
+      upstreamRef
     )
 
     return remoteCommits !== null && remoteCommits.length > 0
@@ -4071,10 +4073,13 @@ export class Dispatcher {
       let showWarning = false
       if (isHead && targetCommit.isMergeCommit) {
         if (tip.branch.upstream !== null) {
+          const upstreamRef =
+            (await getUpstreamCanonicalRef(repository, tip.branch.name)) ??
+            `refs/remotes/${tip.branch.upstream}`
           showWarning = await isAncestorCommit(
             repository,
             targetCommit.sha,
-            `refs/remotes/${tip.branch.upstream}`
+            upstreamRef
           )
         }
       } else {
