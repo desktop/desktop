@@ -37,9 +37,11 @@ import {
   getCommits,
   getCommitsBetweenCommits,
   getBranches,
+  getHeadOID,
   getRawCommitMessage,
   getRebaseSnapshot,
   getRepositoryType,
+  getSymbolicHead,
   getUpstreamCanonicalRef,
   isAncestorCommit,
   listWorktrees,
@@ -3969,7 +3971,25 @@ export class Dispatcher {
       return
     }
 
-    const isHead = targetCommit.sha === tip.branch.tip.sha
+    const [liveHead, liveSymbolicHead] = await Promise.all([
+      getHeadOID(repository),
+      getSymbolicHead(repository),
+    ])
+    if (
+      liveHead === null ||
+      liveSymbolicHead !== `refs/heads/${tip.branch.name}`
+    ) {
+      this.closePopup(PopupType.CommitMessage)
+      await this.postError(
+        new Error(
+          'Unable to edit commit message because the checked-out branch changed.'
+        )
+      )
+      await this.refreshRepository(repository)
+      return
+    }
+
+    const isHead = targetCommit.sha === liveHead
 
     // Avoid rewriting history when the submitted message is identical to the
     // existing commit message and no sign-off is requested.
@@ -4052,11 +4072,11 @@ export class Dispatcher {
         targetCommit,
         commitContext,
         commits: [targetCommit],
-        currentTip: tip.branch.tip.sha,
+        currentTip: liveHead,
       },
       tip.branch,
       [targetCommit],
-      tip.branch.tip.sha
+      liveHead
     )
 
     this.closePopup(PopupType.CommitMessage)
@@ -4065,7 +4085,12 @@ export class Dispatcher {
       repository,
     })
 
-    this.appStore._setMultiCommitOperationUndoState(repository, tip)
+    this.appStore._setMultiCommitOperationUndoState(
+      repository,
+      tip,
+      undefined,
+      liveHead
+    )
 
     const { askForConfirmationOnForcePush } = this.appStore.getState()
 
