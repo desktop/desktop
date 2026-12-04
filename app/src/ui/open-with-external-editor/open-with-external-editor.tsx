@@ -10,10 +10,18 @@ import {
   TargetPathArgument,
 } from '../../lib/custom-integration'
 import { getAvailableEditors } from '../../lib/editors/lookup'
+import { detectRepositoryProjectTypes } from '../../lib/editors/project-scanner'
+import {
+  getSuggestionProjectType,
+  suggestEditor,
+} from '../../lib/editors/project-editor'
+import { ProjectType } from '../../lib/editors/project-types'
 
 const CustomIntegrationValue = 'other'
 
 interface IOpenWithExternalEditorProps {
+  /** Path of the selected repository, used only to suggest an editor. */
+  readonly repositoryPath: string | null
   readonly onDismissed: () => void
   readonly onOpenWithEditor: (
     editor: string | null,
@@ -26,6 +34,8 @@ interface IOpenWithExternalEditorState {
   readonly selectedEditor: string | null
   readonly useCustomEditor: boolean
   readonly customEditor: ICustomIntegration
+  /** Hint shown under the select when an editor was suggested. */
+  readonly suggestionHint: string | null
 }
 
 export class OpenWithExternalEditor extends React.Component<
@@ -40,25 +50,82 @@ export class OpenWithExternalEditor extends React.Component<
       selectedEditor: null,
       useCustomEditor: false,
       customEditor: { path: '', arguments: TargetPathArgument },
+      suggestionHint: null,
     }
   }
 
+  private unmounted = false
+  private userChangedSelection = false
+
   public async componentDidMount() {
     const editors = await getAvailableEditors()
+    if (this.unmounted) {
+      return
+    }
     const availableEditors = editors.map(e => e.editor)
-    const selectedEditor =
-      availableEditors.length > 0 ? availableEditors[0] : null
 
+    // Show the dialog immediately with the existing default; the suggestion
+    // (if any) is applied afterwards so detection can never block the dialog.
     this.setState({
       availableEditors,
-      selectedEditor,
+      selectedEditor: availableEditors.length > 0 ? availableEditors[0] : null,
       useCustomEditor: availableEditors.length === 0,
+    })
+
+    await this.applySuggestion(availableEditors)
+  }
+
+  public componentWillUnmount() {
+    this.unmounted = true
+  }
+
+  private async applySuggestion(availableEditors: ReadonlyArray<string>) {
+    const { repositoryPath } = this.props
+    // TEMP DEBUG: remove before committing
+    log.info(`[OpenWith DEBUG] mounted with path=${repositoryPath}`)
+    if (repositoryPath === null || availableEditors.length === 0) {
+      return
+    }
+
+    // detectRepositoryProjectTypes is expected never to reject, but a
+    // detection problem must never break the dialog.
+    let projectTypes: ReadonlySet<ProjectType>
+    try {
+      projectTypes = await detectRepositoryProjectTypes(repositoryPath)
+    } catch (error) {
+      log.warn('Unable to suggest an editor for this repository', error)
+      return
+    }
+
+    if (this.unmounted || this.userChangedSelection) {
+      return
+    }
+
+    const suggested = suggestEditor(projectTypes, availableEditors)
+    // TEMP DEBUG: remove before committing
+    log.info(
+      `[OpenWith DEBUG] path=${repositoryPath} types=${[...projectTypes]} ` +
+        `editors=${availableEditors} suggested=${suggested}`
+    )
+    if (suggested === null) {
+      return
+    }
+
+    const type = getSuggestionProjectType(projectTypes)
+    const label =
+      type === 'ios' ? 'iOS' : type === 'android' ? 'Android' : '.NET'
+
+    this.setState({
+      selectedEditor: suggested,
+      useCustomEditor: false,
+      suggestionHint: `Suggested for this ${label} project`,
     })
   }
 
   private onSelectedEditorChanged = (
     event: React.FormEvent<HTMLSelectElement>
   ) => {
+    this.userChangedSelection = true
     const value = event.currentTarget.value
     if (value === CustomIntegrationValue) {
       this.setState({ useCustomEditor: true, selectedEditor: null })
@@ -123,6 +190,19 @@ export class OpenWithExternalEditor extends React.Component<
     )
   }
 
+  private renderSuggestionHint() {
+    const { suggestionHint, useCustomEditor } = this.state
+    if (suggestionHint === null || useCustomEditor) {
+      return null
+    }
+
+    return (
+      <Row>
+        <p className="suggestion-hint">{suggestionHint}</p>
+      </Row>
+    )
+  }
+
   private renderCustomEditor() {
     if (!this.state.useCustomEditor) {
       return null
@@ -156,6 +236,7 @@ export class OpenWithExternalEditor extends React.Component<
       >
         <DialogContent>
           <Row>{this.renderEditorSelect()}</Row>
+          {this.renderSuggestionHint()}
           {this.renderCustomEditor()}
         </DialogContent>
         <DialogFooter>
