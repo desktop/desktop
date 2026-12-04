@@ -11,7 +11,12 @@ import {
   MultiCommitOperationKind,
   MultiCommitOperationStepKind,
 } from '../../../src/models/multi-commit-operation'
-import { getCommit, getCommits } from '../../../src/lib/git'
+import {
+  getCommit,
+  getCommits,
+  getCommitterIdentity,
+} from '../../../src/lib/git'
+import { PopupType } from '../../../src/models/popup'
 import { setupEmptyRepositoryDefaultMain } from '../../helpers/repositories'
 import { makeCommit } from '../../helpers/repository-scaffolding'
 import { TipState } from '../../../src/models/tip'
@@ -346,5 +351,107 @@ describe('AppStore & Dispatcher reword flow', () => {
     const selected =
       appStore['repositoryStateCache'].get(repository).commitSelection.shas
     assert.deepEqual(selected, [commitsAfter[1].sha])
+  })
+
+  it('refuses Reword Undo when an external same-tree empty commit advances live HEAD before cache refresh', async t => {
+    const repository = await initRepo(t)
+    const headBefore = await getCommit(repository, 'HEAD')
+    assert.ok(headBefore)
+
+    await dispatcher.reword(
+      repository,
+      headBefore,
+      headBefore.parentSHAs[0],
+      { summary: 'Third renamed', description: null },
+      true
+    )
+
+    // Create an external empty commit (identical tree!) WITHOUT refreshing Desktop's cache
+    await exec(
+      ['commit', '--allow-empty', '-m', 'External empty commit'],
+      repository.path
+    )
+    const externalHead = await getCommit(repository, 'HEAD')
+    assert.ok(externalHead)
+    assert.equal(externalHead.summary, 'External empty commit')
+
+    const tip =
+      appStore['repositoryStateCache'].get(repository).branchesState.tip
+    if (tip.kind !== TipState.Valid) {
+      assert.fail(`Expected valid tip, got ${tip.kind}`)
+    }
+
+    const undoOk = await appStore._undoMultiCommitOperation(
+      {
+        step: { kind: MultiCommitOperationStepKind.ShowProgress },
+        operationDetail: {
+          kind: MultiCommitOperationKind.Reword,
+          targetCommit: headBefore,
+          lastRetainedCommitRef: headBefore.parentSHAs[0],
+          commitContext: { summary: 'Third renamed', description: null },
+          commits: [headBefore],
+          currentTip: headBefore.sha,
+        },
+        progress: {
+          kind: 'multiCommitOperation',
+          value: 1,
+          position: 1,
+          totalCommitCount: 1,
+          currentCommitSummary: '',
+        },
+        targetBranch: tip.branch,
+        originalBranchTip: headBefore.sha,
+        userHasResolvedConflicts: false,
+        useCopilotConflictResolution: false,
+        copilotResolutions: null,
+        copilotSkippedFiles: null,
+        copilotResolutionProgress: null,
+        copilotResolutionSummary: null,
+        copilotResolutionAbortController: null,
+        copilotResolutionModel: null,
+      },
+      repository,
+      1
+    )
+
+    assert.equal(undoOk, false)
+    assert.equal((await getCommit(repository, 'HEAD'))?.sha, externalHead.sha)
+    const popup = appStore.getState().currentPopup
+    assert.ok(
+      popup !== null &&
+        popup.type === PopupType.Error &&
+        popup.error.message.includes('branch has changed')
+    )
+  })
+
+  it('appends Signed-off-by trailer even when body prose mentions Signed-off-by', async t => {
+    const repository = await initRepo(t)
+    const committer = await getCommitterIdentity(repository)
+    assert.ok(committer)
+    const signOffLine = `Signed-off-by: ${committer.name} <${committer.email}>`
+    appStore['repositoryStateCache'].update(repository, () => ({
+      signOffCommits: true,
+    }))
+
+    const commitsBefore = await getCommits(repository, 'HEAD', 5)
+    const secondCommit = commitsBefore[1]
+    const firstCommit = commitsBefore[2]
+
+    await dispatcher.reword(
+      repository,
+      secondCommit,
+      firstCommit.sha,
+      {
+        summary: 'Document signoff example',
+        description: `Example: ${signOffLine}\n\nThis paragraph follows the example.`,
+      },
+      true
+    )
+
+    const commitsAfter = await getCommits(repository, 'HEAD', 5)
+    assert.ok(
+      commitsAfter[1].body.trimEnd().endsWith(signOffLine),
+      `Expected trailing ${signOffLine} trailer, got:\n${commitsAfter[1].body}`
+    )
   })
 })
