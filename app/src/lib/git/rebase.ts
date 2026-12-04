@@ -574,6 +574,8 @@ export type RebaseInteractiveOptions = {
    * (since `git rebase --no-verify` only bypasses `pre-rebase`).
    */
   hooksPath?: string
+  /** Optional list of Git hook names to intercept via Desktop's hooks shim. */
+  interceptHooks?: string[]
 } & HookCallbackOptions
 
 /**
@@ -621,6 +623,9 @@ export async function rebaseInteractive(
 
   options = {
     ...options,
+    ...(opts?.interceptHooks !== undefined && opts.hooksPath === undefined
+      ? { interceptHooks: opts.interceptHooks }
+      : {}),
     onHookProgress: opts?.onHookProgress,
     onHookFailure: opts?.onHookFailure,
     onTerminalOutputAvailable: opts?.onTerminalOutputAvailable,
