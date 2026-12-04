@@ -92,7 +92,18 @@ describe('Copilot evaluation adapter', () => {
     )
     const raw: unknown = JSON.parse(result.turns[0].content ?? '')
     assert.deepStrictEqual(raw, {
-      result: { ...result.response, title: '', description: '' },
+      result: {
+        ...result.response,
+        commits:
+          result.response?.kind === 'plan'
+            ? result.response.commits.map(commit => ({
+                ...commit,
+                partialChanges: commit.partialChanges ?? [],
+              }))
+            : [],
+        title: '',
+        description: '',
+      },
     })
     assert.strictEqual(result.response?.kind, 'plan')
     assert.deepStrictEqual(result.validation, {

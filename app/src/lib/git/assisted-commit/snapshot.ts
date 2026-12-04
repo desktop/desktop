@@ -1056,7 +1056,9 @@ export async function captureAssistedCommitSnapshot(
                     bytes: lineBytes(line),
                     changeLineIndex: changedLineCount,
                   })
-                  formattedLines.push(`[${changedLineCount}]${line.text}${suffix}`)
+                  formattedLines.push(
+                    `[${changedLineCount}]${line.text}${suffix}`
+                  )
                 }
               }
               const hunkText = formattedLines.join('')

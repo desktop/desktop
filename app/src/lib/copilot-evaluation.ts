@@ -176,20 +176,39 @@ function fixtureContent(
   if (response.type === 'plan') {
     return JSON.stringify({
       result: {
+        commits: response.groups.map(group => {
+          const partialChanges = (group.partialPaths ?? []).flatMap(partial =>
+            analysis.changes
+              .filter(change => change.path === partial.path)
+              .map(change => ({
+                changeId: change.id,
+                lineRanges: partial.lineRanges.map(range => ({
+                  end: range.end,
+                  start: range.start,
+                })),
+              }))
+          )
+          const changeIds =
+            group.paths === undefined && partialChanges.length > 0
+              ? []
+              : analysis.changes
+                  .filter(
+                    change =>
+                      group.paths === undefined ||
+                      group.paths.includes(change.path)
+                  )
+                  .map(change => change.id)
+          return {
+            changeIds,
+            description: group.description ?? '',
+            partialChanges,
+            title: group.title,
+          }
+        }),
+        description: '',
         kind: 'plan',
         snapshotId: analysis.snapshotId,
-        commits: response.groups.map(group => ({
-          title: group.title,
-          description: group.description ?? '',
-          changeIds: analysis.changes
-            .filter(
-              change =>
-                group.paths === undefined || group.paths.includes(change.path)
-            )
-            .map(change => change.id),
-        })),
         title: '',
-        description: '',
       },
     })
   }
