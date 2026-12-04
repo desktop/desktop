@@ -1,0 +1,345 @@
+import assert from 'node:assert'
+import { after, before, describe, it, mock } from 'node:test'
+import { readFile, writeFile } from 'fs/promises'
+import * as Path from 'path'
+import { exec } from 'dugite'
+import type { AppStore } from '../../../src/lib/stores/app-store'
+import type { Dispatcher } from '../../../src/ui/dispatcher'
+import type { TestStatsDatabase } from '../../helpers/databases/test-stats-database'
+import { BannerType } from '../../../src/models/banner'
+import {
+  MultiCommitOperationKind,
+  MultiCommitOperationStepKind,
+} from '../../../src/models/multi-commit-operation'
+import { getCommit, getCommits } from '../../../src/lib/git'
+import { setupEmptyRepositoryDefaultMain } from '../../helpers/repositories'
+import { makeCommit } from '../../helpers/repository-scaffolding'
+import { TipState } from '../../../src/models/tip'
+
+describe('AppStore & Dispatcher reword flow', () => {
+  let appStore: AppStore
+  let dispatcher: Dispatcher
+  let repositoriesStore: ReturnType<
+    typeof import('../../helpers/app-store-test-harness').createTestStores
+  >['repositoriesStore']
+  let statsDb: TestStatsDatabase
+
+  before(async () => {
+    mock.module('../../../src/lib/promise', {
+      namedExports: {
+        ...(await import('../../../src/lib/promise')),
+        sleep: async () => {},
+      },
+    })
+    mock.module('../../../src/ui/main-process-proxy', {
+      namedExports: {
+        ...(await import('../../../src/ui/main-process-proxy')),
+        getAppMenu: () => {},
+        updatePreferredAppMenuItemLabels: () => {},
+        updateMenuState: () => {},
+      },
+    })
+    const { AppStore } = await import('../../../src/lib/stores/app-store')
+    const { Dispatcher } = await import('../../../src/ui/dispatcher')
+    const { AliveStore } = await import('../../../src/lib/stores/alive-store')
+    const { CommitStatusStore } = await import(
+      '../../../src/lib/stores/commit-status-store'
+    )
+    const { CopilotStore } = await import(
+      '../../../src/lib/stores/copilot-store'
+    )
+    const { NotificationsStore } = await import(
+      '../../../src/lib/stores/notifications-store'
+    )
+    const { PullRequestCoordinator } = await import(
+      '../../../src/lib/stores/pull-request-coordinator'
+    )
+    const { createTestStores } = await import(
+      '../../helpers/app-store-test-harness'
+    )
+    const { StatsStore } = await import('../../../src/lib/stats')
+    const { TestStatsDatabase } = await import(
+      '../../helpers/databases/test-stats-database'
+    )
+    const { TestActivityMonitor } = await import(
+      '../../helpers/test-activity-monitor'
+    )
+    const { fakePost } = await import('../../fake-stats-post')
+
+    mock.method(window, 'setTimeout', () => 0)
+    mock.method(window, 'setInterval', () => 0)
+    mock.method(window, 'requestAnimationFrame', () => 0)
+    mock.method(window, 'addEventListener', () => {})
+
+    const stores = createTestStores()
+    repositoriesStore = stores.repositoriesStore
+    statsDb = new TestStatsDatabase()
+    await statsDb.reset()
+    const statsStore = new StatsStore(
+      statsDb,
+      new TestActivityMonitor(),
+      fakePost
+    )
+    const coordinator = new PullRequestCoordinator(
+      stores.pullRequestStore,
+      stores.repositoriesStore
+    )
+    appStore = new AppStore(
+      stores.gitHubUserStore,
+      stores.cloningRepositoriesStore,
+      stores.issuesStore,
+      statsStore,
+      stores.signInStore,
+      stores.accountsStore,
+      stores.repositoriesStore,
+      coordinator,
+      stores.repositoryStateCache,
+      stores.apiRepositoriesStore,
+      new NotificationsStore(
+        stores.accountsStore,
+        new AliveStore(stores.accountsStore),
+        coordinator,
+        statsStore,
+        stores.repositoriesStore
+      ),
+      new CopilotStore(stores.accountsStore)
+    )
+    dispatcher = new Dispatcher(
+      appStore,
+      stores.repositoryStateCache,
+      statsStore,
+      new CommitStatusStore(stores.accountsStore)
+    )
+  })
+
+  after(() => {
+    statsDb?.close()
+    mock.restoreAll()
+  })
+
+  async function initRepo(
+    t: Parameters<typeof setupEmptyRepositoryDefaultMain>[0]
+  ) {
+    const rawRepo = await setupEmptyRepositoryDefaultMain(t)
+    const repository = await repositoriesStore.addRepository(
+      rawRepo.path,
+      undefined
+    )
+    t.after(() => appStore['gitStoreCache'].remove(repository))
+    await makeCommit(repository, {
+      commitMessage: 'Initial commit',
+      entries: [{ path: 'a.txt', contents: 'a\n' }],
+    })
+    await makeCommit(repository, {
+      commitMessage: 'Second commit\n\nSecond body',
+      entries: [{ path: 'b.txt', contents: 'b\n' }],
+    })
+    await makeCommit(repository, {
+      commitMessage: 'Third commit',
+      entries: [{ path: 'c.txt', contents: 'c\n' }],
+    })
+    await appStore._loadStatus(repository)
+    await appStore._refreshRepository(repository)
+    return repository
+  }
+
+  it('skips rewriting history when submitted message is unchanged', async t => {
+    const repository = await initRepo(t)
+    const headBefore = await getCommit(repository, 'HEAD')
+    assert.ok(headBefore)
+
+    await dispatcher.reword(
+      repository,
+      headBefore,
+      headBefore.parentSHAs[0],
+      { summary: 'Third commit', description: null },
+      true
+    )
+
+    const headAfter = await getCommit(repository, 'HEAD')
+    assert.equal(headAfter?.sha, headBefore.sha)
+    assert.equal(appStore.getState().currentBanner, null)
+  })
+
+  it('rewords HEAD with dirty working tree and soft-resets cleanly on Undo without data loss', async t => {
+    const repository = await initRepo(t)
+    const headBefore = await getCommit(repository, 'HEAD')
+    assert.ok(headBefore)
+
+    await writeFile(Path.join(repository.path, 'c.txt'), 'dirty edit\n')
+    await writeFile(
+      Path.join(repository.path, 'staged.txt'),
+      'staged content\n'
+    )
+    await exec(['add', 'staged.txt'], repository.path)
+    await appStore._loadStatus(repository)
+
+    await dispatcher.reword(
+      repository,
+      headBefore,
+      headBefore.parentSHAs[0],
+      { summary: 'Third commit renamed', description: 'Extra detail' },
+      true
+    )
+
+    const headAfter = await getCommit(repository, 'HEAD')
+    assert.ok(headAfter)
+    assert.notEqual(headAfter.sha, headBefore.sha)
+    assert.equal(headAfter.summary, 'Third commit renamed')
+    assert.equal(headAfter.body, 'Extra detail\n')
+
+    const banner = appStore.getState().currentBanner
+    assert.ok(banner && banner.type === BannerType.SuccessfulReword)
+
+    // Invoke Undo while working tree is still dirty
+    const tip =
+      appStore['repositoryStateCache'].get(repository).branchesState.tip
+    if (tip.kind !== TipState.Valid) {
+      assert.fail(`Expected valid tip, got ${tip.kind}`)
+    }
+    const undoOk = await appStore._undoMultiCommitOperation(
+      {
+        step: { kind: MultiCommitOperationStepKind.ShowProgress },
+        operationDetail: {
+          kind: MultiCommitOperationKind.Reword,
+          targetCommit: headBefore,
+          lastRetainedCommitRef: headBefore.parentSHAs[0],
+          commitContext: {
+            summary: 'Third commit renamed',
+            description: 'Extra detail',
+          },
+          commits: [headBefore],
+          currentTip: headBefore.sha,
+        },
+        progress: {
+          kind: 'multiCommitOperation',
+          value: 1,
+          position: 1,
+          totalCommitCount: 1,
+          currentCommitSummary: '',
+        },
+        targetBranch: tip.branch,
+        originalBranchTip: headBefore.sha,
+        userHasResolvedConflicts: false,
+        useCopilotConflictResolution: false,
+        copilotResolutions: null,
+        copilotSkippedFiles: null,
+        copilotResolutionProgress: null,
+        copilotResolutionSummary: null,
+        copilotResolutionAbortController: null,
+        copilotResolutionModel: null,
+      },
+      repository,
+      1
+    )
+
+    assert.equal(undoOk, true)
+    const headRestored = await getCommit(repository, 'HEAD')
+    assert.equal(headRestored?.sha, headBefore.sha)
+    assert.equal(
+      await readFile(Path.join(repository.path, 'c.txt'), 'utf8'),
+      'dirty edit\n'
+    )
+    const staged = await exec(
+      ['diff', '--cached', '--name-only'],
+      repository.path
+    )
+    assert.equal(staged.stdout.trim(), 'staged.txt')
+    assert.equal(
+      appStore.getState().currentBanner?.type,
+      BannerType.RewordUndone
+    )
+  })
+
+  it('refuses Reword Undo if HEAD moved after reword completed', async t => {
+    const repository = await initRepo(t)
+    const headBefore = await getCommit(repository, 'HEAD')
+    assert.ok(headBefore)
+
+    await dispatcher.reword(
+      repository,
+      headBefore,
+      headBefore.parentSHAs[0],
+      { summary: 'Third renamed', description: null },
+      true
+    )
+
+    // Make a new commit on top of the reworded commit
+    await makeCommit(repository, {
+      commitMessage: 'Fourth commit',
+      entries: [{ path: 'd.txt', contents: 'd\n' }],
+    })
+    await appStore._loadStatus(repository)
+    await appStore._refreshRepository(repository)
+    const fourth = await getCommit(repository, 'HEAD')
+    assert.ok(fourth)
+
+    const tip =
+      appStore['repositoryStateCache'].get(repository).branchesState.tip
+    if (tip.kind !== TipState.Valid) {
+      assert.fail(`Expected valid tip, got ${tip.kind}`)
+    }
+
+    const undoOk = await appStore._undoMultiCommitOperation(
+      {
+        step: { kind: MultiCommitOperationStepKind.ShowProgress },
+        operationDetail: {
+          kind: MultiCommitOperationKind.Reword,
+          targetCommit: headBefore,
+          lastRetainedCommitRef: headBefore.parentSHAs[0],
+          commitContext: { summary: 'Third renamed', description: null },
+          commits: [headBefore],
+          currentTip: headBefore.sha,
+        },
+        progress: {
+          kind: 'multiCommitOperation',
+          value: 1,
+          position: 1,
+          totalCommitCount: 1,
+          currentCommitSummary: '',
+        },
+        targetBranch: tip.branch,
+        originalBranchTip: headBefore.sha,
+        userHasResolvedConflicts: false,
+        useCopilotConflictResolution: false,
+        copilotResolutions: null,
+        copilotSkippedFiles: null,
+        copilotResolutionProgress: null,
+        copilotResolutionSummary: null,
+        copilotResolutionAbortController: null,
+        copilotResolutionModel: null,
+      },
+      repository,
+      1
+    )
+
+    assert.equal(undoOk, false)
+    assert.equal((await getCommit(repository, 'HEAD'))?.sha, fourth.sha)
+  })
+
+  it('rewords an older commit and selects the newly reworded commit SHA', async t => {
+    const repository = await initRepo(t)
+    const commitsBefore = await getCommits(repository, 'HEAD', 5)
+    const secondCommit = commitsBefore[1]
+    const firstCommit = commitsBefore[2]
+
+    await dispatcher.reword(
+      repository,
+      secondCommit,
+      firstCommit.sha,
+      { summary: 'Second commit edited', description: 'New body' },
+      true
+    )
+
+    const commitsAfter = await getCommits(repository, 'HEAD', 5)
+    assert.equal(commitsAfter.length, 3)
+    assert.equal(commitsAfter[0].summary, 'Third commit')
+    assert.equal(commitsAfter[1].summary, 'Second commit edited')
+    assert.equal(commitsAfter[1].body, 'New body\n')
+    assert.equal(commitsAfter[2].sha, firstCommit.sha)
+
+    const selected =
+      appStore['repositoryStateCache'].get(repository).commitSelection.shas
+    assert.deepEqual(selected, [commitsAfter[1].sha])
+  })
+})

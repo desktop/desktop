@@ -253,6 +253,7 @@ export class CompareSidebar extends React.Component<
         canResetToCommits={formState.kind === HistoryTabMode.History}
         canUndoCommits={formState.kind === HistoryTabMode.History}
         canAmendCommits={formState.kind === HistoryTabMode.History}
+        canEditCommitMessages={formState.kind === HistoryTabMode.History}
         emoji={this.props.emoji}
         reorderingEnabled={formState.kind === HistoryTabMode.History}
         onViewCommitOnGitHub={this.props.onViewCommitOnGitHub}
@@ -264,6 +265,7 @@ export class CompareSidebar extends React.Component<
             : undefined
         }
         onAmendCommit={this.props.onAmendCommit}
+        onEditCommitMessage={this.onEditCommitMessage}
         onCommitsSelected={this.onCommitsSelected}
         onScroll={this.onScroll}
         onCreateBranch={this.onCreateBranch}
@@ -724,6 +726,65 @@ export class CompareSidebar extends React.Component<
           this.props.repository,
           toSquashSansSquashOnto,
           squashOnto,
+          lastRetainedCommitRef,
+          context
+        )
+        return true
+      },
+    })
+  }
+
+  private onEditCommitMessage = async (commit: Commit) => {
+    const isHead = this.props.compareState.commitSHAs[0] === commit.sha
+    const lastRetainedCommitRef =
+      commit.parentSHAs.length === 0 ? null : commit.parentSHAs[0]
+
+    if (
+      !isHead &&
+      (commit.isMergeCommit ||
+        (await doMergeCommitsExistAfterCommit(
+          this.props.repository,
+          lastRetainedCommitRef
+        )))
+    ) {
+      defaultErrorHandler(
+        new Error(
+          'Unable to edit commit message. Editing an earlier commit replays all commits after it, and a merge commit cannot exist among those commits.'
+        ),
+        this.props.dispatcher
+      )
+      return
+    }
+
+    const supportsCoAuthorInput =
+      this.props.repository.gitHubRepository !== null
+    const coAuthors = supportsCoAuthorInput
+      ? getUniqueCoauthorsAsAuthors([commit])
+      : []
+    const description = supportsCoAuthorInput
+      ? commit.bodyNoCoAuthors.trim()
+      : commit.body.trim()
+    const titleAndButton = __DARWIN__
+      ? 'Edit Commit Message'
+      : 'Edit commit message'
+
+    this.props.dispatcher.showPopup({
+      type: PopupType.CommitMessage,
+      repository: this.props.repository,
+      coAuthors,
+      showCoAuthoredBy: coAuthors.length > 0,
+      commitMessage: {
+        summary: commit.summary,
+        description,
+        timestamp: Date.now(),
+      },
+      dialogTitle: titleAndButton,
+      dialogButtonText: titleAndButton,
+      prepopulateCommitSummary: true,
+      onSubmitCommitMessage: async (context: ICommitContext) => {
+        await this.props.dispatcher.reword(
+          this.props.repository,
+          commit,
           lastRetainedCommitRef,
           context
         )
