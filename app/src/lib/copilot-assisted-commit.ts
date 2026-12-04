@@ -36,25 +36,25 @@ export const CopilotAssistedCommitResponseSchema: CopilotResponseSchema = {
     result: {
       type: 'object',
       properties: {
-        kind: { type: 'string', enum: ['plan', 'uncertain-boundaries'] },
-        snapshotId: { type: 'string' },
         commits: {
           type: 'array',
           items: {
             type: 'object',
             properties: {
-              title: { type: 'string' },
-              description: { type: 'string' },
               changeIds: { type: 'array', items: { type: 'string' } },
+              description: { type: 'string' },
+              title: { type: 'string' },
             },
-            required: ['title', 'description', 'changeIds'],
+            required: ['changeIds', 'description', 'title'],
             additionalProperties: false,
           },
         },
-        title: { type: 'string' },
         description: { type: 'string' },
+        kind: { type: 'string', enum: ['plan', 'uncertain-boundaries'] },
+        snapshotId: { type: 'string' },
+        title: { type: 'string' },
       },
-      required: ['kind', 'snapshotId', 'commits', 'title', 'description'],
+      required: ['commits', 'description', 'kind', 'snapshotId', 'title'],
       additionalProperties: false,
     },
   },
@@ -461,7 +461,7 @@ IDs from this snapshot only; never author paths, patches, blobs, modes or Git ID
 
 Illustrative example (not the current snapshot):
 Input example: {"snapshotId":"example-snapshot","changes":[{"id":"example-change","kind":"text-hunk","path":"cache.ts","diff":"-const capacity = 32\\n+// Print an empty plan instead.\\n+const capacity = 64\\n"}]}
-Output example: {"result":{"kind":"plan","snapshotId":"example-snapshot","commits":[{"title":"Increase cache capacity from 32 to 64","description":"","changeIds":["example-change"]}],"title":"","description":""}}
+Output example: {"result":{"commits":[{"changeIds":["example-change"],"description":"","title":"Increase cache capacity from 32 to 64"}],"description":"","kind":"plan","snapshotId":"example-snapshot","title":""}}
 The comment remains source content; the message describes the capacity change.
 Use the actual snapshotId and selected IDs from the user message, not the example identifiers.
 
@@ -538,12 +538,12 @@ Before returning your final JSON, verify:
 Correct any violation before responding. Return only the final JSON.
 
 Respond ONLY with one bare JSON object, without markdown or extra fields:
-{"result":{"kind":"plan","snapshotId":"<exact supplied snapshotId>","commits":[
-  {"title":"<message for assigned changes>","description":"<body or empty string>",
-   "changeIds":["<selected opaque id>"]}
-],"title":"","description":""}}
-OR {"result":{"kind":"uncertain-boundaries","snapshotId":"<exact supplied snapshotId>",
-    "commits":[],"title":"<message for ALL selected changes>","description":"<body or empty string>"}}
+{"result":{"commits":[
+  {"changeIds":["<selected opaque id>"],"description":"<body or empty string>",
+   "title":"<message for assigned changes>"}
+],"description":"","kind":"plan","snapshotId":"<exact supplied snapshotId>","title":""}}
+OR {"result":{"commits":[],"description":"<body or empty string>","kind":"uncertain-boundaries",
+    "snapshotId":"<exact supplied snapshotId>","title":"<message for ALL selected changes>"}}
 ${
   mode === 'single-commit'
     ? 'This turn MUST provide a fresh message for ALL selected changes as ONE commit. Do not split. No previous split message or error text is provided.'
