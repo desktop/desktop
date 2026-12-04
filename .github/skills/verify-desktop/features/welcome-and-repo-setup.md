@@ -31,8 +31,9 @@ Preconditions:
 
 ## Gotchas
 
-- On macOS, `dialog#move-to-applications-folder` appears after `#welcome`'s 250ms exit transition finishes. `control-desktop.mjs click` checks for `Not Now` before clicking (300ms timeout) and `complete-welcome` handles it automatically, but `wait` does not dismiss it.
-- `control-desktop.mjs complete-welcome` runs this entire sequence as a single helper for downstream features; use the manual steps above when specifically proving onboarding itself.
+- On macOS under `DESKTOP_E2E=1`, `dialog#move-to-applications-folder` is suppressed automatically (set `DESKTOP_E2E_SHOW_MOVE_TO_APPLICATIONS=1` only when explicitly verifying that prompt).
+- `control-desktop.mjs complete-welcome` runs this entire sequence as a single helper for downstream features (or pass `--auto-onboard` / `--seed-account` / `--add-repos` on `launch` to skip `#welcome` via `--test-add-repositories`).
+- To test offline OAuth sign-in from `#welcome`, launch with `--no-seed --mock-api`, click `button:has-text("Sign in to GitHub.com")`, and run `control-desktop.mjs oauth-callback` to advance to `#configure-git`.
 - `ConfigureGitUser.save()` skips writing blank or unchanged values to global Git config without raising an error.
-- `dialog#add-existing-repository` validates paths on submit, not on keystroke. In `dialog#create-repository`, the `Local Path` input stays disabled until `getDefaultDir()` resolves, and `#existing-repository-path-error` triggers only when the target is already a top-level Git repository (a plain non-git folder is valid).
+- `dialog#add-existing-repository` validates paths on submit, not on keystroke. In `dialog#create-repository`, `DESKTOP_E2E_DOCUMENTS_DIR` isolates the default `Local Path` into `<runDir>/home/Documents/GitHub`; the input stays disabled until `getDefaultDir()` resolves, and `#existing-repository-path-error` triggers only when the target is already a top-level Git repository (a plain non-git folder is valid).
 - Never let a verification run inherit your real `~/.gitconfig`; `launch` isolates `GIT_CONFIG_GLOBAL` inside the run directory.
