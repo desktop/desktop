@@ -644,6 +644,8 @@ export async function captureAssistedCommitSnapshot(
     )
     const files: IFrozenFile[] = []
     const changes: IAssistedCommitChange[] = []
+    let nextChangeIndex = 0
+    const nextChangeId = () => `c${++nextChangeIndex}`
     const scratchIndex = join(temporaryDirectory, 'capture-index')
     const fileMode = await privateGit(
       context,
@@ -1015,12 +1017,12 @@ export async function captureAssistedCommitSnapshot(
         selected?.mode === '120000' ||
         !text ||
         (selectedDiff.parsed?.hunks.length ?? 0) === 0
-      const atomicId = atomic ? randomUUID() : null
+      const atomicId = atomic ? nextChangeId() : null
       const hunks =
         atomic || selectedDiff.parsed === null
           ? []
           : selectedDiff.parsed.hunks.map(hunk => {
-              const id = randomUUID()
+              const id = nextChangeId()
               const start =
                 hunk.header.oldLineCount === 0
                   ? hunk.header.oldStartLine
