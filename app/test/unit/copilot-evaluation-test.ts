@@ -693,4 +693,31 @@ describe('Copilot evaluation adapter', () => {
       assert.strictEqual(result.turns.length, 0)
     }
   })
+
+  it('rejects unmatched partialPaths selectors instead of falling back to whole selection', async () => {
+    for (const partialPath of [
+      { path: 'missing.txt', lineRanges: [{ start: 1, end: 1 }] },
+      { path: 'file.txt', hunkIndex: 99, lineRanges: [{ start: 1, end: 1 }] },
+    ]) {
+      const result = await runCopilotEvaluation({
+        ...request(repository),
+        transport: {
+          kind: 'fixture',
+          responses: [
+            {
+              type: 'plan',
+              groups: [
+                {
+                  title: 'Partial split',
+                  partialPaths: [partialPath],
+                },
+              ],
+            },
+          ],
+        },
+      })
+      assert.strictEqual(result.status, 'error')
+      assert.strictEqual(result.error?.code, 'invalid-request')
+    }
+  })
 })

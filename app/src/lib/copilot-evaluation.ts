@@ -187,6 +187,13 @@ function fixtureContent(
                 : matching[partial.hunkIndex] !== undefined
                 ? [matching[partial.hunkIndex]]
                 : []
+            if (targets.length === 0) {
+              throw new EvaluationRequestError(
+                partial.hunkIndex === undefined
+                  ? `Partial fixture path matched no changes: ${partial.path}`
+                  : `Partial fixture hunkIndex ${partial.hunkIndex} out of range for ${partial.path}`
+              )
+            }
             return targets.map(change => ({
               changeId: change.id,
               lineRanges: partial.lineRanges.map(range => ({
