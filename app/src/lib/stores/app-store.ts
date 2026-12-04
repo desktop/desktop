@@ -9688,7 +9688,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
       if (this.selectedRepository instanceof Repository) {
         this.startPullRequestUpdater(this.selectedRepository)
         // if we're in the tutorial and we don't have an editor yet, check for one!
-        if (this.currentOnboardingTutorialStep === TutorialStep.PickEditor) {
+        if (
+          this.currentOnboardingTutorialStep === TutorialStep.PickEditor ||
+          (__E2E__ &&
+            process.env.DESKTOP_E2E === '1' &&
+            this.resolvedExternalEditor === null)
+        ) {
           await this._resolveCurrentEditor()
         }
       }
