@@ -166,11 +166,16 @@ function getPlaywright() {
 function getIsolatedGitEnv(homeDir) {
   return {
     ...process.env,
+    HOME: homeDir,
+    NODE_ENV: 'production',
     GIT_CONFIG_GLOBAL: path.join(homeDir, '.gitconfig'),
     GIT_CONFIG_SYSTEM: path.join(homeDir, '.gitconfig-system'),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_TERMINAL_PROMPT: '0',
     XDG_CONFIG_HOME: path.join(homeDir, '.config'),
     SSH_AUTH_SOCK: '',
     GIT_SSH_COMMAND: 'false',
+    DESKTOP_E2E_UPDATES_URL: 'http://127.0.0.1:51789/update',
   }
 }
 
@@ -194,27 +199,27 @@ function seedRepository(repoDir, env) {
   )
 }
 
-async function connectMainWindow(state) {
+async function connectMainWindow(state, timeoutMs = 30000) {
   const { chromium } = getPlaywright()
   const browser = await chromium.connectOverCDP(
     `http://127.0.0.1:${state.cdpPort}`
   )
-  const contexts = browser.contexts()
-  for (const ctx of contexts) {
-    const pages = ctx.pages()
-    for (const page of pages) {
-      if (page.url().includes('index.html') || pages.length === 1) {
-        return { browser, page }
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const contexts = browser.contexts()
+    for (const ctx of contexts) {
+      for (const page of ctx.pages()) {
+        if (page.url().includes('index.html')) {
+          return { browser, page }
+        }
       }
     }
+    await new Promise(r => setTimeout(r, 200))
   }
-  const firstCtx = contexts[0]
-  const firstPage = firstCtx?.pages()[0]
-  if (!firstPage) {
-    await browser.close()
-    throw new Error('No Electron BrowserWindow page found over CDP.')
-  }
-  return { browser, page: firstPage }
+  await browser.close()
+  throw new Error(
+    `No Electron main BrowserWindow (index.html) found over CDP within ${timeoutMs}ms.`
+  )
 }
 
 function buildLocator(page, flags) {
@@ -264,6 +269,17 @@ async function cmdLaunch(flags) {
       `Unpackaged build not found at ${entryPoint}. Build first with: npm run test:e2e:build:unpackaged`
     )
   }
+  const indexHtmlPath = path.join(repoRoot, 'out', 'index.html')
+  if (
+    fs.existsSync(indexHtmlPath) &&
+    fs
+      .readFileSync(indexHtmlPath, 'utf8')
+      .includes('localhost:3000/build/renderer.js')
+  ) {
+    fail(
+      `out/ contains a dev build referencing localhost:3000. Rebuild unpackaged bundle with: npm run test:e2e:build:unpackaged`
+    )
+  }
 
   const runId =
     typeof flags['run-id'] === 'string'
@@ -285,6 +301,9 @@ async function cmdLaunch(flags) {
   fs.mkdirSync(evidenceDir, { recursive: true })
 
   const env = getIsolatedGitEnv(homeDir)
+  if (flags['preview-features'] === true) {
+    env.GITHUB_DESKTOP_PREVIEW_FEATURES = '1'
+  }
   if (!flags['no-seed']) {
     seedRepository(repoDir, env)
   }
@@ -631,6 +650,65 @@ async function cmdScreenshot(flags) {
   }
 }
 
+async function cmdRecord(flags) {
+  const state = loadState(flags)
+  const durationMs = Number(flags['duration-ms'] ?? 3000)
+  const fps = Number(flags.fps ?? 4)
+  if (!Number.isFinite(durationMs) || durationMs <= 0) {
+    fail('--duration-ms must be a positive number.')
+  }
+  if (!Number.isFinite(fps) || fps <= 0) {
+    fail('--fps must be a positive number.')
+  }
+  const outPath =
+    typeof flags.path === 'string'
+      ? path.resolve(flags.path)
+      : path.join(state.evidenceDir, `recording-${Date.now()}.mp4`)
+  const framesDir = path.join(state.runDir, `record-frames-${Date.now()}`)
+  fs.mkdirSync(framesDir, { recursive: true })
+  fs.mkdirSync(path.dirname(outPath), { recursive: true })
+
+  const { browser, page } = await connectMainWindow(state)
+  try {
+    const intervalMs = Math.round(1000 / fps)
+    const frameCount = Math.max(1, Math.round(durationMs / intervalMs))
+    for (let i = 0; i < frameCount; i++) {
+      const framePath = path.join(
+        framesDir,
+        `frame-${String(i).padStart(4, '0')}.png`
+      )
+      await page.screenshot({ path: framePath })
+      if (i + 1 < frameCount) {
+        await new Promise(r => setTimeout(r, intervalMs))
+      }
+    }
+    execFileSync(
+      'ffmpeg',
+      [
+        '-y',
+        '-framerate',
+        String(fps),
+        '-i',
+        path.join(framesDir, 'frame-%04d.png'),
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-vf',
+        'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+        outPath,
+      ],
+      { stdio: 'pipe' }
+    )
+    process.stdout.write(
+      `${JSON.stringify({ ok: true, path: outPath, frames: frameCount, fps })}\n`
+    )
+  } finally {
+    await browser.close()
+    fs.rmSync(framesDir, { recursive: true, force: true })
+  }
+}
+
 function cmdGit(flags, positional) {
   const state = loadState(flags)
   if (!state.repoDir || !fs.existsSync(state.repoDir)) {
@@ -708,7 +786,7 @@ async function main() {
         'Usage: control-desktop.mjs <command> [options]',
         '',
         'Commands:',
-        '  launch [--run-id <id>] [--evidence-dir <dir>] [--no-seed]',
+        '  launch [--run-id <id>] [--evidence-dir <dir>] [--no-seed] [--preview-features]',
         '  doctor [--run-id <id>]',
         '  complete-welcome [--run-id <id>] [--name <name>] [--email <email>]',
         '  click [--run-id <id>] (--selector <css> | --role <role> [--name <name>] | --text <text>) [--first]',
@@ -718,6 +796,7 @@ async function main() {
         '  menu [--run-id <id>] <menu-event>',
         '  snapshot [--run-id <id>] [--path <file>]',
         '  screenshot [--run-id <id>] [--path <file>]',
+        '  record [--run-id <id>] [--path <file>] [--duration-ms <ms>] [--fps <n>]',
         '  git [--run-id <id>] -- <git-args...>',
         '  cleanup [--run-id <id>]',
         '',
@@ -758,6 +837,9 @@ async function main() {
       break
     case 'screenshot':
       await cmdScreenshot(flags)
+      break
+    case 'record':
+      await cmdRecord(flags)
       break
     case 'git':
       cmdGit(flags, positional)
