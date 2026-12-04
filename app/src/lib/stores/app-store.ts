@@ -5644,7 +5644,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
     const freshRepo = await this.setRefreshedGitHubRepository(
       repository,
-      ghRepo
+      ghRepo,
+      repository.login ?? account.login
     )
 
     await this.refreshBranchProtectionState(freshRepo)
@@ -5663,11 +5664,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /** Set refreshed GitHub metadata, keeping the repository's in-memory state. */
   private async setRefreshedGitHubRepository(
     repository: Repository,
-    gitHubRepository: GitHubRepository
+    gitHubRepository: GitHubRepository,
+    assignLogin?: string | null
   ) {
     const updated = await this.repositoriesStore.setGitHubRepository(
       repository,
-      gitHubRepository
+      gitHubRepository,
+      assignLogin
     )
     this.adoptRepository(updated)
     return updated
@@ -10155,8 +10158,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
             )
           )
         }
-        let refreshedRepo = addedRepo
-        if (assignment != null) {
+        const latestAddedRepo =
+          (await this.repositoriesStore.getAll()).find(
+            r => r.id === addedRepo.id
+          ) ?? addedRepo
+        let refreshedRepo = latestAddedRepo
+        if (assignment != null && latestAddedRepo.login === null) {
           const gitHubRepository = isAccessibleRepository(assignment)
             ? await this.repositoriesStore.upsertGitHubRepository(
                 assignment.account.endpoint,
@@ -10167,11 +10174,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
                 assignment
               )
           refreshedRepo = await this.repositoriesStore.setGitHubRepository(
-            addedRepo,
+            latestAddedRepo,
             gitHubRepository,
             assignment.account.login
           )
-        } else if (remote !== null) {
+        } else if (remote !== null && latestAddedRepo.login === null) {
           const match = matchGitHubRepository(accounts, remote.url)
           if (match !== null) {
             const { account, owner, name } = match
@@ -10180,7 +10187,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
                 toAnonymousMatch(account.endpoint, owner, name)
               )
             refreshedRepo = await this.repositoriesStore.setGitHubRepository(
-              addedRepo,
+              latestAddedRepo,
               gitHubRepository
             )
           }
