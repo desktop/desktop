@@ -982,4 +982,276 @@ describe('git/assisted-commit', () => {
     )
     finalizeAssistedCommitTransaction(result)
   })
+  it('splits a single new-file text-hunk across commits via partialChanges', async t => {
+    const repository = await seed(t, { 'README.md': 'init\n' })
+    const content = [
+      '<main>',
+      '  <h1>App</h1>',
+      '  <section id="a">A</section>',
+      '  <section id="b">B</section>',
+      '</main>',
+      '',
+    ].join('\n')
+    await writeFile(join(repository.path, 'index.html'), content)
+    const input = await request(repository, ['index.html'])
+    const result = await withAssistedCommitSnapshot(
+      repository,
+      input,
+      async snapshot => {
+        assert.strictEqual(snapshot.analysis.changes.length, 1)
+        const [change] = snapshot.analysis.changes
+        assert.strictEqual(change.kind, 'text-hunk')
+        assert.strictEqual(change.changedLineCount, 5)
+        assert.match(change.diff, /\+<main>/)
+        assert.doesNotMatch(change.diff, /\[1\]\+<main>/)
+        const validated = await validateAssistedCommitPlan(snapshot, {
+          snapshotId: snapshot.id,
+          commits: [
+            {
+              title: 'Add app shell',
+              changeIds: [],
+              partialChanges: [
+                {
+                  changeId: change.id,
+                  lineRanges: [
+                    { start: 1, end: 2 },
+                    { start: 5, end: 5 },
+                  ],
+                },
+              ],
+            },
+            {
+              title: 'Add section A',
+              changeIds: [],
+              partialChanges: [
+                { changeId: change.id, lineRanges: [{ start: 3, end: 3 }] },
+              ],
+            },
+            {
+              title: 'Add section B',
+              changeIds: [],
+              partialChanges: [
+                { changeId: change.id, lineRanges: [{ start: 4, end: 4 }] },
+              ],
+            },
+          ],
+        })
+        return executeAssistedCommitPlan(snapshot, validated)
+      }
+    )
+    assert.strictEqual(result.commits.length, 3)
+    assert.strictEqual(
+      (
+        await commitBytes(repository, result.commits[0], 'index.html')
+      )?.toString('utf8'),
+      '<main>\n  <h1>App</h1>\n</main>\n'
+    )
+    assert.strictEqual(
+      (
+        await commitBytes(repository, result.commits[1], 'index.html')
+      )?.toString('utf8'),
+      '<main>\n  <h1>App</h1>\n  <section id="a">A</section>\n</main>\n'
+    )
+    assert.strictEqual(
+      (
+        await commitBytes(repository, result.commits[2], 'index.html')
+      )?.toString('utf8'),
+      content
+    )
+    finalizeAssistedCommitTransaction(result)
+  })
+  it('splits a modified text-hunk with additions and deletions via partialChanges', async t => {
+    const repository = await seed(t, {
+      'app.txt': 'header\noldA\nkeep\noldB\nfooter\n',
+    })
+    const updated = 'header\nnewA\nkeep\nnewB\nfooter\n'
+    await writeFile(join(repository.path, 'app.txt'), updated)
+    const input = await request(repository, ['app.txt'])
+    const result = await withAssistedCommitSnapshot(
+      repository,
+      input,
+      async snapshot => {
+        assert.strictEqual(snapshot.analysis.changes.length, 1)
+        const [change] = snapshot.analysis.changes
+        assert.strictEqual(change.changedLineCount, 4)
+        const validated = await validateAssistedCommitPlan(snapshot, {
+          snapshotId: snapshot.id,
+          commits: [
+            {
+              title: 'Replace A',
+              changeIds: [],
+              partialChanges: [
+                { changeId: change.id, lineRanges: [{ start: 1, end: 2 }] },
+              ],
+            },
+            {
+              title: 'Replace B',
+              changeIds: [],
+              partialChanges: [
+                { changeId: change.id, lineRanges: [{ start: 3, end: 4 }] },
+              ],
+            },
+          ],
+        })
+        return executeAssistedCommitPlan(snapshot, validated)
+      }
+    )
+    assert.strictEqual(result.commits.length, 2)
+    assert.strictEqual(
+      (await commitBytes(repository, result.commits[0], 'app.txt'))?.toString(
+        'utf8'
+      ),
+      'header\nnewA\nkeep\noldB\nfooter\n'
+    )
+    assert.strictEqual(
+      (await commitBytes(repository, result.commits[1], 'app.txt'))?.toString(
+        'utf8'
+      ),
+      updated
+    )
+    finalizeAssistedCommitTransaction(result)
+  })
+  it('rejects invalid partialChanges ranges, overlaps, omissions, and atomic targets', async t => {
+    const repository = await seed(t, {
+      'text.txt': 'one\n',
+    })
+    await writeFile(join(repository.path, 'text.txt'), 'one\ntwo\nthree\n')
+    await writeFile(join(repository.path, 'bin.dat'), Buffer.from([0, 1, 2, 3]))
+    const input = await request(repository, ['text.txt', 'bin.dat'])
+    await withAssistedCommitSnapshot(repository, input, async snapshot => {
+      const text = snapshot.analysis.changes.find(c => c.path === 'text.txt')!
+      const binary = snapshot.analysis.changes.find(c => c.path === 'bin.dat')!
+      assert.strictEqual(text.kind, 'text-hunk')
+      assert.strictEqual(text.changedLineCount, 2)
+      assert.strictEqual(binary.kind, 'atomic')
+      const badPlans = [
+        // Overlapping partial line ranges
+        {
+          snapshotId: snapshot.id,
+          commits: [
+            {
+              title: 'First',
+              changeIds: [binary.id],
+              partialChanges: [
+                { changeId: text.id, lineRanges: [{ start: 1, end: 2 }] },
+              ],
+            },
+            {
+              title: 'Second',
+              changeIds: [],
+              partialChanges: [
+                { changeId: text.id, lineRanges: [{ start: 2, end: 2 }] },
+              ],
+            },
+          ],
+        },
+        // Omitted changed line
+        {
+          snapshotId: snapshot.id,
+          commits: [
+            {
+              title: 'Incomplete',
+              changeIds: [binary.id],
+              partialChanges: [
+                { changeId: text.id, lineRanges: [{ start: 1, end: 1 }] },
+              ],
+            },
+          ],
+        },
+        // Combining whole changeId and partialChanges for same change
+        {
+          snapshotId: snapshot.id,
+          commits: [
+            {
+              title: 'Duplicate',
+              changeIds: [binary.id, text.id],
+              partialChanges: [
+                { changeId: text.id, lineRanges: [{ start: 1, end: 2 }] },
+              ],
+            },
+          ],
+        },
+        // Partial ranges on atomic change
+        {
+          snapshotId: snapshot.id,
+          commits: [
+            {
+              title: 'Atomic partial',
+              changeIds: [text.id],
+              partialChanges: [
+                { changeId: binary.id, lineRanges: [{ start: 1, end: 1 }] },
+              ],
+            },
+          ],
+        },
+      ]
+      for (const bad of badPlans) {
+        await assert.rejects(
+          () => validateAssistedCommitPlan(snapshot, bad),
+          (error: unknown) =>
+            error instanceof AssistedCommitError &&
+            error.code === 'invalid-plan'
+        )
+      }
+    })
+  })
+
+  it('rejects partial hunk splits that would concatenate an unterminated EOF line with later bytes', async t => {
+    const repository = await seed(t, { 'eof.txt': 'old' })
+    await writeFile(join(repository.path, 'eof.txt'), 'new\nextra\n')
+    const input = await request(repository, ['eof.txt'])
+    await withAssistedCommitSnapshot(repository, input, async snapshot => {
+      const hunk = snapshot.analysis.changes.find(c => c.path === 'eof.txt')
+      assert.ok(hunk !== undefined)
+      assert.strictEqual(hunk.changedLineCount, 3)
+
+      // Commit 1 owns [3] (+extra), leaving [1] (-old, no trailing newline) before +extra -> would fuse to "oldextra\n"
+      await assert.rejects(
+        () =>
+          validateAssistedCommitPlan(snapshot, {
+            snapshotId: snapshot.id,
+            commits: [
+              {
+                title: 'Add extra line',
+                changeIds: [],
+                partialChanges: [
+                  { changeId: hunk.id, lineRanges: [{ start: 3, end: 3 }] },
+                ],
+              },
+              {
+                title: 'Replace old with new',
+                changeIds: [],
+                partialChanges: [
+                  { changeId: hunk.id, lineRanges: [{ start: 1, end: 2 }] },
+                ],
+              },
+            ],
+          }),
+        (error: unknown) =>
+          error instanceof AssistedCommitError && error.code === 'unsafe-plan'
+      )
+
+      // Deleting [1] and adding [2] first emits "new\n" (terminated), then adding [3] emits "new\nextra\n" -> valid
+      const checked = await validateAssistedCommitPlan(snapshot, {
+        snapshotId: snapshot.id,
+        commits: [
+          {
+            title: 'Replace old with new',
+            changeIds: [],
+            partialChanges: [
+              { changeId: hunk.id, lineRanges: [{ start: 1, end: 2 }] },
+            ],
+          },
+          {
+            title: 'Add extra line',
+            changeIds: [],
+            partialChanges: [
+              { changeId: hunk.id, lineRanges: [{ start: 3, end: 3 }] },
+            ],
+          },
+        ],
+      })
+      assert.strictEqual(checked.trees.length, 2)
+    })
+  })
 })

@@ -52,11 +52,17 @@ Common folders or a shared app are evidence, not reasons to merge unrelated
 features. Dependency ordering can yield separate coherent commits; it does not
 require one large commit. There is no minimum count or per-file/folder/step quota.
 
-Every supplied ID remains indivisible, including a whole-file addition hunk
-or a shared README/UI/style unit spanning multiple features. Such a unit is
-assigned once and may prevent an ideal per-feature split. The prompt asks for
-only necessary linked grouping, not collapse of every independent feature
-because it shares a path. It cannot change snapshot granularity or divide IDs.
+Atomic change IDs remain indivisible (binaries, renames, copies, symlinks,
+mode-only changes, full deletions, and large files). Text-hunk change IDs
+(`kind: "text-hunk"`) may either be assigned whole in `changeIds` or partitioned
+across commits using `partialChanges` with 1-based inclusive changed-line ranges
+(`1..changedLineCount`), with zero gaps and zero overlaps. When formatting the
+model prompt, Desktop prefixes each changed line in a `text-hunk` diff with its
+1-based index (`[1]`, `[2]`, ...) while keeping raw unified diffs in the
+snapshot for recovery. Desktop validates every cumulative intermediate tree
+before execution and rejects unsafe boundaries (such as splitting an
+unterminated EOF line before subsequent additions), falling back to a single
+whole-selection commit when needed.
 One commit remains correct for a single purpose or unavoidable indivisibility,
 and is also an acceptable outcome whenever the planner cannot confidently split
 the selection. It must still accurately describe and own every selected unit.
@@ -97,7 +103,13 @@ these existing validators.
     {
       "title": "Describe only this group's selected changes",
       "description": "Optional body following applicable instructions",
-      "changeIds": ["opaque-change"]
+      "changeIds": ["opaque-change"],
+      "partialChanges": [
+        {
+          "changeId": "opaque-text-hunk",
+          "lineRanges": [{ "start": 1, "end": 5 }]
+        }
+      ]
     }
   ]
 }

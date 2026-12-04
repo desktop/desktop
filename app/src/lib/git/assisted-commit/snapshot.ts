@@ -60,6 +60,7 @@ import {
 } from './git'
 import {
   disposedSnapshots,
+  FrozenHunkLine,
   IAssistedCommitData,
   IFrozenFile,
   ITreeEntry,
@@ -643,6 +644,8 @@ export async function captureAssistedCommitSnapshot(
     )
     const files: IFrozenFile[] = []
     const changes: IAssistedCommitChange[] = []
+    let nextChangeIndex = 0
+    const nextChangeId = () => `c${++nextChangeIndex}`
     const scratchIndex = join(temporaryDirectory, 'capture-index')
     const fileMode = await privateGit(
       context,
@@ -1014,12 +1017,12 @@ export async function captureAssistedCommitSnapshot(
         selected?.mode === '120000' ||
         !text ||
         (selectedDiff.parsed?.hunks.length ?? 0) === 0
-      const atomicId = atomic ? randomUUID() : null
+      const atomicId = atomic ? nextChangeId() : null
       const hunks =
         atomic || selectedDiff.parsed === null
           ? []
           : selectedDiff.parsed.hunks.map(hunk => {
-              const id = randomUUID()
+              const id = nextChangeId()
               const start =
                 hunk.header.oldLineCount === 0
                   ? hunk.header.oldStartLine
@@ -1033,21 +1036,35 @@ export async function captureAssistedCommitSnapshot(
                   )
                   .map(lineBytes)
               )
-              const hunkText = hunk.lines
-                .map(
-                  line =>
-                    `${line.text}\n${
-                      line.noTrailingNewLine
-                        ? '\\ No newline at end of file\n'
-                        : ''
-                    }`
-                )
-                .join('')
+              const frozenLines: FrozenHunkLine[] = []
+              let changedLineCount = 0
+              const rawLines: string[] = []
+              for (const line of hunk.lines) {
+                const suffix = line.noTrailingNewLine
+                  ? '\n\\ No newline at end of file\n'
+                  : '\n'
+                rawLines.push(`${line.text}${suffix}`)
+                if (line.type === DiffLineType.Context) {
+                  frozenLines.push({ type: 'context', bytes: lineBytes(line) })
+                } else if (
+                  line.type === DiffLineType.Add ||
+                  line.type === DiffLineType.Delete
+                ) {
+                  changedLineCount++
+                  frozenLines.push({
+                    type: line.type === DiffLineType.Add ? 'add' : 'delete',
+                    bytes: lineBytes(line),
+                    changeLineIndex: changedLineCount,
+                  })
+                }
+              }
+              const hunkText = rawLines.join('')
               changes.push(
                 Object.freeze({
                   id,
                   kind: 'text-hunk',
                   path: file.path,
+                  changedLineCount,
                   diff: `${selectedDiff.parsed?.header ?? ''}\n${hunkText}`,
                 })
               )
@@ -1056,6 +1073,8 @@ export async function captureAssistedCommitSnapshot(
                 start,
                 end: start + hunk.header.oldLineCount,
                 replacement,
+                changedLineCount,
+                lines: Object.freeze(frozenLines),
               }
             })
       if (atomicId !== null) {

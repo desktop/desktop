@@ -21,6 +21,7 @@ export type CopilotResponseSchema =
       readonly type: 'string'
       readonly enum?: ReadonlyArray<string>
     }
+  | { readonly type: 'integer' }
   | { readonly type: 'null' | readonly ['string', 'null'] }
   | { readonly anyOf: ReadonlyArray<CopilotResponseSchema> }
 
