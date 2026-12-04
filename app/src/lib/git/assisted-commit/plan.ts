@@ -256,6 +256,22 @@ function cumulativeContent(
   const lines = splitByteLines(file.baseBytes)
   const buffers: Buffer[] = []
   let cursor = 0
+  let trailingUnterminatedPartialLine = false
+  const appendBuffer = (chunk: Buffer, fromPartialHunk: boolean) => {
+    if (chunk.length === 0) {
+      return
+    }
+    if (trailingUnterminatedPartialLine) {
+      throw new AssistedCommitError(
+        'unsafe-plan',
+        'Partial hunk boundary would concatenate an unterminated line with following content',
+        { diagnostic: 'plan-rejected' }
+      )
+    }
+    buffers.push(chunk)
+    trailingUnterminatedPartialLine =
+      fromPartialHunk && chunk[chunk.length - 1] !== 0x0a
+  }
   for (const hunk of file.hunks) {
     const whole = selectedIds.has(hunk.id)
     const owned = selectedLines.get(hunk.id)
@@ -269,25 +285,25 @@ function cumulativeContent(
         { diagnostic: 'plan-rejected' }
       )
     }
-    buffers.push(Buffer.concat(lines.slice(cursor, hunk.start)))
+    appendBuffer(Buffer.concat(lines.slice(cursor, hunk.start)), false)
     if (whole) {
-      buffers.push(hunk.replacement)
+      appendBuffer(hunk.replacement, false)
     } else if (owned !== undefined) {
       for (const line of hunk.lines) {
         if (line.type === 'context') {
-          buffers.push(line.bytes)
+          appendBuffer(line.bytes, true)
         } else if (line.type === 'add') {
           if (owned.has(line.changeLineIndex)) {
-            buffers.push(line.bytes)
+            appendBuffer(line.bytes, true)
           }
         } else if (!owned.has(line.changeLineIndex)) {
-          buffers.push(line.bytes)
+          appendBuffer(line.bytes, true)
         }
       }
     }
     cursor = hunk.end
   }
-  buffers.push(Buffer.concat(lines.slice(cursor)))
+  appendBuffer(Buffer.concat(lines.slice(cursor)), false)
   return Buffer.concat(buffers)
 }
 

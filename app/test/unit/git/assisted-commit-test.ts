@@ -1002,8 +1002,8 @@ describe('git/assisted-commit', () => {
         const [change] = snapshot.analysis.changes
         assert.strictEqual(change.kind, 'text-hunk')
         assert.strictEqual(change.changedLineCount, 5)
-        assert.match(change.diff, /\[1\]\+<main>/)
-        assert.match(change.diff, /\[5\]\+<\/main>/)
+        assert.match(change.diff, /\+<main>/)
+        assert.doesNotMatch(change.diff, /\[1\]\+<main>/)
         const validated = await validateAssistedCommitPlan(snapshot, {
           snapshotId: snapshot.id,
           commits: [
@@ -1193,6 +1193,65 @@ describe('git/assisted-commit', () => {
             error.code === 'invalid-plan'
         )
       }
+    })
+  })
+
+  it('rejects partial hunk splits that would concatenate an unterminated EOF line with later bytes', async t => {
+    const repository = await seed(t, { 'eof.txt': 'old' })
+    await writeFile(join(repository.path, 'eof.txt'), 'new\nextra\n')
+    const input = await request(repository, ['eof.txt'])
+    await withAssistedCommitSnapshot(repository, input, async snapshot => {
+      const hunk = snapshot.analysis.changes.find(c => c.path === 'eof.txt')
+      assert.ok(hunk !== undefined)
+      assert.strictEqual(hunk.changedLineCount, 3)
+
+      // Commit 1 owns [3] (+extra), leaving [1] (-old, no trailing newline) before +extra -> would fuse to "oldextra\n"
+      await assert.rejects(
+        () =>
+          validateAssistedCommitPlan(snapshot, {
+            snapshotId: snapshot.id,
+            commits: [
+              {
+                title: 'Add extra line',
+                changeIds: [],
+                partialChanges: [
+                  { changeId: hunk.id, lineRanges: [{ start: 3, end: 3 }] },
+                ],
+              },
+              {
+                title: 'Replace old with new',
+                changeIds: [],
+                partialChanges: [
+                  { changeId: hunk.id, lineRanges: [{ start: 1, end: 2 }] },
+                ],
+              },
+            ],
+          }),
+        (error: unknown) =>
+          error instanceof AssistedCommitError && error.code === 'unsafe-plan'
+      )
+
+      // Deleting [1] and adding [2] first emits "new\n" (terminated), then adding [3] emits "new\nextra\n" -> valid
+      const checked = await validateAssistedCommitPlan(snapshot, {
+        snapshotId: snapshot.id,
+        commits: [
+          {
+            title: 'Replace old with new',
+            changeIds: [],
+            partialChanges: [
+              { changeId: hunk.id, lineRanges: [{ start: 1, end: 2 }] },
+            ],
+          },
+          {
+            title: 'Add extra line',
+            changeIds: [],
+            partialChanges: [
+              { changeId: hunk.id, lineRanges: [{ start: 3, end: 3 }] },
+            ],
+          },
+        ],
+      })
+      assert.strictEqual(checked.trees.length, 2)
     })
   })
 })
