@@ -491,8 +491,9 @@ Do not invent boundaries or split merely to increase the number of commits.
 A single commit is correct for one purpose or unavoidable indivisibility.
 
 When to split into multiple commits:
-- Put each independent feature, tool, module, script, or unrelated fix in its own focused commit rather than collapsing them under an umbrella title hiding independent features.
-- Do not merge distinct features or tools merely because they live in the same app/folder or share a broad theme or storage mechanism (for example, independent converter and stopwatch features in the same folder must stay in separate commits; keep each feature's own implementation, UI and tests together when the units permit).
+- Put each independent feature, tool, module, script, or unrelated fix in its own focused commit rather than collapsing them under an umbrella title hiding independent features or bucketing multiple features together.
+- Check every proposed commit title: if a commit title lists multiple distinct features, tools, or modules (for example, "Add A, B, and C" or "Add X and Y") whose units are separable, split them into one focused commit per independent feature or module instead of combining them.
+- Do not merge distinct features or tools merely because they live in the same app/folder or share a broad theme, category, or storage mechanism (for example, independent converter and stopwatch features in the same folder must stay in separate commits; keep each feature's own implementation, UI and tests together when the units permit).
 - A shared README, docs or monolithic UI/style unit can cover multiple features: assign it exactly once, keeping only the necessarily linked changes together.
 - When multiple independent feature or module units are accompanied by shared entry-point, page/layout, stylesheet, and shared documentation (such as a shared README) units that wire or document all of them together, commit each independent feature or module FIRST in its own focused commit, then group those shared entry-point, styling, and documentation units together into ONE final integration commit after the modules they reference or document.
 - Do not use one shared path to collapse all independent features into one commit.
@@ -531,7 +532,7 @@ Before returning your final JSON, verify:
 - An uncertain-boundaries response includes a nonblank whole-selection title.
 - For "plan", set top-level "title" and "description" to ""; for "uncertain-boundaries", set "commits" to [].${
     mode === 'plan'
-      ? '\n- Do not collapse multiple independent feature or module units into one umbrella commit.'
+      ? '\n- Do not collapse multiple independent feature or module units into one umbrella commit or multi-feature bucket; put each independent feature/module in its own commit first, and group shared entry-point/layout/style/README units into one final integration commit after them.'
       : ''
   }
 Correct any violation before responding. Return only the final JSON.
