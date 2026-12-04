@@ -121,9 +121,17 @@ export class OpenWithExternalEditor extends React.Component<
     this.userChangedSelection = true
     const value = event.currentTarget.value
     if (value === CustomIntegrationValue) {
-      this.setState({ useCustomEditor: true, selectedEditor: null })
+      this.setState({
+        useCustomEditor: true,
+        selectedEditor: null,
+        suggestionHint: null,
+      })
     } else {
-      this.setState({ useCustomEditor: false, selectedEditor: value })
+      this.setState({
+        useCustomEditor: false,
+        selectedEditor: value,
+        suggestionHint: null,
+      })
     }
   }
 

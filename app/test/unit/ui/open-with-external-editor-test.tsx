@@ -84,6 +84,20 @@ describe('OpenWithExternalEditor editor suggestion', () => {
     assert.equal(screen.queryByText(/Suggested for/), null)
   })
 
+  it('clears the suggestion hint when the user changes editors', async () => {
+    detect = async () => new Set<ProjectType>(['ios'])
+
+    const select = await renderDialog()
+
+    await waitFor(() => assert.equal(select.value, 'Xcode'))
+    await screen.findByText('Suggested for this iOS project')
+
+    fireEvent.change(select, { target: { value: 'Visual Studio Code' } })
+
+    assert.equal(select.value, 'Visual Studio Code')
+    assert.equal(screen.queryByText(/Suggested for/), null)
+  })
+
   it('does not override a choice the user made before detection finished', async () => {
     let finishDetection: (types: ReadonlySet<ProjectType>) => void = () => {}
     detect = () =>
