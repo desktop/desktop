@@ -4088,6 +4088,7 @@ export class Dispatcher {
 
     if (result === RebaseResult.CompletedWithoutError) {
       const status = await this.appStore._loadStatus(repository)
+      let shaToSelect: string | null = null
       if (status !== null && status.currentTip !== undefined) {
         this.appStore._updateMultiCommitOperationUndoExpectedTip(
           repository,
@@ -4097,11 +4098,15 @@ export class Dispatcher {
           offsetFromHead > 0
             ? await getCommit(repository, `HEAD~${offsetFromHead}`)
             : null
-        const shaToSelect = rewordedCommit?.sha ?? status.currentTip
-        await this.changeCommitSelection(repository, [shaToSelect], true)
+        shaToSelect = rewordedCommit?.sha ?? status.currentTip
       }
 
       await this.completeMultiCommitOperation(repository, 1)
+
+      if (shaToSelect !== null) {
+        this.changeCommitSelection(repository, [shaToSelect], true)
+        await this.loadChangedFilesForCurrentSelection(repository)
+      }
       return
     }
 
