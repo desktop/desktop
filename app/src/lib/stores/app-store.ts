@@ -11855,7 +11855,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         progressCallback: isHead ? undefined : progressCallback,
         onHookProgress: this.onHookProgress(repository),
         onHookFailure: this.onHookFailure(() => (aborted = true)),
-      })
+      }).catch(err => (aborted ? RebaseResult.Aborted : Promise.reject(err)))
     )
 
     if (aborted) {
