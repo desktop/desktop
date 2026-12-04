@@ -459,9 +459,10 @@ export async function reword(
     }
 
     const gitEditor = `cat ${toShellSingleQuotedPath(messagePath)} >`
+    const treeBefore = await getTreeSHA(repository, 'HEAD')
 
     startedRebase = true
-    return await rebaseInteractive(
+    const result = await rebaseInteractive(
       repository,
       todoPath,
       lastRetainedCommitRef,
@@ -479,6 +480,18 @@ export async function reword(
         commits,
       }
     )
+
+    if (result === RebaseResult.CompletedWithoutError) {
+      const treeAfter = await getTreeSHA(repository, 'HEAD')
+      if (treeBefore !== null && treeAfter !== treeBefore) {
+        await reset(repository, GitResetMode.Hard, currentHeadSha)
+        throw new Error(
+          'Unable to edit commit message because a Git hook modified the commit contents. The edit was rolled back to avoid altering repository files.'
+        )
+      }
+    }
+
+    return result
   } catch (e) {
     // Only abort if we initiated the rebase and Git did not reject because
     // another rebase was already running (TOCTOU race protection).

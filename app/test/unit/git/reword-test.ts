@@ -288,6 +288,39 @@ describe('git/reword', () => {
     )
   })
 
+  it('rolls back non-HEAD reword if a Git hook mutates commit contents', async t => {
+    if (process.platform === 'win32') {
+      return
+    }
+
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const first = await addCommit(repository, 'first', 'First')
+    const second = await addCommit(repository, 'second', 'Second')
+    const third = await addCommit(repository, 'third', 'Third')
+    const treeBefore = await getTreeSHA(repository, 'HEAD')
+
+    const hooksDir = Path.join(repository.path, '.git', 'hooks')
+    await mkdir(hooksDir, { recursive: true })
+    const hookPath = Path.join(hooksDir, 'post-rewrite')
+    await writeFile(
+      hookPath,
+      '#!/bin/sh\nif [ "$1" = "rebase" ]; then\n  printf "hook-mutated\\n" > second.txt\n  git add second.txt\n  git commit --amend --no-verify --no-edit >/dev/null 2>&1\nfi\n'
+    )
+    await chmod(hookPath, 0o755)
+
+    await assert.rejects(
+      reword(repository, second, first.sha, 'Second edited\n'),
+      /hook modified the commit contents/i
+    )
+
+    assert.equal((await getCommit(repository, 'HEAD'))?.sha, third.sha)
+    assert.equal(await getTreeSHA(repository, 'HEAD'), treeBefore)
+    assert.equal(
+      await readFile(Path.join(repository.path, 'second.txt'), 'utf8'),
+      'second content\n'
+    )
+  })
+
   it('does not abort an already in-progress external rebase', async t => {
     const repository = await setupEmptyRepositoryDefaultMain(t)
     const first = await addCommit(repository, 'first', 'First')
