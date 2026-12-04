@@ -31,8 +31,9 @@ minimal placeholder stubs or empty commit plans). The model-facing assisted
 envelope therefore uses a single flat object under `result` (`kind`,
 `snapshotId`, `commits`, `title`, `description`) with no `anyOf` union: `plan`
 sets top-level `title` and `description` to `""`, and `uncertain-boundaries`
-sets `commits` to `[]`. Descriptions are strings, with `""` representing no
-body. `parseCopilotAssistedCommitStructuredResponse` accepts only this explicit
+sets `commits` to `[]`. Each commit object includes `changeIds`,
+`partialChanges` (with integer `from`/`to` line ranges normalized to
+`start`/`end`), `title`, and `description` (with `""` representing no body). `parseCopilotAssistedCommitStructuredResponse` accepts only this explicit
 bare JSON envelope, checks its size and branch fields, strips unused branch
 fields, then delegates to the existing `validateCopilotAssistedCommitResponse`. The backend-independent bare-outcome
 parser and application types expose those same two outcomes. A plan may contain
