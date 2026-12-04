@@ -8,7 +8,11 @@ import { MultiCommitOperationKind } from '../../models/multi-commit-operation'
 import { IMultiCommitOperationProgress } from '../../models/progress'
 import { Repository } from '../../models/repository'
 import { git, IGitExecutionOptions } from './core'
-import { isCoAuthoredByTrailer, parseTrailers } from './interpret-trailers'
+import {
+  getTrailerSeparatorCharacters,
+  isCoAuthoredByTrailer,
+  parseTrailers,
+} from './interpret-trailers'
 import { getCommits } from './log'
 import {
   abortRebase,
@@ -122,18 +126,35 @@ export async function extractEditableCommitMessage(
     return { summary, description: body, coAuthors: [] }
   }
 
-  // Only remove valid Co-authored-by lines within the trailing trailer block
-  // (after the last blank line in the body) so prose or malformed lines remain.
+  // Only remove valid Co-authored-by trailer spans (including RFC822 folded
+  // continuation lines) within the trailing trailer block so prose and
+  // malformed lines remain intact.
+  const separators = await getTrailerSeparatorCharacters(repository)
   const lines = body.split('\n')
   const trailerBlockStart = lines.lastIndexOf('') + 1
-  const coAuthorLineRe = /^co-authored-by[:=]\s*(.+)$/i
+  const coAuthorLineRe = /^co-authored-by(.)\s*(.*)$/i
   const keptTrailing: string[] = []
-  for (let i = trailerBlockStart; i < lines.length; i++) {
-    const match = coAuthorLineRe.exec(lines[i])
-    if (match !== null && validCoAuthorValues.has(match[1].trim())) {
+  let i = trailerBlockStart
+  while (i < lines.length) {
+    let spanEnd = i + 1
+    while (spanEnd < lines.length && /^[ \t]+\S/.test(lines[spanEnd])) {
+      spanEnd++
+    }
+    const unfolded = [
+      lines[i].trimEnd(),
+      ...lines.slice(i + 1, spanEnd).map(l => l.trim()),
+    ].join(' ')
+    const match = coAuthorLineRe.exec(unfolded)
+    if (
+      match !== null &&
+      separators.includes(match[1]) &&
+      validCoAuthorValues.has(match[2].trim())
+    ) {
+      i = spanEnd
       continue
     }
-    keptTrailing.push(lines[i])
+    keptTrailing.push(...lines.slice(i, spanEnd))
+    i = spanEnd
   }
 
   const prefixLines = lines.slice(0, trailerBlockStart)
