@@ -161,4 +161,114 @@ describe('standalone assisted coordinator', () => {
       })
     })
   }
+
+  it('refreshes cached availability without letting stale runtime checks overwrite sign-out', async t => {
+    const previousPreview = process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+    process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = '1'
+    t.after(() => {
+      if (previousPreview === undefined) {
+        delete process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+      } else {
+        process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = previousPreview
+      }
+    })
+
+    const repository = await seed(t, { file: 'unchanged\n' })
+    const cache = createTestRepositoryStateCache()
+    const credentials = createTestAccountsStore()
+    const account = await credentials.addAccount(makeCopilotAccount())
+    assert.ok(account !== null)
+
+    const planner = createMockPlanner(t)
+    const runtimeCheck = deferred<boolean>()
+    t.mock.method(
+      planner.store,
+      'isAssistedCommitRuntimeAvailable',
+      () => runtimeCheck.promise
+    )
+
+    let accounts = [account]
+    let changeNotifications = 0
+    const host: IAssistedCommitRepository = {
+      getCurrent: repo => repo,
+      refresh: async () => {},
+      refreshAll: async () => {},
+      loadHistory: async () => {},
+      recordCommit: async () => {},
+    }
+    const coordinator = new AssistedCommitCoordinator(
+      cache,
+      credentials,
+      planner.store,
+      new PopupManager(),
+      host,
+      () => ({
+        accounts,
+        providers: [],
+        models: new Map(),
+        selectedRepository: repository,
+        hideWhitespace: false,
+      }),
+      async () => {
+        throw new Error('Availability checks must never resolve a model')
+      },
+      {
+        changed: () => {
+          changeNotifications++
+        },
+        error: () => {},
+      }
+    )
+
+    // Initialize cache entry with assistedCommitAvailable = false
+    cache.get(repository)
+    assert.strictEqual(
+      cache.get(repository).changesState.assistedCommitAvailable,
+      false
+    )
+
+    // Start refresh while signed in; sign out before async runtime check resolves
+    const pendingRefresh = coordinator.context.refreshAvailability([repository])
+    accounts = []
+    await coordinator.context.refreshAvailability([repository])
+    runtimeCheck.resolve(true)
+    await pendingRefresh
+
+    assert.strictEqual(
+      cache.get(repository).changesState.assistedCommitAvailable,
+      false
+    )
+    assert.strictEqual(changeNotifications, 0)
+
+    // Sign back in; refreshAvailability flips cached value to true and emits change
+    accounts = [account]
+    await coordinator.context.refreshAvailability([repository])
+    assert.strictEqual(
+      cache.get(repository).changesState.assistedCommitAvailable,
+      true
+    )
+    assert.strictEqual(changeNotifications, 1)
+
+    // Sign out again; flips back to false and emits change
+    accounts = []
+    await coordinator.context.refreshAvailability([repository])
+    assert.strictEqual(
+      cache.get(repository).changesState.assistedCommitAvailable,
+      false
+    )
+    assert.strictEqual(changeNotifications, 2)
+
+    // isAvailable() also re-checks eligibility after awaiting runtime availability
+    accounts = [account]
+    const pendingCheck = deferred<boolean>()
+    t.mock.method(
+      planner.store,
+      'isAssistedCommitRuntimeAvailable',
+      () => pendingCheck.promise
+    )
+    const availabilityPromise = coordinator.context.isAvailable(repository)
+    accounts = []
+    pendingCheck.resolve(true)
+    assert.strictEqual(await availabilityPromise, false)
+  })
 })
