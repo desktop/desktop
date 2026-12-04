@@ -578,4 +578,81 @@ describe('AppStore & Dispatcher reword flow', () => {
       ).multiCommitOperationUndoState
     assert.equal(undoState?.expectedTipSha, headBefore.sha)
   })
+
+  it('captures live HEAD as Undo target when an external empty commit advances HEAD before submit', async t => {
+    const repository = await initRepo(t)
+    const commitsBefore = await getCommits(repository, 'HEAD', 5)
+    const secondCommit = commitsBefore[1]
+    const firstCommit = commitsBefore[2]
+
+    // Advance live HEAD externally with an empty commit WITHOUT refreshing Desktop cache
+    await exec(
+      ['commit', '--allow-empty', '-m', 'External empty before submit'],
+      repository.path
+    )
+    const livePreRewordHead = await getCommit(repository, 'HEAD')
+    assert.ok(livePreRewordHead)
+    assert.equal(livePreRewordHead.summary, 'External empty before submit')
+
+    await dispatcher.reword(
+      repository,
+      secondCommit,
+      firstCommit.sha,
+      { summary: 'Second edited with external empty', description: null },
+      true
+    )
+
+    const undoState =
+      appStore['repositoryStateCache'].get(
+        repository
+      ).multiCommitOperationUndoState
+    assert.equal(undoState?.undoSha, livePreRewordHead.sha)
+
+    const tip =
+      appStore['repositoryStateCache'].get(repository).branchesState.tip
+    if (tip.kind !== TipState.Valid) {
+      assert.fail(`Expected valid tip, got ${tip.kind}`)
+    }
+
+    const undoOk = await appStore._undoMultiCommitOperation(
+      {
+        step: { kind: MultiCommitOperationStepKind.ShowProgress },
+        operationDetail: {
+          kind: MultiCommitOperationKind.Reword,
+          targetCommit: secondCommit,
+          lastRetainedCommitRef: firstCommit.sha,
+          commitContext: {
+            summary: 'Second edited with external empty',
+            description: null,
+          },
+          commits: [secondCommit],
+          currentTip: livePreRewordHead.sha,
+        },
+        progress: {
+          kind: 'multiCommitOperation',
+          value: 1,
+          position: 1,
+          totalCommitCount: 1,
+          currentCommitSummary: '',
+        },
+        targetBranch: tip.branch,
+        originalBranchTip: livePreRewordHead.sha,
+        userHasResolvedConflicts: false,
+        useCopilotConflictResolution: false,
+        copilotResolutions: null,
+        copilotSkippedFiles: null,
+        copilotResolutionProgress: null,
+        copilotResolutionSummary: null,
+        copilotResolutionAbortController: null,
+        copilotResolutionModel: null,
+      },
+      repository,
+      1
+    )
+
+    assert.equal(undoOk, true)
+    const restoredHead = await getCommit(repository, 'HEAD')
+    assert.equal(restoredHead?.sha, livePreRewordHead.sha)
+    assert.equal(restoredHead?.summary, 'External empty before submit')
+  })
 })

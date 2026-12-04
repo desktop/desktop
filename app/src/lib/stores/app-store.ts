@@ -11821,9 +11821,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
     commitContext: ICommitContext
   ): Promise<RebaseResult> {
     const repoState = this.repositoryStateCache.get(repository)
-    const { tip } = repoState.branchesState
-    const isHead =
-      tip.kind === TipState.Valid && tip.branch.tip.sha === targetCommit.sha
+    const liveHead = await getHeadOID(repository)
+    const isHead = liveHead !== null && liveHead === targetCommit.sha
 
     let commitMessage = await formatCommitMessage(repository, commitContext)
     if (repoState.signOffCommits) {
@@ -12102,14 +12101,15 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public _setMultiCommitOperationUndoState(
     repository: Repository,
     tip: IValidBranch,
-    expectedTipSha?: string
+    expectedTipSha?: string,
+    undoShaOverride?: string
   ): void {
     // An update is not emitted here because there is no need
     // to trigger a re-render at this point. (storing for later)
     this.repositoryStateCache.updateMultiCommitOperationUndoState(
       repository,
       () => ({
-        undoSha: getTipSha(tip),
+        undoSha: undoShaOverride ?? getTipSha(tip),
         branchName: tip.branch.name,
         ...(expectedTipSha !== undefined ? { expectedTipSha } : {}),
       })
