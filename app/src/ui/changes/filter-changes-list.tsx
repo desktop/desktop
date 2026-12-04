@@ -64,6 +64,7 @@ import { EOL } from 'os'
 import { RepoRulesInfo } from '../../models/repo-rules'
 import { IAheadBehind } from '../../models/branch'
 import { StashDiffViewerId } from '../stashing'
+import { RelativeTime } from '../relative-time'
 import { AugmentedSectionFilterList } from '../lib/augmented-filter-list'
 import { IFilterListGroup, IFilterListItem } from '../lib/filter-list'
 import { ClickSource } from '../lib/list'
@@ -227,9 +228,11 @@ interface IFilterChangesListProps {
   /** The name of the currently selected external editor */
   readonly externalEditorLabel?: string
 
-  readonly stashEntry: IStashEntry | null
+  /** GitHub Desktop stash entries for the current branch, newest first. */
+  readonly stashEntries: ReadonlyArray<IStashEntry>
 
-  readonly isShowingStashEntry: boolean
+  /** The SHA of the stash entry currently being viewed, if any. */
+  readonly selectedStashSha: string | null
 
   /**
    * Whether we should show the onboarding tutorial nudge
@@ -519,6 +522,39 @@ export class FilterChangesList extends React.Component<
     this.props.dispatcher.createStashForCurrentBranch(this.props.repository)
   }
 
+  private onStashCheckedChanges = () => {
+    const paths = new Array<string>()
+
+    for (const file of this.props.workingDirectory.files) {
+      if (!file.isIncludedInCommit()) {
+        continue
+      }
+
+      if (!paths.includes(file.path)) {
+        paths.push(file.path)
+      }
+
+      // A rename is represented by the destination path, but the stash also
+      // needs the source path to remove the deletion from the working tree.
+      const { status } = file
+      if (
+        status.kind === AppFileStatusKind.Renamed &&
+        !paths.includes(status.oldPath)
+      ) {
+        paths.push(status.oldPath)
+      }
+    }
+
+    if (paths.length === 0) {
+      return
+    }
+
+    this.props.dispatcher.createStashForCurrentBranch(
+      this.props.repository,
+      paths
+    )
+  }
+
   private onDiscardChanges = (files: ReadonlyArray<string>) => {
     const workingDirectory = this.props.workingDirectory
 
@@ -575,7 +611,9 @@ export class FilterChangesList extends React.Component<
     }
 
     const hasLocalChanges = this.props.workingDirectory.files.length > 0
-    const hasStash = this.props.stashEntry !== null
+    const hasCheckedChanges = this.props.workingDirectory.files.some(file =>
+      file.isIncludedInCommit()
+    )
     const hasConflicts =
       this.props.conflictState !== null ||
       hasConflictedFiles(this.props.workingDirectory)
@@ -583,9 +621,6 @@ export class FilterChangesList extends React.Component<
     const stashAllChangesLabel = __DARWIN__
       ? 'Stash All Changes'
       : 'Stash all changes'
-    const confirmStashAllChangesLabel = __DARWIN__
-      ? 'Stash All Changes…'
-      : 'Stash all changes…'
 
     const items: IMenuItem[] = [
       {
@@ -594,9 +629,15 @@ export class FilterChangesList extends React.Component<
         enabled: hasLocalChanges,
       },
       {
-        label: hasStash ? confirmStashAllChangesLabel : stashAllChangesLabel,
+        label: stashAllChangesLabel,
         action: this.onStashChanges,
         enabled: hasLocalChanges && this.props.branch !== null && !hasConflicts,
+      },
+      {
+        label: __DARWIN__ ? 'Stash Checked Changes' : 'Stash checked changes',
+        action: this.onStashCheckedChanges,
+        enabled:
+          hasCheckedChanges && this.props.branch !== null && !hasConflicts,
       },
     ]
 
@@ -727,6 +768,15 @@ export class FilterChangesList extends React.Component<
 
     const items: IMenuItem[] = [
       this.getDiscardChangesMenuItem(paths),
+      {
+        label: __DARWIN__ ? 'Stash Checked Changes' : 'Stash checked changes',
+        action: this.onStashCheckedChanges,
+        enabled:
+          workingDirectory.files.some(file => file.isIncludedInCommit()) &&
+          this.props.branch !== null &&
+          this.props.conflictState === null &&
+          !hasConflictedFiles(workingDirectory),
+      },
       { type: 'separator' },
     ]
     if (paths.length === 1) {
@@ -1219,44 +1269,68 @@ export class FilterChangesList extends React.Component<
     }
   }
 
-  private onStashEntryClicked = () => {
-    const { isShowingStashEntry, dispatcher, repository } = this.props
+  private onStashEntryClicked = (
+    event: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    const stashSha = event.currentTarget.dataset.stashSha
+    if (stashSha === undefined) {
+      return
+    }
 
-    if (isShowingStashEntry) {
+    const { selectedStashSha, dispatcher, repository } = this.props
+
+    if (selectedStashSha === stashSha) {
       dispatcher.selectWorkingDirectoryFiles(repository)
 
       // If the button is clicked, that implies the stash was not restored or discarded
       dispatcher.incrementMetric('noActionTakenOnStashCount')
     } else {
-      dispatcher.selectStashedFile(repository)
+      dispatcher.selectStashedFile(repository, stashSha)
       dispatcher.incrementMetric('stashViewCount')
     }
   }
 
   private renderStashedChanges() {
-    if (this.props.stashEntry === null) {
+    const { stashEntries, selectedStashSha } = this.props
+
+    if (stashEntries.length === 0) {
       return null
     }
 
-    const className = classNames(
-      'stashed-changes-button',
-      this.props.isShowingStashEntry ? 'selected' : null
-    )
-
     return (
-      <button
-        className={className}
-        onClick={this.onStashEntryClicked}
-        tabIndex={0}
-        aria-expanded={this.props.isShowingStashEntry}
-        aria-controls={
-          this.props.isShowingStashEntry ? StashDiffViewerId : undefined
-        }
-      >
-        <Octicon className="stack-icon" symbol={StashIcon} />
-        <div className="text">Stashed Changes</div>
-        <Octicon symbol={octicons.chevronRight} />
-      </button>
+      <div className="stashed-changes-list">
+        {stashEntries.map((stashEntry, index) => {
+          const isSelected = stashEntry.stashSha === selectedStashSha
+          const className = classNames(
+            'stashed-changes-button',
+            isSelected ? 'selected' : null
+          )
+
+          return (
+            <button
+              key={stashEntry.stashSha}
+              className={className}
+              onClick={this.onStashEntryClicked}
+              data-stash-sha={stashEntry.stashSha}
+              tabIndex={0}
+              aria-expanded={isSelected}
+              aria-controls={isSelected ? StashDiffViewerId : undefined}
+            >
+              <Octicon className="stack-icon" symbol={StashIcon} />
+              <div className="text">
+                Stash {index + 1}
+                {' · '}
+                <RelativeTime date={stashEntry.createdAt} />
+              </div>
+              <Octicon
+                symbol={
+                  isSelected ? octicons.chevronDown : octicons.chevronRight
+                }
+              />
+            </button>
+          )
+        })}
+      </div>
     )
   }
 

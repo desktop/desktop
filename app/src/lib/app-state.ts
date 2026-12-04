@@ -812,6 +812,9 @@ export type ChangesWorkingDirectorySelection = {
 export type ChangesStashSelection = {
   readonly kind: ChangesSelectionKind.Stash
 
+  /** The SHA of the stash entry being viewed. */
+  readonly stashSha: string
+
   /** Currently selected file in the stash diff viewer UI (aka the file we want to show the diff for) */
   readonly selectedStashedFile: CommittedFileChange | null
 
@@ -864,10 +867,10 @@ export interface IChangesState {
   readonly conflictState: ConflictState | null
 
   /**
-   * The latest GitHub Desktop stash entry for the current branch, or `null`
-   * if no stash exists for the current branch.
+   * GitHub Desktop stash entries for the current branch, newest first.
+   * Empty if no stash exists for the current branch.
    */
-  readonly stashEntry: IStashEntry | null
+  readonly stashEntries: ReadonlyArray<IStashEntry>
 
   /**
    * The current selection state in the Changes view. Can be either
