@@ -209,7 +209,9 @@ describe('standalone assisted coordinator', () => {
         selectedRepository: repository,
         hideWhitespace: false,
       }),
-      async () => ({ request: undefined, error: undefined }),
+      async () => {
+        throw new Error('Availability checks must never resolve a model')
+      },
       {
         changed: () => {
           changeNotifications++
