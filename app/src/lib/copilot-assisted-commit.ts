@@ -725,7 +725,7 @@ Correct any violation before responding. Return only the final JSON.
 Respond ONLY with one bare JSON object, without markdown or extra fields:
 {"result":{"commits":[
   {"changeIds":["<selected opaque id>"],"description":"<body or empty string>",
-   "partialChanges":[{"changeId":"<text-hunk id>","lineRanges":[{"end":5,"start":1}]}],
+   "partialChanges":[{"changeId":"<text-hunk id>","lineRanges":[{"from":1,"to":5}]}],
    "title":"<message for assigned changes>"}
 ],"description":"","kind":"plan","snapshotId":"<exact supplied snapshotId>","title":""}}
 OR {"result":{"commits":[],"description":"<body or empty string>","kind":"uncertain-boundaries",
