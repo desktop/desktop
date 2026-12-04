@@ -424,4 +424,31 @@ describe('git/reword', () => {
       )
     )
   })
+
+  it('extractEditableCommitMessage strips folded co-author trailers and respects custom trailer separators', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    await exec(['config', 'trailer.separators', ':#'], repository.path)
+
+    const raw = [
+      'Folded trailer commit',
+      '',
+      'Body text stays.',
+      '',
+      'Co-authored-by: Folded Dev',
+      '  <folded@example.com>',
+      'Co-authored-by# Sep Dev <sep@example.com>',
+      'Signed-off-by: Maintainer <m@example.com>',
+    ].join('\n')
+
+    const editable = await extractEditableCommitMessage(repository, raw, true)
+    assert.equal(editable.summary, 'Folded trailer commit')
+    assert.deepEqual(
+      editable.coAuthors.map(a => `${a.name} <${a.email}>`),
+      ['Folded Dev <folded@example.com>', 'Sep Dev <sep@example.com>']
+    )
+    assert.equal(
+      editable.description,
+      'Body text stays.\n\nSigned-off-by: Maintainer <m@example.com>'
+    )
+  })
 })
