@@ -1193,6 +1193,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
       })
     })
     this.accountsStore.onTokenInvalidated(account => {
+      if (
+        __E2E__ &&
+        process.env.DESKTOP_E2E === '1' &&
+        process.env.DESKTOP_E2E_SKIP_ACCOUNT_REFRESH === '1'
+      ) {
+        return
+      }
       this._showPopup({ type: PopupType.InvalidatedToken, account })
     })
 
@@ -2475,7 +2482,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     // The selected repository could have changed while we were refreshing.
-    if (this.selectedRepository !== repository) {
+    if (
+      !(this.selectedRepository instanceof Repository) ||
+      this.selectedRepository.id !== repository.id
+    ) {
       return null
     }
 
@@ -2700,25 +2710,26 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   /** Load the initial state for the app. */
   public async loadInitialState() {
-    const accounts = await this.accountsStore.getAll()
+    await this.accountsStore.getAll()
     await this.repositoriesStore.migrateAccountAssignments(
       await this.accountsStore.getPersistedIdentities()
     )
     const repositories = await this.repositoriesStore.getAll()
+    const latestAccounts = await this.accountsStore.getAll()
 
     log.info(
       `[AppStore] loading ${repositories.length} repositories from store`
     )
-    accounts.forEach(a => {
+    latestAccounts.forEach(a => {
       log.info(`[AppStore] found account: ${a.login} (${a.name})`)
     })
 
-    this.accounts = accounts
+    this.accounts = latestAccounts
     this.setRepositories(repositories)
     this.externalAuthorshipReady = true
     this.requestExternalAuthorshipUpdate()
     this.statsStore.setUsesShortLivedToken(
-      accounts.some(account => this.accountsStore.isRefreshable(account))
+      latestAccounts.some(account => this.accountsStore.isRefreshable(account))
     )
     this.alwaysShowWorktreeList = getBoolean(alwaysShowWorktreeListKey, false)
 
@@ -5731,13 +5742,35 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private adoptRepository(repository: Repository) {
     this.gitStoreCache.setRepository(repository)
 
+    const isSelected =
+      this.selectedRepository instanceof Repository &&
+      this.selectedRepository.id === repository.id
+
+    if (isSelected) {
+      this.selectedRepository = repository
+    }
+
     const key = getRepositoryStateKey(repository)
     const association = getRepositoryAssociation(repository)
     const previous = this.repositoryAssociations.get(key)
     this.repositoryAssociations.set(key, association)
     this.assistedCommits.context.abortUnauthorized()
 
-    if (previous === undefined || previous === association) {
+    if (previous === undefined) {
+      if (
+        isSelected &&
+        isRepositoryWithGitHubRepository(repository) &&
+        repository.login !== null
+      ) {
+        this._refreshPullRequests(repository)
+        this.updateBranchProtectionsFromAPI(repository)
+        this._refreshIssues(repository)
+        this.emitUpdate()
+      }
+      return
+    }
+
+    if (previous === association) {
       return
     }
 
@@ -5754,6 +5787,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
         isLoadingPullRequests: false,
       }))
       this.clearBranchProtectionState(repository)
+    }
+
+    if (
+      isSelected &&
+      isRepositoryWithGitHubRepository(repository) &&
+      repository.login !== null
+    ) {
+      this._refreshPullRequests(repository)
+      this.updateBranchProtectionsFromAPI(repository)
+      this._refreshIssues(repository)
+      this.emitUpdate()
     }
   }
 
@@ -11171,6 +11215,16 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     await this.currentBranchPruner.testPrune()
+  }
+
+  /** This shouldn't be called directly. See 'Dispatcher'. */
+  public async _seedE2EAccount(account: Account) {
+    if (!__E2E__) {
+      return
+    }
+    await this.accountsStore.addAccount(account)
+    this.accounts = await this.accountsStore.getAll()
+    this.emitUpdate()
   }
 
   /** This shouldn't be called directly. See 'Dispatcher'. */
