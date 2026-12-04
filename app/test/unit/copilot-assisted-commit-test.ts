@@ -341,7 +341,38 @@ describe('Copilot assisted commit response', () => {
         },
       ],
     }
-    const validPartial = {
+    const wirePartial = {
+      kind: 'plan' as const,
+      snapshotId: 'partial-snapshot',
+      commits: [
+        {
+          title: 'Add shell and icon',
+          description: '',
+          changeIds: ['atomic-1'],
+          partialChanges: [
+            {
+              changeId: 'hunk-1',
+              lineRanges: [
+                { from: 1, to: 1 },
+                { from: 4, to: 4 },
+              ],
+            },
+          ],
+        },
+        {
+          title: 'Add A and B',
+          description: '',
+          changeIds: [],
+          partialChanges: [
+            {
+              changeId: 'hunk-1',
+              lineRanges: [{ from: 2, to: 3 }],
+            },
+          ],
+        },
+      ],
+    }
+    const expectedPartial = {
       kind: 'plan' as const,
       snapshotId: 'partial-snapshot',
       commits: [
@@ -373,36 +404,36 @@ describe('Copilot assisted commit response', () => {
       ],
     }
     assert.deepStrictEqual(
-      validateCopilotAssistedCommitResponse(partialAnalysis, validPartial),
-      validPartial
+      validateCopilotAssistedCommitResponse(partialAnalysis, wirePartial),
+      expectedPartial
     )
     for (const bad of [
       // Overlap
       {
-        ...validPartial,
+        ...wirePartial,
         commits: [
-          validPartial.commits[0],
+          wirePartial.commits[0],
           {
             title: 'Overlap',
             description: '',
             changeIds: [],
             partialChanges: [
-              { changeId: 'hunk-1', lineRanges: [{ start: 1, end: 3 }] },
+              { changeId: 'hunk-1', lineRanges: [{ from: 1, to: 3 }] },
             ],
           },
         ],
       },
       // Missing line 3
       {
-        ...validPartial,
+        ...wirePartial,
         commits: [
-          validPartial.commits[0],
+          wirePartial.commits[0],
           {
             title: 'Gap',
             description: '',
             changeIds: [],
             partialChanges: [
-              { changeId: 'hunk-1', lineRanges: [{ start: 2, end: 2 }] },
+              { changeId: 'hunk-1', lineRanges: [{ from: 2, to: 2 }] },
             ],
           },
         ],
@@ -417,7 +448,7 @@ describe('Copilot assisted commit response', () => {
             description: '',
             changeIds: ['hunk-1'],
             partialChanges: [
-              { changeId: 'atomic-1', lineRanges: [{ start: 1, end: 1 }] },
+              { changeId: 'atomic-1', lineRanges: [{ from: 1, to: 1 }] },
             ],
           },
         ],
@@ -645,7 +676,7 @@ describe('Copilot assisted commit prompt and session policy', () => {
       /split EVERY such shared text-hunk .* with partialChanges/
     )
     assert.match(system, /partition ALL changed lines 1\.\.changedLineCount/)
-    assert.match(system, /no gaps and no duplicates/)
+    assert.match(system, /zero gaps, and zero duplicates/)
   })
 
   it('leaves custom instruction loading and applicability to the SDK', () => {

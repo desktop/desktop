@@ -56,10 +56,10 @@ export const CopilotAssistedCommitResponseSchema: CopilotResponseSchema = {
                       items: {
                         type: 'object',
                         properties: {
-                          end: { type: 'integer' },
-                          start: { type: 'integer' },
+                          from: { type: 'integer' },
+                          to: { type: 'integer' },
                         },
-                        required: ['end', 'start'],
+                        required: ['from', 'to'],
                         additionalProperties: false,
                       },
                     },
@@ -421,8 +421,8 @@ export function validateCopilotAssistedCommitResponse(
       }
       const lineRanges: IAssistedCommitLineRange[] = []
       for (const rawRange of rawRanges) {
-        const range = checkedObject(rawRange, ['start', 'end'])
-        const { start, end } = range
+        const range = checkedObject(rawRange, ['from', 'to'])
+        const { from: start, to: end } = range
         if (
           typeof start !== 'number' ||
           typeof end !== 'number' ||
@@ -666,11 +666,11 @@ When to split into multiple commits and use partialChanges:
 - If the selected changes introduce multiple independent features or components alongside shared scaffolding, split them into a minimal foundation/shell commit followed by one cohesive commit per independent feature instead of collapsing everything into one commit.
 - Check every proposed commit title: if a commit title lists multiple distinct features, tools, or modules (for example, "Add A, B, and C" or "Add X and Y") whose changes are separable, split them into one focused commit per independent feature or module instead of combining them.
 - Do not merge distinct features or tools merely because they live in the same app/folder or share a broad theme, category, or storage mechanism.
-- Do NOT put an entire shared file into the foundation commit if that file references, wires up, styles, or documents features introduced in later commits. Instead, split EVERY such shared text-hunk (entry points, markup, stylesheets, configs, and documentation/READMEs) with partialChanges:
-  * Assign only the minimal shared foundation/shell lines (such as wrappers, base layout/styles, and base overview without feature-specific blocks) to the earlier foundation commit.
+- Do NOT put an entire shared file into the foundation commit — and do NOT defer a shared scaffolding, entry point, stylesheet, or documentation file to a trailing catch-all commit at the end — if that file contains both shared base lines and feature-specific lines for features introduced in separate commits. Instead, split EVERY such shared text-hunk (entry points, markup, stylesheets, configs, and documentation/READMEs) with partialChanges:
+  * Assign only the minimal shared foundation/shell lines (such as wrappers, base layout/styles, and base overview without feature-specific blocks) to the FIRST foundation commit.
   * Inspect EVERY shared text-hunk for feature-specific lines (script/import tags, markup sections, feature-specific CSS rules/selectors, and feature-specific documentation paragraphs) and assign each feature's lines to that feature's commit alongside its own files.
 - When an entire change unit belongs to one commit, put its id in changeIds (do not list it in partialChanges).
-- When splitting a text-hunk with partialChanges, omit its id from changeIds and partition ALL changed lines 1..changedLineCount across commits using non-overlapping inclusive ranges {"end":<int>,"start":<int>} with no gaps and no duplicates. Keep each commit's intermediate file syntactically coherent.`
+- When splitting a text-hunk with partialChanges, NEVER include its id in changeIds in ANY commit (not even the foundation commit). Instead, partition ALL changed lines 1..changedLineCount (including blank numbered lines like [n]+ or [n]- between blocks!) across commits using non-overlapping inclusive ranges {"from":<int>,"to":<int>} with from <= to, zero gaps, and zero duplicates. Keep each commit's intermediate file syntactically coherent.`
     : 'This turn is a whole-selection fallback, not a partitioning turn. Describe all selected units together.'
 }
 

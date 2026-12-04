@@ -183,8 +183,8 @@ function fixtureContent(
               .map(change => ({
                 changeId: change.id,
                 lineRanges: partial.lineRanges.map(range => ({
-                  end: range.end,
-                  start: range.start,
+                  from: range.start,
+                  to: range.end,
                 })),
               }))
           )
