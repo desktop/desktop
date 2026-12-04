@@ -1,5 +1,8 @@
 {
   "releases": {
+    "3.7.2": [
+      "[Fixed] Eliminate input delay before committing, fetching, pulling, and pushing - #23219"
+    ],
     "3.7.2-beta2": [
       "[New] Optionally use Desktop-managed account identities as Git authorship defaults in external applications - #23250",
       "[Added] Choose an account when creating a new repository - #23255"
