@@ -12,6 +12,7 @@ import { PullProgressParser, executionOptionsWithProgress } from '../progress'
 import { IRemote } from '../../models/remote'
 import { envForRemoteOperation } from './environment'
 import { getConfigValue } from './config'
+import { getE2ELocalPushUrlOverrideArgs } from './fetch'
 
 /**
  * Pull from the specified remote.
@@ -101,6 +102,7 @@ export async function pull(
   }
 
   const args = [
+    ...(await getE2ELocalPushUrlOverrideArgs(repository, remote)),
     ...gitRebaseArguments(),
     'pull',
     ...(await getDefaultPullDivergentBranchArguments(repository)),
