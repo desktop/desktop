@@ -454,4 +454,50 @@ describe('AppStore & Dispatcher reword flow', () => {
       `Expected trailing ${signOffLine} trailer, got:\n${commitsAfter[1].body}`
     )
   })
+
+  it('triggers WarnForcePush for a pushed commit even when a local branch named origin/main shadows the remote ref', async t => {
+    const repository = await initRepo(t)
+    const commits = await getCommits(repository, 'HEAD', 5)
+    const secondCommit = commits[1]
+    const firstCommit = commits[2]
+
+    // Create a bare remote tracking up to secondCommit
+    const bareRemote = await setupEmptyRepositoryDefaultMain(t)
+    await exec(['config', '--bool', 'core.bare', 'true'], bareRemote.path)
+    await exec(['remote', 'add', 'origin', bareRemote.path], repository.path)
+    await exec(
+      ['push', 'origin', `${secondCommit.sha}:refs/heads/main`],
+      repository.path
+    )
+    await exec(['config', 'branch.main.remote', 'origin'], repository.path)
+    await exec(
+      ['config', 'branch.main.merge', 'refs/heads/main'],
+      repository.path
+    )
+    await exec(
+      ['update-ref', 'refs/remotes/origin/main', secondCommit.sha],
+      repository.path
+    )
+    // Create a shadowing local branch literally named "origin/main" at firstCommit
+    await exec(['branch', 'origin/main', firstCommit.sha], repository.path)
+
+    await appStore._loadStatus(repository)
+    await appStore._refreshRepository(repository)
+
+    // Ensure force-push confirmation is enabled
+    await appStore._setConfirmForcePushSetting(true)
+
+    await dispatcher.reword(
+      repository,
+      secondCommit,
+      firstCommit.sha,
+      { summary: 'Second pushed renamed', description: null },
+      false
+    )
+
+    const mcos =
+      appStore['repositoryStateCache'].get(repository).multiCommitOperationState
+    assert.ok(mcos !== null)
+    assert.equal(mcos.step.kind, MultiCommitOperationStepKind.WarnForcePush)
+  })
 })
