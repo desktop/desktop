@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert'
-import { chmod, mkdir, readFile, writeFile } from 'fs/promises'
+import { access, chmod, mkdir, readFile, writeFile } from 'fs/promises'
 import * as Path from 'path'
 import { exec } from 'dugite'
 import {
@@ -11,6 +11,7 @@ import {
   getTreeSHA,
   RebaseResult,
   reword,
+  splitRawCommitMessage,
 } from '../../../src/lib/git'
 import { Repository } from '../../../src/models/repository'
 import { setupEmptyRepositoryDefaultMain } from '../../helpers/repositories'
@@ -253,5 +254,87 @@ describe('git/reword', () => {
       reword(repository, head, null, '   \n  '),
       /cannot be empty/i
     )
+  })
+
+  it('rolls back HEAD reword if a pre-commit hook mutates the commit tree', async t => {
+    if (process.platform === 'win32') {
+      return
+    }
+
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const head = await addCommit(repository, 'first', 'Original message')
+    const treeBefore = await getTreeSHA(repository, 'HEAD')
+
+    // Dirty working tree file that a formatting pre-commit hook will stage
+    await writeFile(Path.join(repository.path, 'first.txt'), 'dirty edit\n')
+
+    const hooksDir = Path.join(repository.path, '.git', 'hooks')
+    await mkdir(hooksDir, { recursive: true })
+    const hookPath = Path.join(hooksDir, 'pre-commit')
+    await writeFile(hookPath, '#!/bin/sh\ngit add first.txt\n')
+    await chmod(hookPath, 0o755)
+
+    await assert.rejects(
+      reword(repository, head, null, 'Edited message\n'),
+      /hook modified the commit contents/i
+    )
+
+    assert.equal((await getCommit(repository, 'HEAD'))?.sha, head.sha)
+    assert.equal(await getTreeSHA(repository, 'HEAD'), treeBefore)
+    assert.equal(
+      await readFile(Path.join(repository.path, 'first.txt'), 'utf8'),
+      'dirty edit\n'
+    )
+  })
+
+  it('does not abort an already in-progress external rebase', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const first = await addCommit(repository, 'first', 'First')
+    const second = await addCommit(repository, 'second', 'Second')
+    await addCommit(repository, 'third', 'Third')
+
+    // Simulate an external in-progress rebase-merge directory
+    const rebaseMergeDir = Path.join(repository.path, '.git', 'rebase-merge')
+    await mkdir(rebaseMergeDir, { recursive: true })
+    await writeFile(Path.join(rebaseMergeDir, 'head-name'), 'refs/heads/main\n')
+    await writeFile(Path.join(rebaseMergeDir, 'orig-head'), `${second.sha}\n`)
+    await writeFile(Path.join(rebaseMergeDir, 'onto'), `${first.sha}\n`)
+    await writeFile(
+      Path.join(repository.path, '.git', 'REBASE_HEAD'),
+      `${second.sha}\n`
+    )
+
+    await assert.rejects(
+      reword(repository, second, first.sha, 'Should reject\n'),
+      /rebase is already in progress/i
+    )
+    // External rebase-merge state must remain untouched
+    await access(Path.join(rebaseMergeDir, 'orig-head'))
+    assert.notEqual(await getRebaseInternalState(repository), null)
+  })
+
+  it('rejects rewording a shallow clone boundary commit', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const first = await addCommit(repository, 'first', 'Shallow root')
+    await addCommit(repository, 'second', 'Child commit')
+
+    // Mark first commit as a shallow boundary in .git/shallow
+    await writeFile(
+      Path.join(repository.path, '.git', 'shallow'),
+      `${first.sha}\n`
+    )
+
+    await assert.rejects(
+      reword(repository, first, null, 'Should reject\n'),
+      /shallow clone boundary/i
+    )
+  })
+
+  it('splitRawCommitMessage preserves leading indentation on the first body line', () => {
+    const parsed = splitRawCommitMessage(
+      'Fix parser\n\n    indented code block\n    line two\n\n'
+    )
+    assert.equal(parsed.summary, 'Fix parser')
+    assert.equal(parsed.body, '    indented code block\n    line two')
   })
 })

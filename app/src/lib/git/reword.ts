@@ -1,12 +1,11 @@
-import { appendFile, mkdtemp, rm, writeFile } from 'fs/promises'
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import * as Path from 'path'
 import { Commit } from '../../models/commit'
 import { MultiCommitOperationKind } from '../../models/multi-commit-operation'
 import { IMultiCommitOperationProgress } from '../../models/progress'
 import { Repository } from '../../models/repository'
-import { getTempFilePath } from '../file-system'
-import { git } from './core'
+import { git, IGitExecutionOptions } from './core'
 import { getCommits } from './log'
 import {
   abortRebase,
@@ -14,6 +13,7 @@ import {
   rebaseInteractive,
   RebaseResult,
 } from './rebase'
+import { GitResetMode, reset } from './reset'
 import { doMergeCommitsExistAfterCommit, revRange } from './rev-list'
 
 export interface IRewordOptions {
@@ -23,11 +23,50 @@ export interface IRewordOptions {
   readonly signOff?: boolean
   /** Progress callback for interactive rebase replays. */
   readonly progressCallback?: (progress: IMultiCommitOperationProgress) => void
+  readonly onHookProgress?: IGitExecutionOptions['onHookProgress']
+  readonly onHookFailure?: IGitExecutionOptions['onHookFailure']
+  readonly onTerminalOutputAvailable?: IGitExecutionOptions['onTerminalOutputAvailable']
+}
+
+async function hasInProgressRebase(repository: Repository): Promise<boolean> {
+  if ((await getRebaseInternalState(repository)) !== null) {
+    return true
+  }
+  for (const dir of ['rebase-merge', 'rebase-apply']) {
+    const exists = await access(Path.join(repository.resolvedGitDir, dir))
+      .then(() => true)
+      .catch(() => false)
+    if (exists) {
+      return true
+    }
+  }
+  return false
 }
 
 function toShellSingleQuotedPath(filePath: string): string {
   const normalized = __WIN32__ ? filePath.replace(/\\/g, '/') : filePath
   return `'${normalized.replace(/'/g, "'\\''")}'`
+}
+
+/**
+ * Split a raw commit message (`%B`) into summary and description while
+ * preserving meaningful leading indentation on the first line of the body.
+ */
+export function splitRawCommitMessage(rawMessage: string): {
+  readonly summary: string
+  readonly body: string
+} {
+  const normalized = rawMessage.replace(/\r\n/g, '\n').replace(/\n+$/, '')
+  const newlineIndex = normalized.indexOf('\n')
+  if (newlineIndex === -1) {
+    return { summary: normalized, body: '' }
+  }
+  const summary = normalized.slice(0, newlineIndex)
+  const remainder = normalized.slice(newlineIndex + 1)
+  // Strip a single blank separator line between summary and body, keeping
+  // any leading spaces/tabs on the first line of the body intact.
+  const body = remainder.startsWith('\n') ? remainder.slice(1) : remainder
+  return { summary, body }
 }
 
 /**
@@ -39,12 +78,88 @@ export async function getRawCommitMessage(
   commitRef: string
 ): Promise<string | null> {
   const result = await git(
-    ['log', '-1', '--format=%B', '--end-of-options', commitRef, '--'],
+    [
+      'log',
+      '-1',
+      '--no-show-signature',
+      '--format=%B',
+      '--end-of-options',
+      commitRef,
+      '--',
+    ],
     repository.path,
     'getRawCommitMessage',
     { successExitCodes: new Set([0, 128]) }
   )
   return result.exitCode === 0 ? result.stdout.replace(/\n$/, '') : null
+}
+
+/**
+ * Resolve the current live `HEAD` commit OID directly from Git.
+ */
+export async function getHeadOID(
+  repository: Repository
+): Promise<string | null> {
+  const result = await git(
+    ['rev-parse', '--verify', 'HEAD'],
+    repository.path,
+    'getHeadOID',
+    { successExitCodes: new Set([0, 128]) }
+  )
+  if (result.exitCode !== 0) {
+    return null
+  }
+  const sha = result.stdout.trim()
+  return sha.length > 0 ? sha : null
+}
+
+/**
+ * Resolve the live symbolic ref of `HEAD` (e.g. `refs/heads/main`), or `null`
+ * if `HEAD` is detached or cannot be resolved.
+ */
+export async function getSymbolicHead(
+  repository: Repository
+): Promise<string | null> {
+  const result = await git(
+    ['symbolic-ref', '-q', 'HEAD'],
+    repository.path,
+    'getSymbolicHead',
+    { successExitCodes: new Set([0, 1, 128]) }
+  )
+  if (result.exitCode !== 0) {
+    return null
+  }
+  const ref = result.stdout.trim()
+  return ref.length > 0 ? ref : null
+}
+
+/**
+ * Check whether `commitSha` is a shallow clone boundary (grafted root) in
+ * `.git/shallow`. Rewriting a shallow boundary via `rebase -i --root` would
+ * fabricate an orphan history without its truncated ancestors.
+ */
+export async function isShallowBoundaryCommit(
+  repository: Repository,
+  commitSha: string
+): Promise<boolean> {
+  const pathResult = await git(
+    ['rev-parse', '--git-path', 'shallow'],
+    repository.path,
+    'isShallowBoundaryCommit',
+    { successExitCodes: new Set([0, 128]) }
+  )
+  if (pathResult.exitCode !== 0) {
+    return false
+  }
+  const shallowPath = Path.resolve(repository.path, pathResult.stdout.trim())
+  const contents = await readFile(shallowPath, 'utf8').catch(() => null)
+  if (contents === null) {
+    return false
+  }
+  return contents
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .includes(commitSha)
 }
 
 /**
@@ -91,7 +206,8 @@ export async function isAncestorCommit(
  * - If `targetCommit` is the current `HEAD`, runs
  *   `git commit --amend --only --allow-empty -F -` so staged index entries,
  *   unstaged working-tree edits, empty commits, and merge commit parents are
- *   all preserved untouched.
+ *   all preserved untouched. Verifies `HEAD^{tree}` is unchanged afterward so
+ *   a `pre-commit` hook cannot silently absorb working-tree edits.
  * - Otherwise, runs an interactive rebase with a single `reword` instruction
  *   for `targetCommit` and `pick` for all subsequent commits, preserving `#`
  *   lines (`commit.cleanup=whitespace`) and empty commits (`--empty=keep`).
@@ -113,14 +229,19 @@ export async function reword(
     throw new Error('[reword] Commit message cannot be empty.')
   }
 
-  const headResult = await git(
-    ['rev-parse', '--verify', 'HEAD'],
-    repository.path,
-    'rewordHead'
-  )
-  const currentHeadSha = headResult.stdout.trim()
+  if (await isShallowBoundaryCommit(repository, targetCommit.sha)) {
+    throw new Error(
+      'Unable to edit commit message for a shallow clone boundary commit because its parent history is not present locally.'
+    )
+  }
+
+  const currentHeadSha = await getHeadOID(repository)
+  if (currentHeadSha === null) {
+    throw new Error('[reword] Could not resolve HEAD.')
+  }
 
   if (currentHeadSha === targetCommit.sha) {
+    const treeBefore = await getTreeSHA(repository, 'HEAD')
     const args = ['commit', '--amend', '--only', '--allow-empty', '-F', '-']
     if (options?.noVerify) {
       args.push('--no-verify')
@@ -131,7 +252,26 @@ export async function reword(
 
     await git(args, repository.path, 'reword', {
       stdin: commitMessage,
+      interceptHooks: [
+        'pre-commit',
+        'prepare-commit-msg',
+        'commit-msg',
+        'post-commit',
+        'post-rewrite',
+        'pre-auto-gc',
+      ],
+      onHookProgress: options?.onHookProgress,
+      onHookFailure: options?.onHookFailure,
+      onTerminalOutputAvailable: options?.onTerminalOutputAvailable,
     })
+
+    const treeAfter = await getTreeSHA(repository, 'HEAD')
+    if (treeBefore !== null && treeAfter !== treeBefore) {
+      await reset(repository, GitResetMode.Soft, currentHeadSha)
+      throw new Error(
+        'Unable to edit commit message because a Git hook modified the commit contents. The edit was rolled back to avoid absorbing uncommitted changes.'
+      )
+    }
 
     return RebaseResult.CompletedWithoutError
   }
@@ -145,9 +285,15 @@ export async function reword(
     )
   }
 
-  let todoPath: string | undefined
-  let messagePath: string | undefined
-  let emptyHooksDir: string | undefined
+  // Never start or abort if another rebase is already in progress in the repo.
+  if (await hasInProgressRebase(repository)) {
+    throw new Error(
+      'Unable to edit commit message while a rebase is already in progress.'
+    )
+  }
+
+  let tempDir: string | undefined
+  let startedRebase = false
 
   try {
     const commits = await getCommits(
@@ -164,16 +310,16 @@ export async function reword(
     }
 
     let foundTarget = false
-    todoPath = await getTempFilePath('rewordTodo')
+    const todoLines: string[] = []
 
     // Traversed oldest to newest for interactive rebase todo replay
     for (let i = commits.length - 1; i >= 0; i--) {
       const commit = commits[i]
       if (commit.sha === targetCommit.sha) {
         foundTarget = true
-        await appendFile(todoPath, `reword ${commit.sha} ${commit.summary}\n`)
+        todoLines.push(`reword ${commit.sha} ${commit.summary}`)
       } else {
-        await appendFile(todoPath, `pick ${commit.sha} ${commit.summary}\n`)
+        todoLines.push(`pick ${commit.sha} ${commit.summary}`)
       }
     }
 
@@ -183,17 +329,29 @@ export async function reword(
       )
     }
 
-    messagePath = await getTempFilePath('rewordCommitMessage')
-    await writeFile(messagePath, commitMessage, 'utf8')
+    // Create a private temporary directory (mode 0700 on POSIX) so commit
+    // messages and todo lines are never exposed in shared tmp directories.
+    tempDir = await mkdtemp(Path.join(tmpdir(), 'github-desktop-reword-'))
+    const todoPath = Path.join(tempDir, 'todo')
+    const messagePath = Path.join(tempDir, 'message')
+    await writeFile(todoPath, `${todoLines.join('\n')}\n`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    })
+    await writeFile(messagePath, commitMessage, {
+      encoding: 'utf8',
+      mode: 0o600,
+    })
 
+    let emptyHooksDir: string | undefined
     if (options?.noVerify) {
-      emptyHooksDir = await mkdtemp(
-        Path.join(tmpdir(), 'desktop-reword-hooks-')
-      )
+      emptyHooksDir = Path.join(tempDir, 'hooks')
+      await mkdir(emptyHooksDir, { mode: 0o700 })
     }
 
     const gitEditor = `cat ${toShellSingleQuotedPath(messagePath)} >`
 
+    startedRebase = true
     return await rebaseInteractive(
       repository,
       todoPath,
@@ -206,30 +364,32 @@ export async function reword(
         noVerify: options?.noVerify,
         hooksPath: emptyHooksDir,
         progressCallback: options?.progressCallback,
+        onHookProgress: options?.onHookProgress,
+        onHookFailure: options?.onHookFailure,
+        onTerminalOutputAvailable: options?.onTerminalOutputAvailable,
         commits,
       }
     )
   } catch (e) {
-    // If rebase failed mid-flight (e.g. a commit-msg hook rejected the message),
-    // abort the leftover rebase state so the repository is not left detached.
-    const rebaseState = await getRebaseInternalState(repository).catch(
-      () => null
-    )
-    if (rebaseState !== null) {
-      await abortRebase(repository).catch(abortErr =>
-        log.warn('[reword] Failed aborting interrupted rebase', abortErr)
+    // Only abort if we initiated the rebase and Git did not reject because
+    // another rebase was already running (TOCTOU race protection).
+    const alreadyRebasing =
+      e instanceof Error &&
+      /already a rebase-(merge|apply) directory/i.test(e.message)
+    if (startedRebase && !alreadyRebasing) {
+      const rebaseState = await getRebaseInternalState(repository).catch(
+        () => null
       )
+      if (rebaseState !== null) {
+        await abortRebase(repository).catch(abortErr =>
+          log.warn('[reword] Failed aborting interrupted rebase', abortErr)
+        )
+      }
     }
     throw e
   } finally {
-    if (todoPath !== undefined) {
-      await rm(todoPath, { recursive: true, force: true })
-    }
-    if (messagePath !== undefined) {
-      await rm(messagePath, { recursive: true, force: true })
-    }
-    if (emptyHooksDir !== undefined) {
-      await rm(emptyHooksDir, { recursive: true, force: true })
+    if (tempDir !== undefined) {
+      await rm(tempDir, { recursive: true, force: true })
     }
   }
 }

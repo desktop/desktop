@@ -630,6 +630,10 @@ export async function rebaseInteractive(
   using the sha thus if lastRetainedCommitRef is null (we couldn't define it),
   we must use the --root flag */
   const ref = lastRetainedCommitRef == null ? '--root' : lastRetainedCommitRef
+  const quotedTodoPath = `'${(__WIN32__
+    ? pathOfGeneratedTodo.replace(/\\/g, '/')
+    : pathOfGeneratedTodo
+  ).replace(/'/g, "'\\''")}'`
   const result = await git(
     [
       ...(opts?.cleanup ? ['-c', `commit.cleanup=${opts.cleanup}`] : []),
@@ -638,7 +642,7 @@ export async function rebaseInteractive(
         : []),
       '-c',
       // This replaces interactive todo with contents of file at pathOfGeneratedTodo
-      `sequence.editor=cat "${pathOfGeneratedTodo}" >`,
+      `sequence.editor=cat ${quotedTodoPath} >`,
       'rebase',
       ...(opts?.noVerify ? ['--no-verify'] : []),
       ...(opts?.keepEmpty ? ['--empty=keep'] : []),
