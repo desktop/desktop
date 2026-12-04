@@ -2490,7 +2490,9 @@ export class Dispatcher {
   public async performRetry(retryAction: RetryAction): Promise<void> {
     switch (retryAction.type) {
       case RetryActionType.Push:
-        return this.push(retryAction.repository)
+        return retryAction.ciSkip === true
+          ? this.pushWithCISkip(retryAction.repository)
+          : this.push(retryAction.repository)
 
       case RetryActionType.Pull:
         return this.pull(retryAction.repository)

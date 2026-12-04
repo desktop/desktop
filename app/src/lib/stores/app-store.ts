@@ -6131,6 +6131,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       const retryAction: RetryAction = {
         type: RetryActionType.Push,
         repository,
+        ciSkip: options?.ciSkip,
       }
 
       // This is most likely not necessary and is only here out of
@@ -6191,7 +6192,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
           ),
           {
             repository,
-            retryAction: { type: RetryActionType.Push, repository },
+            retryAction: {
+              type: RetryActionType.Push,
+              repository,
+              ciSkip: options?.ciSkip,
+            },
           }
         )
       )
@@ -6332,14 +6337,31 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /**
+   * Whether HEAD is already reachable from any remote-tracking branch.
+   */
+  private async isHeadPublished(repository: Repository): Promise<boolean> {
+    const { stdout } = await git(
+      [
+        'for-each-ref',
+        '--contains=HEAD',
+        '--format=%(refname)',
+        'refs/remotes',
+      ],
+      repository.path,
+      'isHeadPublished'
+    )
+
+    return stdout.trim().length > 0
+  }
+
+  /**
    * Adds a CI skip keyword to the message of the latest commit so that GitHub
    * and other commit message based CI systems don't run for this push.
    */
   private async addCISkipToLatestCommit(repository: Repository): Promise<void> {
-    const { aheadBehind } = this.repositoryStateCache.get(repository)
-    if (aheadBehind !== null && aheadBehind.ahead === 0) {
+    if (await this.isHeadPublished(repository)) {
       throw new Error(
-        'There are no unpushed commits to add the CI skip instruction to. Commit your changes and try again.'
+        'The latest commit has already been published. CI can only be skipped for unpushed commits.'
       )
     }
 
