@@ -607,9 +607,20 @@ app.on('ready', () => {
     })
   })
 
-  ipcMain.handle('write-clipboard-text', async (_, text) =>
+  let e2eClipboardText = ''
+  const useIsolatedE2EClipboard =
+    __E2E__ &&
+    process.env.DESKTOP_E2E === '1' &&
+    (process.env.DESKTOP_E2E_HEADLESS === '1' ||
+      process.env.DESKTOP_E2E_ISOLATED_CLIPBOARD === '1')
+
+  ipcMain.handle('write-clipboard-text', async (_, text) => {
+    if (useIsolatedE2EClipboard) {
+      e2eClipboardText = text
+      return
+    }
     clipboard.writeText(text)
-  )
+  })
 
   ipcMain.handle('check-for-updates', async (_, url) =>
     mainWindow?.checkForUpdates(url)
@@ -881,6 +892,15 @@ app.on('ready', () => {
         permission: E2ENotificationPermission | null
       ) => {
         e2eNotificationsPermission = permission
+      },
+      readClipboardText: () =>
+        useIsolatedE2EClipboard ? e2eClipboardText : clipboard.readText(),
+      writeClipboardText: (text: string) => {
+        if (useIsolatedE2EClipboard) {
+          e2eClipboardText = text
+        } else {
+          clipboard.writeText(text)
+        }
       },
     }
   }
