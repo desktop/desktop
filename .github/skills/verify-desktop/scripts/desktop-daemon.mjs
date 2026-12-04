@@ -193,9 +193,12 @@ async function main() {
     launchArgs.push(`--cli-open=${cfg.cliOpenRepoPath}`)
   }
 
+  const isHeadless = cfg.headless !== false
+
   const launchEnv = {
     ...cfg.gitEnv,
     DESKTOP_E2E: '1',
+    ...(isHeadless ? { DESKTOP_E2E_HEADLESS: '1' } : {}),
     DESKTOP_E2E_DOCUMENTS_DIR: cfg.documentsDir,
     DESKTOP_E2E_UPDATES_URL: updatesUrl,
     ...(cfg.useMockApi
@@ -242,13 +245,15 @@ async function main() {
 
   // Resize actual BrowserWindow instead of page.setViewportSize()
   await app
-    .evaluate(({ BrowserWindow }) => {
+    .evaluate(({ BrowserWindow }, headless) => {
       const win = BrowserWindow.getAllWindows()[0]
       if (win) {
         win.setContentSize(1280, 800)
-        win.center()
+        if (!headless) {
+          win.center()
+        }
       }
-    })
+    }, isHeadless)
     .catch(() => {})
 
   // Intercept shell.openExternal to capture OAuth URLs & CSRF state
@@ -371,91 +376,94 @@ async function main() {
       return false
     }
     return app
-      .evaluate(({ app: eApp, Menu, BrowserWindow }, rawKey) => {
-        const isDarwin = process.platform === 'darwin'
-        const normalizeCombo = combo => {
-          const parts = combo
-            .split('+')
-            .map(p => p.trim().toLowerCase())
-            .filter(Boolean)
-          const mods = new Set()
-          let mainKey = ''
-          for (const p of parts) {
-            if (p === 'cmdorctrl' || p === 'commandorcontrol') {
-              mods.add(isDarwin ? 'meta' : 'ctrl')
-            } else if (
-              p === 'meta' ||
-              p === 'cmd' ||
-              p === 'command' ||
-              p === 'super'
-            ) {
-              mods.add('meta')
-            } else if (p === 'ctrl' || p === 'control') {
-              mods.add('ctrl')
-            } else if (p === 'alt' || p === 'option') {
-              mods.add('alt')
-            } else if (p === 'shift') {
-              mods.add('shift')
-            } else {
-              mainKey = p === 'plus' ? '=' : p === 'comma' ? ',' : p
+      .evaluate(
+        ({ app: eApp, Menu, BrowserWindow }, { rawKey, headless }) => {
+          const isDarwin = process.platform === 'darwin'
+          const normalizeCombo = combo => {
+            const parts = combo
+              .split('+')
+              .map(p => p.trim().toLowerCase())
+              .filter(Boolean)
+            const mods = new Set()
+            let mainKey = ''
+            for (const p of parts) {
+              if (p === 'cmdorctrl' || p === 'commandorcontrol') {
+                mods.add(isDarwin ? 'meta' : 'ctrl')
+              } else if (
+                p === 'meta' ||
+                p === 'cmd' ||
+                p === 'command' ||
+                p === 'super'
+              ) {
+                mods.add('meta')
+              } else if (p === 'ctrl' || p === 'control') {
+                mods.add('ctrl')
+              } else if (p === 'alt' || p === 'option') {
+                mods.add('alt')
+              } else if (p === 'shift') {
+                mods.add('shift')
+              } else {
+                mainKey = p === 'plus' ? '=' : p === 'comma' ? ',' : p
+              }
             }
+            return `${[...mods].sort().join('+')}+${mainKey}`
           }
-          return `${[...mods].sort().join('+')}+${mainKey}`
-        }
 
-        const targetCombo = normalizeCombo(rawKey)
-        const appMenu = Menu.getApplicationMenu()
-        if (!appMenu) return false
+          const targetCombo = normalizeCombo(rawKey)
+          const appMenu = Menu.getApplicationMenu()
+          if (!appMenu) return false
 
-        const skipRoles = new Set([
-          'copy',
-          'cut',
-          'paste',
-          'pasteandmatchstyle',
-          'delete',
-          'selectall',
-          'undo',
-          'redo',
-        ])
+          const skipRoles = new Set([
+            'copy',
+            'cut',
+            'paste',
+            'pasteandmatchstyle',
+            'delete',
+            'selectall',
+            'undo',
+            'redo',
+          ])
 
-        const findByAccel = items => {
-          for (const item of items) {
-            if (item.visible === false) continue
-            if (item.submenu?.items) {
-              const nested = findByAccel(item.submenu.items)
-              if (nested) return nested
+          const findByAccel = items => {
+            for (const item of items) {
+              if (item.visible === false) continue
+              if (item.submenu?.items) {
+                const nested = findByAccel(item.submenu.items)
+                if (nested) return nested
+              }
+              if (
+                item.accelerator &&
+                item.enabled !== false &&
+                (!item.role || !skipRoles.has(item.role.toLowerCase())) &&
+                normalizeCombo(item.accelerator) === targetCombo
+              ) {
+                return item
+              }
             }
-            if (
-              item.accelerator &&
-              item.enabled !== false &&
-              (!item.role || !skipRoles.has(item.role.toLowerCase())) &&
-              normalizeCombo(item.accelerator) === targetCombo
-            ) {
-              return item
-            }
+            return undefined
           }
-          return undefined
-        }
 
-        const match = findByAccel(appMenu.items)
-        if (!match) return false
+          const match = findByAccel(appMenu.items)
+          if (!match) return false
 
-        const win =
-          BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
-        const role = match.role?.toLowerCase()
-        if (role === 'quit') {
-          setTimeout(() => eApp.quit(), 0)
+          const win =
+            BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+          const role = match.role?.toLowerCase()
+          if (role === 'quit') {
+            setTimeout(() => eApp.quit(), 0)
+            return true
+          }
+          if (role === 'close') {
+            if (win) setTimeout(() => win.close(), 0)
+            return true
+          }
+          if (typeof match.click !== 'function') return false
+          if (!headless && win && !win.isVisible()) win.show()
+          match.click(match, win, {})
           return true
-        }
-        if (role === 'close') {
-          if (win) setTimeout(() => win.close(), 0)
-          return true
-        }
-        if (typeof match.click !== 'function') return false
-        if (win && !win.isVisible()) win.show()
-        match.click(match, win, {})
-        return true
-      }, key)
+        },
+        { rawKey: key, headless: isHeadless }
+      )
       .catch(() => false)
   }
 
@@ -514,6 +522,14 @@ async function main() {
             .isVisible()
             .catch(() => false)
         }
+        const windowVisible = pidAlive
+          ? await app
+              .evaluate(
+                ({ BrowserWindow }) =>
+                  BrowserWindow.getAllWindows()[0]?.isVisible() ?? false
+              )
+              .catch(() => false)
+          : false
         const repoExists = cfg.repoDir ? fs.existsSync(cfg.repoDir) : true
         const healthy =
           pidAlive &&
@@ -526,6 +542,8 @@ async function main() {
           pid: appPid,
           daemonPid: process.pid,
           pidAlive,
+          headless: isHeadless,
+          windowVisible,
           buildMatches,
           reactMounted,
           appErrorVisible,
@@ -718,7 +736,9 @@ async function main() {
         if (handledByMenu) {
           return { ok: true, handledByMenuAccelerator: true }
         }
-        await page.bringToFront().catch(() => {})
+        if (!isHeadless) {
+          await page.bringToFront().catch(() => {})
+        }
         await page.keyboard.press(key)
         return { ok: true }
       }
@@ -893,7 +913,7 @@ async function main() {
       case 'menu-path': {
         const labels = payload.path ?? []
         const result = await app.evaluate(
-          ({ app: eApp, Menu, BrowserWindow }, menuLabels) => {
+          ({ app: eApp, Menu, BrowserWindow }, { menuLabels, headless }) => {
             const appMenu = Menu.getApplicationMenu()
             if (!appMenu) {
               return { invoked: false, detail: 'No application menu available' }
@@ -953,7 +973,7 @@ async function main() {
                 role
               )
             ) {
-              if (!win.isVisible()) win.show()
+              if (!headless && !win.isVisible()) win.show()
               const wc = win.webContents
               if (role === 'selectall') wc.selectAll()
               else wc[role]()
@@ -964,14 +984,14 @@ async function main() {
                 )} (webContents.${role})`,
               }
             }
-            if (win && !win.isVisible()) win.show()
+            if (!headless && win && !win.isVisible()) win.show()
             target.click(undefined, win, {})
             return {
               invoked: true,
               detail: `Invoked ${menuLabels.join(' > ')}`,
             }
           },
-          labels
+          { menuLabels: labels, headless: isHeadless }
         )
         if (!result.invoked) {
           throw new Error(result.detail)
@@ -1243,7 +1263,13 @@ async function main() {
       }
 
       case 'clipboard': {
-        const text = await app.evaluate(({ clipboard }) => clipboard.readText())
+        const text = await app.evaluate(({ clipboard }) => {
+          const bridge = globalThis.__desktopE2E
+          if (bridge && typeof bridge.readClipboardText === 'function') {
+            return bridge.readClipboardText()
+          }
+          return clipboard.readText()
+        })
         return { ok: true, text: String(text ?? '') }
       }
 
@@ -1516,6 +1542,7 @@ async function main() {
     updatesUrl,
     mockApiUrl,
     mockEnterpriseUrl,
+    headless: isHeadless,
     recordVideo: Boolean(cfg.recordVideo),
     launchedAt: new Date().toISOString(),
   }
