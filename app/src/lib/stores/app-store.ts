@@ -11928,11 +11928,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     if (
       kind === MultiCommitOperationKind.Reword &&
-      expectedTipSha !== undefined &&
-      tip.branch.tip.sha !== expectedTipSha
+      (expectedTipSha === undefined || tip.branch.tip.sha !== expectedTipSha)
     ) {
       log.error(
-        `[_undoMultiCommitOperation] - Could not undo ${kind}. Branch tip has changed since the edit completed.`
+        `[_undoMultiCommitOperation] - Could not undo ${kind}. Branch tip has changed or expected tip is unavailable.`
       )
       this._pushError(
         new Error(
@@ -11971,7 +11970,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
       if (
         liveSymbolicHead !== expectedRef ||
         liveHead === null ||
-        (expectedTipSha !== undefined && liveHead !== expectedTipSha)
+        expectedTipSha === undefined ||
+        liveHead !== expectedTipSha
       ) {
         log.error(
           `[_undoMultiCommitOperation] - Could not undo ${kind}. Live HEAD (${liveSymbolicHead} @ ${liveHead}) no longer matches expected tip (${expectedRef} @ ${expectedTipSha}).`

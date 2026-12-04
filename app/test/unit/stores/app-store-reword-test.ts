@@ -15,6 +15,7 @@ import {
   getCommit,
   getCommits,
   getCommitterIdentity,
+  RebaseResult,
 } from '../../../src/lib/git'
 import { PopupType } from '../../../src/models/popup'
 import { setupEmptyRepositoryDefaultMain } from '../../helpers/repositories'
@@ -499,5 +500,82 @@ describe('AppStore & Dispatcher reword flow', () => {
       appStore['repositoryStateCache'].get(repository).multiCommitOperationState
     assert.ok(mcos !== null)
     assert.equal(mcos.step.kind, MultiCommitOperationStepKind.WarnForcePush)
+  })
+
+  it('refuses Reword Undo when expectedTipSha is missing and records it on conflict-resolved completion', async t => {
+    const repository = await initRepo(t)
+    const headBefore = await getCommit(repository, 'HEAD')
+    assert.ok(headBefore)
+
+    const tip =
+      appStore['repositoryStateCache'].get(repository).branchesState.tip
+    if (tip.kind !== TipState.Valid) {
+      assert.fail(`Expected valid tip, got ${tip.kind}`)
+    }
+
+    // Set undo state WITHOUT expectedTipSha (missing post-operation tip)
+    appStore._setMultiCommitOperationUndoState(repository, tip)
+
+    const mcos = {
+      step: { kind: MultiCommitOperationStepKind.ShowProgress as const },
+      operationDetail: {
+        kind: MultiCommitOperationKind.Reword as const,
+        targetCommit: headBefore,
+        lastRetainedCommitRef: headBefore.parentSHAs[0],
+        commitContext: { summary: 'Edited', description: null },
+        commits: [headBefore],
+        currentTip: headBefore.sha,
+      },
+      progress: {
+        kind: 'multiCommitOperation' as const,
+        value: 1,
+        position: 1,
+        totalCommitCount: 1,
+        currentCommitSummary: '',
+      },
+      targetBranch: tip.branch,
+      originalBranchTip: headBefore.sha,
+      userHasResolvedConflicts: false,
+      useCopilotConflictResolution: false,
+      copilotResolutions: null,
+      copilotSkippedFiles: null,
+      copilotResolutionProgress: null,
+      copilotResolutionSummary: null,
+      copilotResolutionAbortController: null,
+      copilotResolutionModel: null,
+    }
+
+    // Must fail closed when expectedTipSha is undefined
+    const undoMissing = await appStore._undoMultiCommitOperation(
+      mcos,
+      repository,
+      1
+    )
+    assert.equal(undoMissing, false)
+
+    // Completing via processMultiCommitOperationRebaseResult must record expectedTipSha
+    dispatcher.initializeMultiCommitOperation(
+      repository,
+      mcos.operationDetail,
+      tip.branch,
+      [headBefore],
+      headBefore.sha
+    )
+    appStore._setMultiCommitOperationUndoState(repository, tip)
+
+    await dispatcher.processMultiCommitOperationRebaseResult(
+      MultiCommitOperationKind.Reword,
+      repository,
+      RebaseResult.CompletedWithoutError,
+      1,
+      tip.branch.name,
+      'reword commit'
+    )
+
+    const undoState =
+      appStore['repositoryStateCache'].get(
+        repository
+      ).multiCommitOperationUndoState
+    assert.equal(undoState?.expectedTipSha, headBefore.sha)
   })
 })
