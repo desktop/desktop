@@ -317,11 +317,16 @@ describe('AppStore & Dispatcher reword flow', () => {
     assert.equal((await getCommit(repository, 'HEAD'))?.sha, fourth.sha)
   })
 
-  it('rewords an older commit and selects the newly reworded commit SHA', async t => {
+  it('rewords an older commit and keeps the newly reworded commit selected after history refresh', async t => {
     const repository = await initRepo(t)
     const commitsBefore = await getCommits(repository, 'HEAD', 5)
     const secondCommit = commitsBefore[1]
     const firstCommit = commitsBefore[2]
+
+    // Ensure History section is active with pre-existing commitSHAs so
+    // refreshHistorySection runs during completeMultiCommitOperation.
+    await appStore._changeRepositorySection(repository, 1)
+    await appStore._initializeCompare(repository)
 
     await dispatcher.reword(
       repository,
