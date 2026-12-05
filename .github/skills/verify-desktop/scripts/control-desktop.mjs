@@ -10,7 +10,9 @@ import { fileURLToPath } from 'node:url'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
-const repoRoot = path.resolve(__dirname, '..', '..', '..', '..')
+const repoRoot =
+  process.env.DESKTOP_REPO_ROOT ||
+  path.resolve(__dirname, '..', '..', '..', '..')
 const daemonScript = path.join(__dirname, 'desktop-daemon.mjs')
 
 const CURRENT_RUN_FILE = path.join(os.tmpdir(), 'desktop-verify-current')
@@ -541,8 +543,30 @@ async function cmdLaunch(flags) {
       ? path.resolve(flags['evidence-dir'])
       : path.join(os.tmpdir(), `desktop-verify-evidence-${runId}`)
 
+  const windowWidth =
+    typeof flags.width === 'string' && Number.parseInt(flags.width, 10) > 0
+      ? Number.parseInt(flags.width, 10)
+      : 1280
+  const windowHeight =
+    typeof flags.height === 'string' && Number.parseInt(flags.height, 10) > 0
+      ? Number.parseInt(flags.height, 10)
+      : 800
+
   fs.rmSync(runDir, { recursive: true, force: true })
   fs.mkdirSync(userDataDir, { recursive: true })
+  // Pre-seed electron-window-state before BrowserWindow is constructed so frame 0
+  // matches recordVideo.size (preventing 960x660 -> 1280x800 grey border padding).
+  fs.writeFileSync(
+    path.join(userDataDir, 'window-state.json'),
+    JSON.stringify({
+      width: windowWidth,
+      height: windowHeight,
+      x: 100,
+      y: 100,
+      isMaximized: false,
+      isFullScreen: false,
+    })
+  )
   initIsolatedHome(homeDir, documentsDir)
   fs.mkdirSync(evidenceDir, { recursive: true })
 
@@ -637,7 +661,10 @@ async function cmdLaunch(flags) {
         ? flags['notifications-permission']
         : null,
     headless: flags.headed !== true,
+    windowWidth,
+    windowHeight,
     recordVideo: flags['record-video'] === true,
+    trimWelcome: flags['trim-welcome'] === true,
   }
 
   fs.writeFileSync(configFile, JSON.stringify(daemonConfig, null, 2))
@@ -724,10 +751,22 @@ async function cmdGit(flags, positional) {
 async function cmdCleanup(flags) {
   const state = loadState(flags)
   let videoPath = null
+  let rawVideoPath = null
+  let trimmedSec = null
   if (isPidAlive(state.daemonPid)) {
     try {
-      const res = await callDaemon(state, 'shutdown', {}, 15000)
+      const res = await callDaemon(
+        state,
+        'shutdown',
+        {
+          trimWelcome: flags['trim-welcome'] === true,
+          transcode: flags['no-mp4'] !== true,
+        },
+        45000
+      )
       videoPath = res.videoPath ?? null
+      rawVideoPath = res.rawVideoPath ?? null
+      trimmedSec = res.trimmedSec ?? null
     } catch {
       // fall through to PID-tree kill
     }
@@ -758,6 +797,8 @@ async function cmdCleanup(flags) {
         removedRunDir: state.runDir,
         preservedEvidenceDir: state.evidenceDir,
         ...(videoPath ? { videoPath } : {}),
+        ...(rawVideoPath && rawVideoPath !== videoPath ? { rawVideoPath } : {}),
+        ...(trimmedSec !== null ? { trimmedSec } : {}),
       },
       null,
       2
@@ -776,7 +817,7 @@ async function main() {
         '  launch [--run-id <id>] [--evidence-dir <dir>] [--no-seed] [--fixture <name>] [--preview-features]',
         '         [--auto-onboard] [--add-repos <p1,p2>] [--seed-account [json]]',
         '         [--mock-api] [--mock-copilot] [--mock-preset <p>] [--copilot-mode <m>] [--update-behavior <b>]',
-        '         [--no-editors] [--skip-account-refresh] [--notifications-permission <p>] [--record-video] [--headed]',
+        '         [--no-editors] [--skip-account-refresh] [--notifications-permission <p>] [--width <px>] [--height <px>] [--record-video] [--trim-welcome] [--headed]',
         '  doctor [--run-id <id>]',
         '  complete-welcome [--run-id <id>] [--name <name>] [--email <email>]',
         '  click [--run-id <id>] (--selector <css> | --role <role> [--name <name>] | --text <text>) [--first] [--button left|right|middle] [--click-count <n>] [--modifiers <m1,m2>]',
@@ -803,7 +844,7 @@ async function main() {
         '  screenshot [--run-id <id>] [--path <file>]',
         '  record [--run-id <id>] [--path <file>] [--duration-ms <ms>] [--fps <n>]',
         '  git [--run-id <id>] [--refresh] -- <git-args...>',
-        '  cleanup [--run-id <id>]',
+        '  cleanup [--run-id <id>] [--trim-welcome] [--no-mp4]',
         '',
         `Fixtures (--fixture): ${[...VALID_FIXTURES].join(', ')}`,
         '',

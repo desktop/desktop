@@ -11,7 +11,9 @@ import { MockGitHubApiServer, MockUpdateServer } from './mock-servers.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
-const repoRoot = path.resolve(__dirname, '..', '..', '..', '..')
+const repoRoot =
+  process.env.DESKTOP_REPO_ROOT ||
+  path.resolve(__dirname, '..', '..', '..', '..')
 const require = createRequire(import.meta.url)
 
 const SEED_FILE_NAME = 'verify-change.txt'
@@ -176,8 +178,14 @@ async function main() {
   const mockApiUrl = await mockApiServer.start()
   const mockEnterpriseUrl = mockApiServer.httpsBaseUrl
 
+  const isHeadless = cfg.headless !== false
+  const windowWidth = Number(cfg.windowWidth) || 1280
+  const windowHeight = Number(cfg.windowHeight) || 800
+  const headlessEntry = path.join(__dirname, 'headless-entry.cjs')
+  const launchEntry = isHeadless ? headlessEntry : cfg.entryPoint
+
   const launchArgs = [
-    cfg.entryPoint,
+    launchEntry,
     `--user-data-dir=${cfg.userDataDir}`,
     ...(mockEnterpriseUrl ? ['--ignore-certificate-errors'] : []),
   ]
@@ -193,12 +201,17 @@ async function main() {
     launchArgs.push(`--cli-open=${cfg.cliOpenRepoPath}`)
   }
 
-  const isHeadless = cfg.headless !== false
-
   const launchEnv = {
     ...cfg.gitEnv,
     DESKTOP_E2E: '1',
-    ...(isHeadless ? { DESKTOP_E2E_HEADLESS: '1' } : {}),
+    ...(isHeadless
+      ? {
+          DESKTOP_E2E_HEADLESS: '1',
+          DESKTOP_VERIFY_REAL_ENTRY: cfg.entryPoint,
+          DESKTOP_VERIFY_WIDTH: String(windowWidth),
+          DESKTOP_VERIFY_HEIGHT: String(windowHeight),
+        }
+      : {}),
     DESKTOP_E2E_DOCUMENTS_DIR: cfg.documentsDir,
     DESKTOP_E2E_UPDATES_URL: updatesUrl,
     ...(cfg.useMockApi
@@ -228,13 +241,18 @@ async function main() {
     env: launchEnv,
     ...(rawVideoDir
       ? {
-          recordVideo: { dir: rawVideoDir, size: { width: 1280, height: 800 } },
+          recordVideo: {
+            dir: rawVideoDir,
+            size: { width: windowWidth, height: windowHeight },
+          },
         }
       : {}),
     timeout: 45000,
   })
   const appPid = app.process().pid
   const page = await app.firstWindow()
+  const videoStartMs = Date.now()
+  let welcomeDoneMs = null
   await page.waitForFunction(
     () =>
       (document.getElementById('desktop-app-container')?.innerHTML.length ??
@@ -245,15 +263,18 @@ async function main() {
 
   // Resize actual BrowserWindow instead of page.setViewportSize()
   await app
-    .evaluate(({ BrowserWindow }, headless) => {
-      const win = BrowserWindow.getAllWindows()[0]
-      if (win) {
-        win.setContentSize(1280, 800)
-        if (!headless) {
-          win.center()
+    .evaluate(
+      ({ BrowserWindow }, { headless, width, height }) => {
+        const win = BrowserWindow.getAllWindows()[0]
+        if (win) {
+          win.setContentSize(width, height)
+          if (!headless) {
+            win.center()
+          }
         }
-      }
-    }, isHeadless)
+      },
+      { headless: isHeadless, width: windowWidth, height: windowHeight }
+    )
     .catch(() => {})
 
   // Intercept shell.openExternal to capture OAuth URLs & CSRF state
@@ -468,7 +489,7 @@ async function main() {
   }
 
   let shuttingDown = false
-  const shutdown = async () => {
+  const shutdown = async (opts = {}) => {
     if (shuttingDown) return { ok: true, videoPath: null }
     shuttingDown = true
     let rawVideoPath = null
@@ -484,15 +505,92 @@ async function main() {
     await killPidTree(appPid)
 
     let savedVideoPath = null
+    let mp4Path = null
+    let trimmedSec = null
     if (rawVideoPath && fs.existsSync(rawVideoPath)) {
       fs.mkdirSync(cfg.evidenceDir, { recursive: true })
       savedVideoPath = path.join(cfg.evidenceDir, `session-${cfg.runId}.webm`)
       fs.copyFileSync(rawVideoPath, savedVideoPath)
+
+      const shouldTranscode = opts.transcode !== false
+      const hasFfmpeg =
+        shouldTranscode &&
+        spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0
+
+      if (hasFfmpeg) {
+        const shouldTrim = Boolean(cfg.trimWelcome || opts.trimWelcome)
+        let ssArg = []
+        if (shouldTrim && welcomeDoneMs !== null) {
+          const candidateTrim = Math.max(
+            0,
+            (welcomeDoneMs - videoStartMs) / 1000
+          )
+          let durationSec = null
+          const probe = spawnSync(
+            'ffprobe',
+            [
+              '-v',
+              'error',
+              '-show_entries',
+              'format=duration',
+              '-of',
+              'default=noprint_wrappers=1:nokey=1',
+              savedVideoPath,
+            ],
+            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+          )
+          if (probe.status === 0) {
+            const parsed = Number.parseFloat((probe.stdout || '').trim())
+            if (Number.isFinite(parsed) && parsed > 0) {
+              durationSec = parsed
+            }
+          }
+          // Only apply -ss when enough footage remains after the welcome flow
+          if (
+            candidateTrim > 0.25 &&
+            (durationSec === null || candidateTrim < durationSec - 0.5)
+          ) {
+            trimmedSec = Number(candidateTrim.toFixed(2))
+            ssArg = ['-ss', String(trimmedSec)]
+          }
+        }
+
+        const targetMp4 = path.join(cfg.evidenceDir, `session-${cfg.runId}.mp4`)
+        const conv = spawnSync(
+          'ffmpeg',
+          [
+            '-y',
+            ...ssArg,
+            '-i',
+            savedVideoPath,
+            '-c:v',
+            'libx264',
+            '-pix_fmt',
+            'yuv420p',
+            '-movflags',
+            '+faststart',
+            '-crf',
+            '19',
+            '-vf',
+            'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+            targetMp4,
+          ],
+          { stdio: 'ignore' }
+        )
+        if (conv.status === 0 && fs.existsSync(targetMp4)) {
+          mp4Path = targetMp4
+        }
+      }
     }
 
     await mockUpdateServer.close().catch(() => {})
     await mockApiServer.close().catch(() => {})
-    return { ok: true, videoPath: savedVideoPath }
+    return {
+      ok: true,
+      videoPath: mp4Path ?? savedVideoPath,
+      rawVideoPath: savedVideoPath,
+      trimmedSec,
+    }
   }
 
   const token = crypto.randomBytes(24).toString('hex')
@@ -628,6 +726,7 @@ async function main() {
           }
         }
         await dismissMoveToApplications(page, 1500)
+        welcomeDoneMs = Date.now()
         return { ok: true, repoDir: cfg.repoDir }
       }
 
@@ -1268,6 +1367,10 @@ async function main() {
           if (bridge && typeof bridge.readClipboardText === 'function') {
             return bridge.readClipboardText()
           }
+          const virtual = globalThis.__verifyVirtualClipboard
+          if (virtual && typeof virtual.readText === 'function') {
+            return virtual.readText()
+          }
           return clipboard.readText()
         })
         return { ok: true, text: String(text ?? '') }
@@ -1482,7 +1585,7 @@ async function main() {
       }
 
       case 'shutdown': {
-        const res = await shutdown()
+        const res = await shutdown(payload ?? {})
         setTimeout(() => process.exit(0), 50)
         return res
       }
