@@ -1164,6 +1164,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
         accounts.some(account => this.accountsStore.isRefreshable(account))
       )
       this.assistedCommits.context.abortUnauthorized()
+      void this.assistedCommits.context
+        .refreshAvailability(
+          this.getRepositoriesForAssistedCommitAvailability()
+        )
+        .catch(error => {
+          log.warn('Failed to refresh assisted commit availability', error)
+        })
       this.syncCopilotModelsFromCache()
       this.syncCopilotQuotaSnapshotsFromCache()
       this.updateCopilotModelsForCurrentAccount()
@@ -5731,6 +5738,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return
     }
 
+    void this.assistedCommits.context
+      .refreshAvailability([repository])
+      .catch(error => {
+        log.warn('Failed to refresh assisted commit availability', error)
+      })
+
     if (this.repositoryStateCache.has(repository)) {
       this.repositoryStateCache.updateBranchesState(repository, () => ({
         openPullRequests: [],
@@ -5739,6 +5752,19 @@ export class AppStore extends TypedBaseStore<IAppState> {
       }))
       this.clearBranchProtectionState(repository)
     }
+  }
+
+  private getRepositoriesForAssistedCommitAvailability(): ReadonlyArray<Repository> {
+    const repositories = this.repositories.filter(
+      (r): r is Repository => r instanceof Repository
+    )
+    if (
+      this.selectedRepository instanceof Repository &&
+      !repositories.includes(this.selectedRepository)
+    ) {
+      repositories.push(this.selectedRepository)
+    }
+    return repositories
   }
 
   /**

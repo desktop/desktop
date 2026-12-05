@@ -1,5 +1,13 @@
 {
   "releases": {
+    "3.7.3-beta1": [
+      "[Fixed] Copilot assisted commit mode now appears immediately after startup account refresh without requiring user interaction - #23286",
+      "[Fixed] Copilot assisted commits no longer deadlock during recovery when external Git processes transiently lock `index.lock` or refresh index stat-cache metadata - #23280",
+      "[Improved] Worktree dropdown items now display a tooltip with the full worktree name, path, and branch or commit - #23279"
+    ],
+    "3.7.2": [
+      "[Fixed] Eliminate input delay before committing, fetching, pulling, and pushing - #23219"
+    ],
     "3.7.2-beta2": [
       "[New] Optionally use Desktop-managed account identities as Git authorship defaults in external applications - #23250",
       "[Added] Choose an account when creating a new repository - #23255"
