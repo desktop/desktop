@@ -26,6 +26,7 @@ describe('OAuth request failure kinds', () => {
     readonly body: unknown
     readonly headers?: Record<string, string>
     readonly kind: string
+    readonly message?: string
   }> = [
     { description: 'HTTP 429', status: 429, body: {}, kind: 'rateLimited' },
     {
@@ -67,6 +68,17 @@ describe('OAuth request failure kinds', () => {
       kind: 'otherOAuth',
     },
     {
+      description: 'unverified primary email',
+      status: 400,
+      body: {
+        error: 'unverified_user_email',
+        error_description: 'The user must have a verified primary email',
+      },
+      kind: 'otherOAuth',
+      message:
+        "The OAuth token request failed because the account's primary email address is not verified. Verify the primary email address and try again.",
+    },
+    {
       description: 'OAuth slow_down',
       status: 400,
       body: { error: 'slow_down' },
@@ -80,7 +92,14 @@ describe('OAuth request failure kinds', () => {
     },
   ]
 
-  for (const { description, status, body, headers, kind } of cases) {
+  for (const {
+    description,
+    status,
+    body,
+    headers,
+    kind,
+    message,
+  } of cases) {
     it(`classifies ${description} without leaking the response or credentials`, async t => {
       const request = t.mock.method(globalThis, 'fetch', async () =>
         Response.json(body, { status, headers })
@@ -90,7 +109,10 @@ describe('OAuth request failure kinds', () => {
         error => {
           assert.ok(error instanceof Error && 'kind' in error)
           assert.strictEqual(error.kind, kind)
-          assert.strictEqual(error.message, 'The OAuth token request failed.')
+          assert.strictEqual(
+            error.message,
+            message ?? 'The OAuth token request failed.'
+          )
           assert.strictEqual('cause' in error, false)
           assert.ok(!JSON.stringify(error).includes('secret'))
           return true
