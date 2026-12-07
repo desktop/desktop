@@ -71,6 +71,7 @@
     },
     "markdownlint-cli": {
       "js-yaml": "5.4.3",
+      "katex": "0.18.2",
       "smol-toml": "1.9.1"
     }
   },
