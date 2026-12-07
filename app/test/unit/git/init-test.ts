@@ -5,7 +5,8 @@ import { existsSync } from 'fs'
 
 import { initGitRepository } from '../../../src/lib/git/init'
 import { getDefaultBranch } from '../../../src/lib/helpers/default-branch'
-import { getStatus } from '../../../src/lib/git'
+import { getRepositoryObjectFormat, getStatus } from '../../../src/lib/git'
+import { withLocalGitEnvironment } from '../../../src/lib/git/execution-environment'
 import { createTempDirectory } from '../../helpers/temp'
 import { exec } from 'dugite'
 
@@ -30,5 +31,21 @@ describe('git/init', () => {
 
     const head = await exec(['symbolic-ref', '--short', 'HEAD'], tempDir)
     assert.equal(head.stdout.trim(), await getDefaultBranch())
+  })
+
+  it('honors the Git default and allows explicitly overriding it', async t => {
+    const defaultPath = await createTempDirectory(t)
+    const sha1Path = await createTempDirectory(t)
+    const sha256Path = await createTempDirectory(t)
+
+    await withLocalGitEnvironment({ GIT_DEFAULT_HASH: 'sha256' }, async () => {
+      await initGitRepository(defaultPath)
+      await initGitRepository(sha1Path, 'sha1')
+    })
+    await initGitRepository(sha256Path, 'sha256')
+
+    assert.strictEqual(await getRepositoryObjectFormat(defaultPath), 'sha256')
+    assert.strictEqual(await getRepositoryObjectFormat(sha1Path), 'sha1')
+    assert.strictEqual(await getRepositoryObjectFormat(sha256Path), 'sha256')
   })
 })

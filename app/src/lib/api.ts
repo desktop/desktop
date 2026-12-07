@@ -28,6 +28,7 @@ import {
 import { HttpStatusCode } from './http-status-code'
 import { CopilotError, parseCopilotPaymentRequiredError } from './copilot-error'
 import { BypassReasonType } from '../ui/secret-scanning/bypass-push-protection-dialog'
+import type { GitObjectFormat } from './git/rev-parse'
 
 const envEndpoint = process.env['DESKTOP_GITHUB_DOTCOM_API_ENDPOINT']
 const envHTMLURL = process.env['DESKTOP_GITHUB_DOTCOM_HTML_URL']
@@ -1144,7 +1145,8 @@ export class API {
     org: IAPIOrganization | null,
     name: string,
     description: string,
-    private_: boolean
+    private_: boolean,
+    objectFormat?: GitObjectFormat
   ): Promise<IAPIFullRepository> {
     try {
       const apiPath = org ? `orgs/${org.login}/repos` : 'user/repos'
@@ -1153,6 +1155,9 @@ export class API {
           name,
           description,
           private: private_,
+          ...(objectFormat === undefined
+            ? {}
+            : { hash_algorithm: objectFormat }),
         },
       })
 

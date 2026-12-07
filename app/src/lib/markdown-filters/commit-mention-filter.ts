@@ -8,7 +8,7 @@ import { resolveOwnerRepo } from './resolve-owner-repo'
  * links to sha and concatenates long ones.
  *
  * There are three sha patterns:
- *   1) SHA (7-40 hex characters)
+ *   1) SHA (7-64 hex characters)
  *   2) SHA...SHA
  *   3) user/repo@SHA
  *
@@ -46,7 +46,7 @@ export class CommitMentionFilter implements INodeFilter {
   )
 
   /** Sha */
-  private readonly sha = /[0-9a-f]{7,40}/
+  private readonly sha = /[0-9a-f]{7,64}/
 
   /** Sha followed by a non-word character **/
   private readonly endBoundedSha = new RegExp(this.sha.source + /\b/.source)

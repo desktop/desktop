@@ -9,6 +9,7 @@ import {
   getAuthorIdentity,
   getRepositoryType,
   RepositoryType,
+  GitObjectFormat,
 } from '../../lib/git'
 import { TextBox } from '../lib/text-box'
 import { Row } from '../lib/row'
@@ -32,6 +33,7 @@ import { join } from 'path'
 import { isTopMostDialog } from '../dialog/is-top-most'
 import { InputError } from '../lib/input-description/input-error'
 import { InputWarning } from '../lib/input-description/input-warning'
+import { Caption } from '../lib/input-description/input-caption'
 import { CreateRepositoryError } from '../../lib/error-with-metadata'
 import { RepositoryPath } from '../lib/repository-path'
 import { pathExists } from '../../lib/path-exists'
@@ -46,6 +48,9 @@ import { AccountPicker } from '../account-picker'
 
 /** URL used to provide information about submodules to the user. */
 const submoduleDocsUrl = 'https://gh.io/git-submodules'
+
+const hashAlgorithmDocsUrl =
+  'https://docs.github.com/en/repositories/creating-and-managing-repositories/about-repositories#about-sha-256-repositories'
 
 /** The sentinel value used to indicate no gitignore should be used. */
 const NoGitIgnoreValue = 'None'
@@ -120,6 +125,9 @@ interface ICreateRepositoryState {
 
   /** The account to assign to the repository, or null for no account. */
   readonly account: Account | null
+
+  /** The object format to use, or the Git-configured default. */
+  readonly objectFormat: GitObjectFormat | 'default'
 }
 
 /** The Create New Repository component. */
@@ -163,6 +171,7 @@ export class CreateRepository extends React.Component<
       readMeExists: false,
       isSubFolderOfRepository: false,
       account: null,
+      objectFormat: 'default',
     }
   }
 
@@ -299,6 +308,7 @@ export class CreateRepository extends React.Component<
       license: this.state.license,
       licenses: this.state.licenses,
       account: this.getSelectedAccount(),
+      objectFormat: this.state.objectFormat,
     })
     this.setState({ creating: true })
     try {
@@ -336,6 +346,7 @@ export class CreateRepository extends React.Component<
       | 'license'
       | 'licenses'
       | 'account'
+      | 'objectFormat'
     >
   ): Promise<Repository | undefined> {
     try {
@@ -360,7 +371,10 @@ export class CreateRepository extends React.Component<
     }
 
     try {
-      await initGitRepository(fullPath)
+      await initGitRepository(
+        fullPath,
+        options.objectFormat === 'default' ? undefined : options.objectFormat
+      )
     } catch (e) {
       log.error(
         `createRepository: unable to initialize a Git repository at ${fullPath}`,
@@ -532,6 +546,21 @@ export class CreateRepository extends React.Component<
     this.setState({ license })
   }
 
+  private onObjectFormatChange = (
+    event: React.FormEvent<HTMLSelectElement>
+  ) => {
+    const objectFormat = event.currentTarget.value
+    if (
+      objectFormat === 'default' ||
+      objectFormat === 'sha1' ||
+      objectFormat === 'sha256'
+    ) {
+      this.setState({ objectFormat })
+    } else {
+      log.error(`Unexpected Git object format: ${objectFormat}`)
+    }
+  }
+
   /** The selected account, if it's still signed in. */
   private getSelectedAccount(): Account | null {
     const { account } = this.state
@@ -616,6 +645,49 @@ export class CreateRepository extends React.Component<
           ))}
         </Select>
       </Row>
+    )
+  }
+
+  private renderObjectFormat() {
+    const isSHA256 = this.state.objectFormat === 'sha256'
+    return (
+      <>
+        <Row>
+          <Select
+            label="Hash algorithm"
+            value={this.state.objectFormat}
+            onChange={this.onObjectFormatChange}
+            ariaDescribedBy={
+              isSHA256
+                ? 'hash-algorithm-caption sha256-repository-warning'
+                : 'hash-algorithm-caption'
+            }
+          >
+            <option value="default">Git default</option>
+            <option value="sha1">SHA-1</option>
+            <option value="sha256">SHA-256</option>
+          </Select>
+        </Row>
+        <Row>
+          <Caption id="hash-algorithm-caption">
+            The hash algorithm cannot be changed after creation.{' '}
+            <LinkButton uri={hashAlgorithmDocsUrl}>Learn more.</LinkButton>
+          </Caption>
+        </Row>
+        {isSHA256 && (
+          <Row>
+            <InputWarning
+              id="sha256-repository-warning"
+              trackedUserInput={isSHA256}
+              ariaLiveMessage="SHA-256 repositories are in preview and require compatible tools. Publishing to GitHub Enterprise Server is not supported."
+            >
+              SHA-256 repositories are in preview and require Git 2.30 or later
+              and compatible tools. Publishing to GitHub Enterprise Server is
+              not supported.
+            </InputWarning>
+          </Row>
+        )}
+      </>
     )
   }
 
@@ -821,6 +893,7 @@ export class CreateRepository extends React.Component<
 
           {this.renderGitIgnores()}
           {this.renderLicenses()}
+          {this.renderObjectFormat()}
         </DialogContent>
 
         <DialogFooter>

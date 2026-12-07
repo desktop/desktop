@@ -692,6 +692,110 @@ describe('AppStore explicitly adding repositories', () => {
     assert.strictEqual(pushed[0].login, 'bob')
   })
 
+  for (const { name, account, format, expected } of [
+    {
+      name: 'GitHub.com SHA-1',
+      account: bob,
+      format: 'sha1',
+      expected: 'sha1',
+    },
+    {
+      name: 'GitHub.com SHA-256',
+      account: bob,
+      format: 'sha256',
+      expected: 'sha256',
+    },
+    {
+      name: 'GitHub Enterprise Cloud SHA-256',
+      account: new Account(
+        'cloud',
+        'https://api.example.ghe.com',
+        'cloud-token',
+        [],
+        '',
+        3,
+        ''
+      ),
+      format: 'sha256',
+      expected: 'sha256',
+    },
+    {
+      name: 'GitHub Enterprise Server SHA-1',
+      account: new Account(
+        'server',
+        'https://ghe.example.com/api/v3',
+        'server-token',
+        [],
+        '',
+        4,
+        ''
+      ),
+      format: 'sha1',
+      expected: undefined,
+    },
+  ] as const) {
+    it(`publishes ${name} using the local object format`, async t => {
+      const { createTempDirectory } = await import('../../helpers/temp')
+      const { initGitRepository } = await import('../../../src/lib/git')
+      const path = await createTempDirectory(t)
+      await initGitRepository(path, format)
+      const added = await stores.repositoriesStore.addRepository(
+        path,
+        undefined
+      )
+      const repoName = `sha-format-${format}-${expected ?? 'server'}`
+      const publishedRepository = {
+        ...apiRepository,
+        name: repoName,
+        owner: { ...apiRepository.owner, login: 'sha-format-tests' },
+        clone_url: `https://github.com/sha-format-tests/${repoName}.git`,
+        html_url: `https://github.com/sha-format-tests/${repoName}`,
+      }
+      const createRepository = t.mock.fn<API['createRepository']>(
+        async () => publishedRepository
+      )
+      t.mock.method(API, 'fromAccount', () =>
+        createMockAPI({
+          createRepository,
+          fetchRepository: async () => publishedRepository,
+          fetchProtectedBranches: async () => [],
+        })
+      )
+
+      await appStore._publishRepository(added, 'repo', '', true, account, null)
+      assert.strictEqual(createRepository.mock.callCount(), 1)
+      assert.strictEqual(createRepository.mock.calls[0].arguments[4], expected)
+    })
+  }
+
+  it('rejects publishing a SHA-256 repository to GHES before creating a remote', async t => {
+    const { createTempDirectory } = await import('../../helpers/temp')
+    const { initGitRepository } = await import('../../../src/lib/git')
+    const path = await createTempDirectory(t)
+    await initGitRepository(path, 'sha256')
+    const added = await stores.repositoriesStore.addRepository(path, undefined)
+    const fromAccount = t.mock.method(API, 'fromAccount', () => {
+      throw new Error('The API must not be called')
+    })
+    const server = new Account(
+      'server',
+      'https://ghe.example.com/api/v3',
+      'server-token',
+      [],
+      '',
+      4,
+      ''
+    )
+
+    await assert.rejects(
+      appStore._publishRepository(added, 'repo', '', true, server, null),
+      /GitHub Enterprise Server does not support SHA-256 repositories/
+    )
+    assert.strictEqual(fromAccount.mock.callCount(), 0)
+    const remote = await exec(['remote'], path)
+    assert.strictEqual(remote.stdout.trim(), '')
+  })
+
   it('confirms an unfamiliar Enterprise Server before signing in for Git', async t => {
     const showPopup = t.mock.method(appStore, '_showPopup', async () => {})
     const { GitHubRepository } = await import(

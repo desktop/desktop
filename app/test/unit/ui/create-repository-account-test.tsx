@@ -2,6 +2,7 @@ import assert from 'node:assert'
 import { before, describe, it, mock, TestContext } from 'node:test'
 import { join } from 'node:path'
 import * as React from 'react'
+import { exec } from 'dugite'
 
 import { Account } from '../../../src/models/account'
 import { Repository } from '../../../src/models/repository'
@@ -245,5 +246,38 @@ describe('Create Repository account picker', () => {
     )
     await h.create()
     assert.strictEqual(h.updateRepositoryAccount.mock.callCount(), 0)
+  })
+
+  it('creates a SHA-256 repository when selected', async t => {
+    const h = await renderCreateRepository(t, [alice])
+    const select = screen.getByRole<HTMLSelectElement>('combobox', {
+      name: 'Hash algorithm',
+      hidden: true,
+    })
+    assert.strictEqual(select.value, 'default')
+    assert.match(
+      screen.getByText(/cannot be changed after creation/i).textContent ?? '',
+      /cannot be changed after creation/i
+    )
+
+    fireEvent.change(select, { target: { value: 'sha256' } })
+    assert.match(
+      h.view.container.querySelector('#sha256-repository-warning')
+        ?.textContent ?? '',
+      /publishing to github enterprise server is not supported/i
+    )
+    assert.match(select.getAttribute('aria-describedby') ?? '', /sha256/)
+    await h.create()
+
+    const format = await exec(
+      ['rev-parse', '--show-object-format'],
+      h.added.path
+    )
+    assert.strictEqual(format.exitCode, 0)
+    assert.strictEqual(format.stdout.trim(), 'sha256')
+    const head = await exec(['rev-parse', 'HEAD'], h.added.path)
+    assert.strictEqual(head.exitCode, 0)
+    assert.strictEqual(head.stdout.trim().length, 64)
+    assert.strictEqual(h.postError.mock.callCount(), 0)
   })
 })

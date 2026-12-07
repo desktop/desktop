@@ -571,7 +571,7 @@ export function getDescriptionForError(
     case DugiteError.PushWithFileSizeExceedingLimit:
       return "The push operation includes a file which exceeds GitHub's file size restriction of 100MB. Please remove the file from history and try again."
     case DugiteError.HexBranchNameRejected:
-      return 'The branch name cannot be a 40-character string of hexadecimal characters, as this is the format that Git uses for representing objects.'
+      return 'The branch name cannot be a full-length hexadecimal object ID.'
     case DugiteError.ForcePushRejected:
       return 'The force push has been rejected for the current branch.'
     case DugiteError.InvalidRefLength:
