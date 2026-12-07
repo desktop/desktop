@@ -176,20 +176,55 @@ function fixtureContent(
   if (response.type === 'plan') {
     return JSON.stringify({
       result: {
+        commits: response.groups.map(group => {
+          const partialChanges = (group.partialPaths ?? []).flatMap(partial => {
+            const matching = analysis.changes.filter(
+              change => change.path === partial.path
+            )
+            const targets =
+              partial.hunkIndex === undefined
+                ? matching
+                : matching[partial.hunkIndex] !== undefined
+                ? [matching[partial.hunkIndex]]
+                : []
+            if (targets.length === 0) {
+              throw new EvaluationRequestError(
+                partial.hunkIndex === undefined
+                  ? `Partial fixture path matched no changes: ${partial.path}`
+                  : `Partial fixture hunkIndex ${partial.hunkIndex} out of range for ${partial.path}`
+              )
+            }
+            return targets.map(change => ({
+              changeId: change.id,
+              lineRanges: partial.lineRanges.map(range => ({
+                from: range.start,
+                to: range.end,
+              })),
+            }))
+          })
+          const partialIds = new Set(partialChanges.map(p => p.changeId))
+          const changeIds =
+            group.paths === undefined && partialChanges.length > 0
+              ? []
+              : analysis.changes
+                  .filter(
+                    change =>
+                      !partialIds.has(change.id) &&
+                      (group.paths === undefined ||
+                        group.paths.includes(change.path))
+                  )
+                  .map(change => change.id)
+          return {
+            changeIds,
+            description: group.description ?? '',
+            partialChanges,
+            title: group.title,
+          }
+        }),
+        description: '',
         kind: 'plan',
         snapshotId: analysis.snapshotId,
-        commits: response.groups.map(group => ({
-          title: group.title,
-          description: group.description ?? '',
-          changeIds: analysis.changes
-            .filter(
-              change =>
-                group.paths === undefined || group.paths.includes(change.path)
-            )
-            .map(change => change.id),
-        })),
         title: '',
-        description: '',
       },
     })
   }

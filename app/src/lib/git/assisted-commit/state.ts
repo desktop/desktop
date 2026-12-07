@@ -35,11 +35,22 @@ export interface IIndexState {
   }
 }
 
+export type FrozenHunkLine =
+  | { readonly type: 'context'; readonly bytes: Buffer }
+  | {
+      readonly type: 'add' | 'delete'
+      readonly bytes: Buffer
+      /** 1-based index among changed (+/-) lines in this hunk. */
+      readonly changeLineIndex: number
+    }
+
 export interface IFrozenHunk {
   readonly id: string
   readonly start: number
   readonly end: number
   readonly replacement: Buffer
+  readonly changedLineCount: number
+  readonly lines: ReadonlyArray<FrozenHunkLine>
 }
 
 export interface IFrozenFile {
