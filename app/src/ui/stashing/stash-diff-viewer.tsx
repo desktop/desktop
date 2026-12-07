@@ -34,8 +34,8 @@ interface IStashDiffViewerProps {
   readonly showSideBySideDiff: boolean
 
   /**
-   * Called when the user requests to open a binary file in an the
-   * system-assigned application for said file type.
+   * Called when the user requests the default open or reveal action for a
+   * binary file.
    */
   readonly onOpenBinaryFile: (fullPath: string) => void
 

@@ -93,8 +93,8 @@ interface ISeamlessDiffSwitcherProps {
   readonly askForConfirmationOnDiscardChanges?: boolean
 
   /**
-   * Called when the user requests to open a binary file in an the
-   * system-assigned application for said file type.
+   * Called when the user requests the default open or reveal action for a
+   * binary file.
    */
   // Used in getDerivedStateFromProps, no-unused-prop-types doesn't know that
   // eslint-disable-next-line react/no-unused-prop-types
