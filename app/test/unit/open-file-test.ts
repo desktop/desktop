@@ -13,12 +13,77 @@ function createMockDispatcher(postError: Dispatcher['postError']): Dispatcher {
 describe('openFile', () => {
   const root = __WIN32__ ? 'C:\\repo' : '/repo'
 
+  for (const name of [
+    'program.exe',
+    'script.CMD',
+    'script.bat',
+    'script.Sh',
+    'shortcut.LnK',
+    'notes.txt.EXE',
+    'notes #1%23/caf\u00e9.LNK',
+  ]) {
+    it(`reveals ${name} instead of opening it on Windows`, async t => {
+      const windows = __WIN32__
+      Object.assign(globalThis, { __WIN32__: true })
+      t.after(() => Object.assign(globalThis, { __WIN32__: windows }))
+      const openPath = t.mock.method(shell, 'openPath', async () => '')
+      const reveal = t.mock.method(shell, 'showItemInFolder', () => {})
+      const postError = t.mock.fn(async () => {})
+      const fullPath = join(root, name)
+
+      await openFile(fullPath, createMockDispatcher(postError))
+
+      assert.strictEqual(openPath.mock.callCount(), 0)
+      assert.deepStrictEqual(reveal.mock.calls[0].arguments, [fullPath])
+      assert.strictEqual(reveal.mock.callCount(), 1)
+      assert.strictEqual(postError.mock.callCount(), 0)
+    })
+  }
+
+  it('does not open a restricted file if revealing fails', async t => {
+    const windows = __WIN32__
+    Object.assign(globalThis, { __WIN32__: true })
+    t.after(() => Object.assign(globalThis, { __WIN32__: windows }))
+    const openPath = t.mock.method(shell, 'openPath', async () => '')
+    const error = new Error('Unable to reveal file')
+    t.mock.method(shell, 'showItemInFolder', () => {
+      throw error
+    })
+
+    await assert.rejects(
+      openFile(
+        join(root, 'shortcut.lnk'),
+        createMockDispatcher(async () => {})
+      ),
+      error
+    )
+    assert.strictEqual(openPath.mock.callCount(), 0)
+  })
+
+  it('preserves default opening for non-Windows executable names', async t => {
+    const windows = __WIN32__
+    Object.assign(globalThis, { __WIN32__: false })
+    t.after(() => Object.assign(globalThis, { __WIN32__: windows }))
+    const openPath = t.mock.method(shell, 'openPath', async () => '')
+    const reveal = t.mock.method(shell, 'showItemInFolder', () => {})
+    const fullPath = join(root, 'script.sh')
+
+    await openFile(
+      fullPath,
+      createMockDispatcher(async () => {})
+    )
+
+    assert.deepStrictEqual(openPath.mock.calls[0].arguments, [fullPath])
+    assert.strictEqual(reveal.mock.callCount(), 0)
+  })
+
   // The shell is given the path itself, never a URL, so every one of these must
   // arrive byte-for-byte unchanged. Non-ASCII paths are the regression this
   // guards: percent-encoding them into a file:// URL made Windows'
   // ShellExecuteW fail to resolve the file at all.
   const paths = [
     'readme.txt',
+    'notes.exe.txt',
     'my notes.txt',
     'readme#notes.txt',
     'readme?notes.txt',

@@ -12,13 +12,13 @@ import { revealInFileManager } from '../../lib/app-shell'
 
 import { openFile } from '../lib/open-file'
 import {
-  isSafeFileExtension,
   CopyFilePathLabel,
   DefaultEditorLabel,
   RevealInFileManagerLabel,
   OpenWithDefaultProgramLabel,
   CopyRelativeFilePathLabel,
 } from '../lib/context-menu'
+import { getDefaultFileAction } from '../lib/default-file-action'
 import { ThrottledScheduler } from '../lib/throttled-scheduler'
 
 import { Dispatcher } from '../dispatcher'
@@ -67,8 +67,8 @@ interface ISelectedCommitsProps {
   readonly showSideBySideDiff: boolean
 
   /**
-   * Called when the user requests to open a binary file in an the
-   * system-assigned application for said file type.
+   * Called when the user requests the default open or reveal action for a
+   * binary file.
    */
   readonly onOpenBinaryFile: (fullPath: string) => void
 
@@ -395,9 +395,7 @@ export class SelectedCommits extends React.Component<
       return
     }
 
-    const extension = Path.extname(file.path)
-
-    const isSafeExtension = isSafeFileExtension(extension)
+    const canOpenWithDefaultProgram = getDefaultFileAction(fullPath) === 'open'
     const openInExternalEditor = externalEditorLabel
       ? `Open in ${externalEditorLabel}`
       : DefaultEditorLabel
@@ -416,7 +414,7 @@ export class SelectedCommits extends React.Component<
       {
         label: OpenWithDefaultProgramLabel,
         action: () => this.onOpenItem(file.path),
-        enabled: isSafeExtension && fileExistsOnDisk,
+        enabled: canOpenWithDefaultProgram && fileExistsOnDisk,
       },
       { type: 'separator' },
       {
