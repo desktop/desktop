@@ -113,7 +113,7 @@
     "typescript": "^6.0.3",
     "webpack": "^5.111.0",
     "webpack-bundle-analyzer": "^4.5.0",
-    "webpack-dev-middleware": "^7.4.5",
+    "webpack-dev-middleware": "^7.4.6",
     "webpack-hot-middleware": "^2.25.1",
     "webpack-merge": "^6.0.1",
     "zod": "^4.6.7"
