@@ -42,6 +42,9 @@ export class OpenWithExternalEditor extends React.Component<
   IOpenWithExternalEditorProps,
   IOpenWithExternalEditorState
 > {
+  private unmounted = false
+  private userChangedSelection = false
+
   public constructor(props: IOpenWithExternalEditorProps) {
     super(props)
 
@@ -53,9 +56,6 @@ export class OpenWithExternalEditor extends React.Component<
       suggestionHint: null,
     }
   }
-
-  private unmounted = false
-  private userChangedSelection = false
 
   public async componentDidMount() {
     const editors = await getAvailableEditors()
