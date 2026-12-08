@@ -234,6 +234,17 @@ async function selectAccount(login: string) {
   chooseListedAccount(login)
 }
 
+function messageText() {
+  return document.querySelector('#repository-account p')?.textContent ?? ''
+}
+
+function repositoryRefText() {
+  return (
+    document.querySelector('#repository-account p .ref-component')
+      ?.textContent ?? null
+  )
+}
+
 function queryButton(name: string) {
   return screen.queryByRole('button', { name, hidden: true })
 }
@@ -315,13 +326,16 @@ describe('RepositoryAccountDialog', () => {
 
   it('names GitHub.com rather than its API endpoint when choosing an account', async () => {
     await renderAccountDialog(createRepository(), [personal])
-    assert.ok(screen.getByText(/for repository on GitHub\.com\./))
+    assert.match(messageText(), /for owner\/repository on GitHub\.com\./)
     assert.strictEqual(screen.queryByText(/api\.github\.com/), null)
   })
 
   it('names the enterprise host rather than its API endpoint', async () => {
     await renderAccountDialog(createRepository(null, enterpriseEndpoint), [])
-    assert.ok(screen.getByText(/for repository on enterprise\.example\.com\./))
+    assert.match(
+      messageText(),
+      /for owner\/repository on enterprise\.example\.com\./
+    )
     assert.strictEqual(screen.queryByText(/\/api\/v3/), null)
   })
 
@@ -331,6 +345,17 @@ describe('RepositoryAccountDialog', () => {
       screen.getByText(/assigned to @work on enterprise\.example\.com\./)
     )
     assert.strictEqual(screen.queryByText(/\/api\/v3/), null)
+  })
+
+  it('highlights the repository owner and name when choosing an account', async () => {
+    await renderAccountDialog(createRepository(), [personal])
+    assert.strictEqual(repositoryRefText(), 'owner/repository')
+  })
+
+  it('highlights the repository owner and name for an assigned account', async () => {
+    await renderAccountDialog(createRepository('personal'), [])
+    assert.strictEqual(repositoryRefText(), 'owner/repository')
+    assert.match(messageText(), /^owner\/repository is assigned to @personal/)
   })
 })
 
