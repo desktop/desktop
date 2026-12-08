@@ -154,7 +154,7 @@ describe('filter-changes-logic', () => {
       assert.strictEqual(matchChangesFilter('/', items).length, items.length)
     })
 
-    it('reports invalid patterns without falling back to fuzzy matching', () => {
+    it('matches nothing for invalid patterns instead of falling back to fuzzy matching', () => {
       for (const query of ['/[', '/(', '/\\']) {
         const filter = parseFilterQuery(query)
         assert.strictEqual(filter.kind, 'invalid')

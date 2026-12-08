@@ -5,7 +5,7 @@ import { IMatch, match } from '../../lib/fuzzy-find'
 export type FilterQuery =
   | { readonly kind: 'fuzzy' }
   | { readonly kind: 'regex'; readonly regex: RegExp }
-  | { readonly kind: 'invalid'; readonly message: string }
+  | { readonly kind: 'invalid' }
 
 /**
  * Parse filter text. A leading slash enables regex mode; a closing slash is
@@ -36,29 +36,13 @@ export const parseFilterQuery = memoizeOne((text: string): FilterQuery => {
     if (!(error instanceof SyntaxError)) {
       throw error
     }
-    return {
-      kind: 'invalid',
-      message:
-        'Invalid regular expression. Check brackets, parentheses, and escapes.',
-    }
+    return { kind: 'invalid' }
   }
 })
 
 /** Whether the filter text is in regex mode (valid or not). */
 export function isRegexFilterText(text: string | undefined) {
   return text !== undefined && text.startsWith('/')
-}
-
-/** A short description of the active regex mode, or null in fuzzy mode. */
-export function getRegexFilterStatus(text: string): string | null {
-  const query = parseFilterQuery(text)
-  return query.kind === 'invalid'
-    ? query.message
-    : query.kind === 'regex'
-    ? query.regex.ignoreCase
-      ? 'Regex (case insensitive).'
-      : 'Regex (case sensitive). Add /i to ignore case.'
-    : null
 }
 
 function getRegexMatchIndices(text: string, regex: RegExp) {

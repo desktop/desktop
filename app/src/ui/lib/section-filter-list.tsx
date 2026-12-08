@@ -11,8 +11,7 @@ import { TextBox } from '../lib/text-box'
 import { Row } from '../lib/row'
 
 import { IMatch, IMatches } from '../../lib/fuzzy-find'
-import { matchFilterItems, parseFilterQuery } from './filter-query'
-import { FilterQueryTextBox } from './filter-query-text-box'
+import { matchFilterItems } from './filter-query'
 import { AriaLiveContainer } from '../accessibility/aria-live-container'
 import {
   InvalidRowIndexPath,
@@ -279,8 +278,8 @@ export class SectionFilterList<
 
   public renderTextBox() {
     return (
-      <FilterQueryTextBox
-        onTextBoxRef={this.onTextBoxRef}
+      <TextBox
+        ref={this.onTextBoxRef}
         displayClearButton={true}
         prefixedIcon={octicons.search}
         autoFocus={true}
@@ -302,11 +301,7 @@ export class SectionFilterList<
 
     const itemRows = this.state.rows.flat().filter(row => row.kind === 'item')
     const resultsPluralized = itemRows.length === 1 ? 'result' : 'results'
-    const query = parseFilterQuery(this.state.filterValue)
-    const screenReaderMessage =
-      query.kind === 'invalid'
-        ? query.message
-        : `${itemRows.length} ${resultsPluralized}`
+    const screenReaderMessage = `${itemRows.length} ${resultsPluralized}`
 
     return (
       <AriaLiveContainer

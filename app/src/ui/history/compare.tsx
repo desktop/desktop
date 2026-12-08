@@ -19,8 +19,6 @@ import { IBranchListItem } from '../branches/group-branches'
 import { TabBar } from '../tab-bar'
 import { CompareBranchListItem } from './compare-branch-list-item'
 import { FancyTextBox } from '../lib/fancy-text-box'
-import { parseFilterQuery } from '../lib/filter-query'
-import { FilterQueryStatus } from '../lib/filter-query-text-box'
 import * as octicons from '../octicons/octicons.generated'
 import { SelectionSource } from '../lib/filter-list'
 import { IMatches } from '../../lib/fuzzy-find'
@@ -36,8 +34,6 @@ import { KeyboardInsertionData } from '../lib/list'
 import { Account } from '../../models/account'
 import { Emoji } from '../../lib/emoji'
 import { formatNumber } from '../../lib/format-number'
-
-const branchFilterStatusId = 'compare-branch-filter-status'
 
 interface ICompareSidebarProps {
   readonly repository: Repository
@@ -168,7 +164,6 @@ export class CompareSidebar extends React.Component<
   public render() {
     const { branches, filterText, showBranchList } = this.props.compareState
     const placeholderText = getPlaceholderText(this.props.compareState)
-    const filterQuery = parseFilterQuery(filterText)
 
     return (
       <div id="compare-view" role="tabpanel" aria-labelledby="history-tab">
@@ -185,14 +180,6 @@ export class CompareSidebar extends React.Component<
             onValueChanged={this.onBranchFilterTextChanged}
             onKeyDown={this.onBranchFilterKeyDown}
             onSearchCleared={this.handleEscape}
-            ariaDescribedBy={
-              filterQuery.kind === 'fuzzy' ? undefined : branchFilterStatusId
-            }
-            ariaInvalid={filterQuery.kind === 'invalid'}
-          />
-          <FilterQueryStatus
-            id={branchFilterStatusId}
-            filterText={filterText}
           />
         </div>
 

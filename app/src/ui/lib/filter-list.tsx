@@ -14,8 +14,7 @@ import { TextBox } from '../lib/text-box'
 import { Row } from '../lib/row'
 
 import { IMatch, IMatches } from '../../lib/fuzzy-find'
-import { matchFilterItems, parseFilterQuery } from './filter-query'
-import { FilterQueryTextBox } from './filter-query-text-box'
+import { matchFilterItems } from './filter-query'
 import { AriaLiveContainer } from '../accessibility/aria-live-container'
 
 /** An item in the filter list. */
@@ -278,8 +277,8 @@ export class FilterList<
 
   public renderTextBox() {
     return (
-      <FilterQueryTextBox
-        onTextBoxRef={this.onTextBoxRef}
+      <TextBox
+        ref={this.onTextBoxRef}
         displayClearButton={true}
         autoFocus={true}
         placeholder={this.props.placeholderText || 'Filter'}
@@ -300,11 +299,7 @@ export class FilterList<
 
     const itemRows = this.state.rows.filter(row => row.kind === 'item')
     const resultsPluralized = itemRows.length === 1 ? 'result' : 'results'
-    const query = parseFilterQuery(this.state.filterValue)
-    const screenReaderMessage =
-      query.kind === 'invalid'
-        ? query.message
-        : `${itemRows.length} ${resultsPluralized}`
+    const screenReaderMessage = `${itemRows.length} ${resultsPluralized}`
 
     return (
       <AriaLiveContainer

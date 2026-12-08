@@ -39,8 +39,6 @@ export class FancyTextBox extends React.Component<
         <Octicon className={octiconCSS} symbol={this.props.symbol} />
         <TextBox
           ariaLabel={this.props.ariaLabel}
-          ariaDescribedBy={this.props.ariaDescribedBy}
-          ariaInvalid={this.props.ariaInvalid}
           value={this.props.value}
           onFocus={this.onFocus}
           onBlur={this.onBlur}

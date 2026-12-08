@@ -80,9 +80,7 @@ import {
   applyFilters,
   matchChangesFilter,
 } from './filter-changes-logic'
-import { parseFilterQuery } from '../lib/filter-query'
 import { ChangesListFilterOptions } from './changes-list-filter-options'
-import { ChangesListFilterTextBox } from './changes-list-filter-text-box'
 import { HookProgress } from '../../lib/git'
 import { formatNumber } from '../../lib/format-number'
 import { CommitIdentityMode } from '../../lib/managed-commit-identity'
@@ -1434,8 +1432,11 @@ export class FilterChangesList extends React.Component<
             workingDirectory={this.props.workingDirectory}
           />
         </span>
-        <ChangesListFilterTextBox
-          onTextBoxRef={this.onTextBoxRef}
+        <TextBox
+          ref={this.onTextBoxRef}
+          displayClearButton={true}
+          placeholder={'Filter'}
+          className="filter-list-filter-field"
           onValueChanged={this.onFilterTextChanged}
           onKeyDown={this.onFilterKeyDown}
           value={this.props.fileListFilter.filterText}
@@ -1560,8 +1561,6 @@ export class FilterChangesList extends React.Component<
 
     // Check if any filters are active (including text filter)
     const filtersActive = hasActiveFilters(this.props.fileListFilter)
-    const filter = parseFilterQuery(this.props.fileListFilter.filterText)
-    const invalidRegex = filter.kind === 'invalid'
 
     const BlankSlateImage = encodePathAsUrl(
       __dirname,
@@ -1572,16 +1571,10 @@ export class FilterChangesList extends React.Component<
       <div className="no-changes-filtered">
         <img src={BlankSlateImage} className="blankslate-image" alt="" />
 
-        <div className="title">
-          {invalidRegex
-            ? 'Invalid regular expression'
-            : 'No files match your current filters'}
-        </div>
+        <div className="title">No files match your current filters</div>
 
         <div className="subtitle">
-          {invalidRegex
-            ? 'Fix the expression above to filter files.'
-            : getNoResultsMessage(this.props.fileListFilter)}
+          {getNoResultsMessage(this.props.fileListFilter)}
         </div>
 
         {filtersActive && (

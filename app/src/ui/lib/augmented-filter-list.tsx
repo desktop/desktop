@@ -12,7 +12,6 @@ import { Row } from '../lib/row'
 
 import { IMatch, IMatches } from '../../lib/fuzzy-find'
 import { matchFilterItems } from './filter-query'
-import { FilterQueryTextBox } from './filter-query-text-box'
 import { AriaLiveContainer } from '../accessibility/aria-live-container'
 import {
   InvalidRowIndexPath,
@@ -348,8 +347,8 @@ export class AugmentedSectionFilterList<
 
   public renderTextBox() {
     return (
-      <FilterQueryTextBox
-        onTextBoxRef={this.onTextBoxRef}
+      <TextBox
+        ref={this.onTextBoxRef}
         displayClearButton={true}
         prefixedIcon={octicons.search}
         autoFocus={true}

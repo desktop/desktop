@@ -2,7 +2,7 @@ import { IFileListFilterState } from '../../lib/app-state'
 import { IChangesListItem } from './filter-changes-list'
 import memoizeOne from 'memoize-one'
 import { IMatch } from '../../lib/fuzzy-find'
-import { matchFilterItems, parseFilterQuery } from '../lib/filter-query'
+import { matchFilterItems } from '../lib/filter-query'
 import { IFilterListItem } from '../lib/filter-list'
 
 /** Match changed file paths, preserving file order in regex mode. */
@@ -95,11 +95,6 @@ export function getNoResultsMessage(
 ): string | undefined {
   if (!hasActiveFilters(filters)) {
     return undefined
-  }
-
-  const filter = parseFilterQuery(filters.filterText)
-  if (filter.kind === 'invalid') {
-    return filter.message
   }
 
   const activeFilters: string[] = []

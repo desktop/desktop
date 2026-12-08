@@ -12,7 +12,7 @@ interface ITestItem extends IFilterListItem {
   readonly id: string
 }
 
-function TestList() {
+function TestList(props: { readonly onResults: (count: number) => void }) {
   const [filterText, setFilterText] = React.useState('')
   const items: ReadonlyArray<ITestItem> = [
     { id: 'main', text: ['main'] },
@@ -28,30 +28,23 @@ function TestList() {
       filterText={filterText}
       onFilterTextChanged={setFilterText}
       placeholderText="Filter"
+      onFilterListResultsChanged={props.onResults}
     />
   )
 }
 
 describe('regex filter mode', () => {
-  it('shows status and invalid state without replacing the input', () => {
-    render(<TestList />)
+  it('filters with regexes and matches nothing for invalid patterns', () => {
+    let count = -1
+    render(<TestList onResults={c => (count = c)} />)
     const input = screen.getByRole('textbox')
-    input.focus()
 
-    fireEvent.change(input, { target: { value: '/^main' } })
-    const status = document.getElementById(
-      input.getAttribute('aria-describedby') ?? ''
-    )
-    assert.ok(status?.textContent?.includes('case sensitive'))
-    assert.strictEqual(screen.getByRole('textbox'), input)
-    assert.strictEqual(document.activeElement, input)
+    fireEvent.change(input, { target: { value: '/^main$' } })
+    assert.strictEqual(count, 1)
 
     fireEvent.change(input, { target: { value: '/[' } })
-    assert.strictEqual(input.getAttribute('aria-invalid'), 'true')
-
-    fireEvent.change(input, { target: { value: 'main' } })
-    assert.strictEqual(input.getAttribute('aria-invalid'), 'false')
-    assert.strictEqual(input.getAttribute('aria-describedby'), null)
+    assert.strictEqual(count, 0)
+    assert.strictEqual(input.getAttribute('aria-invalid'), null)
   })
 
   it('does not use regex text as a new branch name', () => {
