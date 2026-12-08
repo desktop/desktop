@@ -1,11 +1,20 @@
 import * as URL from 'url'
 import { testForInvalidChars } from './sanitize-ref-name'
 
-export interface IOAuthAction {
+export interface IOAuthSuccessAction {
   readonly name: 'oauth'
   readonly code: string
   readonly state: string
 }
+
+export interface IOAuthErrorAction {
+  readonly name: 'oauth'
+  readonly error: string
+  readonly errorDescription: string | null
+  readonly state: string
+}
+
+export type IOAuthAction = IOAuthSuccessAction | IOAuthErrorAction
 
 export interface IOpenRepositoryFromURLAction {
   readonly name: 'open-repository-from-url'
@@ -76,12 +85,22 @@ export function parseAppURL(url: string): URLActionType {
   const actionName = hostname.toLowerCase()
   if (actionName === 'oauth') {
     const code = getQueryStringValue(query, 'code')
+    const error = getQueryStringValue(query, 'error')
     const state = getQueryStringValue(query, 'state')
     if (code != null && state != null) {
       return { name: 'oauth', code, state }
-    } else {
-      return unknown
     }
+
+    if (error != null && state != null) {
+      return {
+        name: 'oauth',
+        error,
+        errorDescription: getQueryStringValue(query, 'error_description'),
+        state,
+      }
+    }
+
+    return unknown
   }
 
   // we require something resembling a URL first
