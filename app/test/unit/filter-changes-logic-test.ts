@@ -10,6 +10,8 @@ import {
   getNoResultsMessage,
   hasActiveFilters,
   applyFilters,
+  matchChangesFilter,
+  parseChangesFilter,
 } from '../../src/ui/changes/filter-changes-logic'
 import { IFileListFilterState } from '../../src/lib/app-state'
 import { IChangesListItem } from '../../src/ui/changes/filter-changes-list'
@@ -52,6 +54,116 @@ function createTestItem(
 }
 
 describe('filter-changes-logic', () => {
+  describe('regex file filters', () => {
+    const items = [
+      'Assets/Scripts/assets/dynamic_sprites/DynamicSpriteCreator.cs',
+      'Assets/Sprite.meta',
+      'Assets/Other.META',
+      'Assets/Sprite.meta.backup',
+      'src/123.ts',
+    ].map(path => ({ id: path, text: [path] }))
+
+    it('preserves fuzzy search without a leading slash', () => {
+      assert.ok(
+        matchChangesFilter('meta', items).some(
+          result =>
+            result.item.id ===
+            'Assets/Scripts/assets/dynamic_sprites/DynamicSpriteCreator.cs'
+        )
+      )
+      assert.deepEqual(
+        matchChangesFilter('src/123', items).map(result => result.item.id),
+        ['src/123.ts']
+      )
+    })
+
+    it('matches exact extensions with an optional closing delimiter', () => {
+      for (const query of ['/\\.meta$', '/\\.meta$/']) {
+        assert.deepEqual(
+          matchChangesFilter(query, items).map(result => result.item.id),
+          ['Assets/Sprite.meta']
+        )
+      }
+    })
+
+    it('opts into case insensitive matching with /i', () => {
+      assert.deepEqual(
+        matchChangesFilter('/\\.meta$/i', items).map(result => result.item.id),
+        ['Assets/Sprite.meta', 'Assets/Other.META']
+      )
+      assert.deepEqual(
+        matchChangesFilter('/\\.META$', items).map(result => result.item.id),
+        ['Assets/Other.META']
+      )
+    })
+
+    it('preserves case-sensitive escapes and supports full paths', () => {
+      assert.deepEqual(
+        matchChangesFilter('/^src/\\d+\\.ts$', items).map(
+          result => result.item.id
+        ),
+        ['src/123.ts']
+      )
+      assert.deepEqual(
+        matchChangesFilter('/\\D+\\.ts$', items).map(result => result.item.id),
+        []
+      )
+    })
+
+    it('keeps escaped trailing slashes in the expression', () => {
+      const paths = ['src/', 'src/i', 'src\\', 'SRC\\'].map(path => ({
+        id: path,
+        text: [path],
+      }))
+      assert.deepEqual(
+        matchChangesFilter('/^src\\/', paths).map(result => result.item.id),
+        ['src/', 'src/i']
+      )
+      assert.deepEqual(
+        matchChangesFilter('/^src\\/i', paths).map(result => result.item.id),
+        ['src/i']
+      )
+      assert.deepEqual(
+        matchChangesFilter('/^src\\\\/i', paths).map(result => result.item.id),
+        ['src\\', 'SRC\\']
+      )
+    })
+
+    it('highlights all nonempty matches and resets matching for each file', () => {
+      const paths = ['a.meta.meta', 'b.meta'].map(path => ({
+        id: path,
+        text: [path],
+      }))
+      assert.deepEqual(
+        matchChangesFilter('/\\.meta', paths).map(result => result.matches),
+        [
+          { title: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], subtitle: [] },
+          { title: [1, 2, 3, 4, 5], subtitle: [] },
+        ]
+      )
+    })
+
+    it('includes zero-width matches without looping or inventing highlights', () => {
+      assert.deepEqual(
+        matchChangesFilter('/(?=Assets)', items).map(result => ({
+          path: result.item.id,
+          matches: result.matches.title,
+        })),
+        items.slice(0, 4).map(item => ({ path: item.id, matches: [] }))
+      )
+      assert.strictEqual(matchChangesFilter('/', items).length, items.length)
+    })
+
+    it('reports invalid patterns without falling back to fuzzy matching', () => {
+      for (const query of ['/[', '/(', '/\\']) {
+        const filter = parseChangesFilter(query)
+        assert.strictEqual(filter.kind, 'invalid')
+        assert.deepEqual(matchChangesFilter(query, items), [])
+      }
+      assert.strictEqual(parseChangesFilter('/\\.meta$/i').kind, 'regex')
+    })
+  })
+
   describe('applyFilterOptions', () => {
     describe('when no filters are active', () => {
       it('should show all files', () => {

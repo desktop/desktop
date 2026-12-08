@@ -78,8 +78,11 @@ import {
   getNoResultsMessage,
   hasActiveFilters,
   applyFilters,
+  matchChangesFilter,
+  parseChangesFilter,
 } from './filter-changes-logic'
 import { ChangesListFilterOptions } from './changes-list-filter-options'
+import { ChangesListFilterTextBox } from './changes-list-filter-text-box'
 import { HookProgress } from '../../lib/git'
 import { formatNumber } from '../../lib/format-number'
 import { CommitIdentityMode } from '../../lib/managed-commit-identity'
@@ -1387,7 +1390,7 @@ export class FilterChangesList extends React.Component<
     )
 
     const disableAllCheckbox =
-      files.length === 0 ||
+      visibleFiles === 0 ||
       this.isSelectionDisabled ||
       rebaseConflictState !== null
 
@@ -1431,11 +1434,8 @@ export class FilterChangesList extends React.Component<
             workingDirectory={this.props.workingDirectory}
           />
         </span>
-        <TextBox
-          ref={this.onTextBoxRef}
-          displayClearButton={true}
-          placeholder={'Filter'}
-          className="filter-list-filter-field"
+        <ChangesListFilterTextBox
+          onTextBoxRef={this.onTextBoxRef}
           onValueChanged={this.onFilterTextChanged}
           onKeyDown={this.onFilterKeyDown}
           value={this.props.fileListFilter.filterText}
@@ -1473,6 +1473,7 @@ export class FilterChangesList extends React.Component<
                 : ''
             }
             filterTextBox={this.filterTextBox}
+            matchItems={matchChangesFilter}
             onFilterListResultsChanged={this.onFilterListResultsChanged}
             selectedItems={this.state.selectedItems}
             selectionMode="multi"
@@ -1559,6 +1560,8 @@ export class FilterChangesList extends React.Component<
 
     // Check if any filters are active (including text filter)
     const filtersActive = hasActiveFilters(this.props.fileListFilter)
+    const filter = parseChangesFilter(this.props.fileListFilter.filterText)
+    const invalidRegex = filter.kind === 'invalid'
 
     const BlankSlateImage = encodePathAsUrl(
       __dirname,
@@ -1569,10 +1572,16 @@ export class FilterChangesList extends React.Component<
       <div className="no-changes-filtered">
         <img src={BlankSlateImage} className="blankslate-image" alt="" />
 
-        <div className="title">No files match your current filters</div>
+        <div className="title">
+          {invalidRegex
+            ? 'Invalid regular expression'
+            : 'No files match your current filters'}
+        </div>
 
         <div className="subtitle">
-          {getNoResultsMessage(this.props.fileListFilter)}
+          {invalidRegex
+            ? 'Fix the expression above to filter files.'
+            : getNoResultsMessage(this.props.fileListFilter)}
         </div>
 
         {filtersActive && (
