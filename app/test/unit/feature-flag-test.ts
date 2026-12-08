@@ -32,7 +32,10 @@ describe('pull-request actions feature flag', () => {
           process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = previewFeatures
         }
 
-        assert.strictEqual(enablePullRequestActions(), build === 'development')
+        assert.strictEqual(
+          enablePullRequestActions(),
+          build === 'development' || previewFeatures === '1'
+        )
       })
     }
   }

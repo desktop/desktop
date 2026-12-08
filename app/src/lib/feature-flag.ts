@@ -87,10 +87,10 @@ export function enablePullRequestQuickView(): boolean {
 
 /**
  * Should we enable the pull-request toolbar/dropdown and Watch and fix
- * (Agent Merge)? Development builds only, without preview or remote opt-in.
+ * (Agent Merge)?
  */
 export function enablePullRequestActions(): boolean {
-  return !Disable && __DEV__
+  return enableDevelopmentFeatures()
 }
 
 /** Should we support image previews for dds files? */
