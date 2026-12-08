@@ -660,31 +660,14 @@ export class BulkRepositoryOperationRunner {
   }
 
   /**
-   * Wait for in-flight worker promises (and their repository lock `finally`
-   * cleanup) to settle up to `timeoutMs` after `stop()` has been called.
+   * Wait for all in-flight worker promises (and their repository lock
+   * `finally` cleanup) to settle after `stop()` has been called.
    */
-  public async waitForCleanup(timeoutMs = 3000): Promise<void> {
+  public async waitForCleanup(): Promise<void> {
     if (this.inFlightCleanupPromises.size === 0) {
       return
     }
-    const allSettled = Promise.allSettled([...this.inFlightCleanupPromises])
-    if (timeoutMs <= 0) {
-      await allSettled
-      return
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined
-    await Promise.race([
-      allSettled,
-      new Promise<void>(resolve => {
-        timer = setTimeout(resolve, timeoutMs)
-        if (typeof timer === 'object' && timer !== null && 'unref' in timer) {
-          timer.unref()
-        }
-      }),
-    ])
-    if (timer !== undefined) {
-      clearTimeout(timer)
-    }
+    await Promise.allSettled([...this.inFlightCleanupPromises])
   }
 
   public async start(): Promise<IBulkOperationState> {

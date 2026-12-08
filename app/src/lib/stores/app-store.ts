@@ -7562,19 +7562,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       await runnerToStop.waitForCleanup()
     }
     if (retryCleanupToStop !== null) {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      await Promise.race([
-        retryCleanupToStop,
-        new Promise<void>(resolve => {
-          timer = setTimeout(resolve, 3000)
-          if (typeof timer === 'object' && timer !== null && 'unref' in timer) {
-            timer.unref()
-          }
-        }),
-      ])
-      if (timer !== undefined) {
-        clearTimeout(timer)
-      }
+      await retryCleanupToStop
     }
     if (pending === undefined) {
       return undefined
@@ -7903,6 +7891,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     // Phase 2: Fast-forward-only Pull
     updateStatus(BulkRepositoryOperationStatus.Pulling)
+    throwIfBulkContextAborted(context)
 
     let pullExecuted = false
     try {
