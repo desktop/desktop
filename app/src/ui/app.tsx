@@ -1728,7 +1728,7 @@ export class App extends React.Component<IAppProps, IAppState> {
           <Preferences
             key="preferences"
             commitIdentitySettings={this.state.commitIdentitySettings}
-            initialSelectedTab={popup.initialSelectedTab}
+            popup={popup}
             dispatcher={this.props.dispatcher}
             accounts={this.state.accounts}
             confirmRepositoryRemoval={

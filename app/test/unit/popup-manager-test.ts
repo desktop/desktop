@@ -3,6 +3,7 @@ import assert from 'node:assert'
 import { PopupManager } from '../../src/lib/popup-manager'
 import { Account } from '../../src/models/account'
 import { Popup, PopupType } from '../../src/models/popup'
+import { PreferencesTab } from '../../src/models/preferences'
 
 describe('PopupManager', () => {
   describe('currentPopup', () => {
@@ -140,6 +141,39 @@ describe('PopupManager', () => {
         termsAndConditionsPoups.at(0)?.type,
         PopupType.TermsAndConditions
       )
+    })
+  })
+
+  describe('movePopupToTop', () => {
+    it('reuses preferences above the assignment dialog and returns to it when closed', () => {
+      const popupManager = new PopupManager()
+      const preferences = popupManager.addPopup({
+        type: PopupType.Preferences,
+      })
+      const manage = popupManager.addPopup({
+        type: PopupType.ManageAccountRepositories,
+        account: Account.anonymous(),
+      })
+      const updated: Popup = {
+        ...preferences,
+        type: PopupType.Preferences,
+        initialSelectedTab: PreferencesTab.Git,
+      }
+      popupManager.movePopupToTop(updated)
+      assert.deepStrictEqual(popupManager.allPopups, [manage, updated])
+      assert.strictEqual(popupManager.currentPopup?.id, preferences.id)
+      popupManager.removePopup(updated)
+      assert.strictEqual(popupManager.currentPopup, manage)
+    })
+
+    it('keeps errors above a raised popup', () => {
+      const popupManager = new PopupManager()
+      const preferences = popupManager.addPopup({
+        type: PopupType.Preferences,
+      })
+      const error = popupManager.addErrorPopup(new Error('Example error'))
+      popupManager.movePopupToTop(preferences)
+      assert.deepStrictEqual(popupManager.allPopups, [preferences, error])
     })
   })
 

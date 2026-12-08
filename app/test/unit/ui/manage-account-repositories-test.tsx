@@ -13,6 +13,8 @@ import { Account } from '../../../src/models/account'
 import { GitHubRepository } from '../../../src/models/github-repository'
 import { Owner } from '../../../src/models/owner'
 import { Repository } from '../../../src/models/repository'
+import { PopupType } from '../../../src/models/popup'
+import { PreferencesTab } from '../../../src/models/preferences'
 import type { Dispatcher } from '../../../src/ui/dispatcher'
 import { ManageAccountRepositoriesDialog } from '../../../src/ui/repository-account/manage-account-repositories-dialog'
 import { DialogStackContext } from '../../../src/ui/dialog/dialog'
@@ -108,12 +110,17 @@ function renderDialog(repos: ReadonlyArray<Repository> = repositories) {
   const updateAccountRepositories = mock.fn<
     Dispatcher['updateAccountRepositories']
   >(async () => {})
-  const dispatcher: Pick<Dispatcher, 'updateAccountRepositories'> = {
+  const showPopup = mock.fn<Dispatcher['showPopup']>()
+  const dispatcher: Pick<
+    Dispatcher,
+    'updateAccountRepositories' | 'showPopup'
+  > = {
     updateAccountRepositories,
+    showPopup,
   }
   let dismissed = 0
-  const element = (repos: ReadonlyArray<Repository>) => (
-    <DialogStackContext.Provider value={{ isTopMost: true }}>
+  const element = (repos: ReadonlyArray<Repository>, isTopMost = true) => (
+    <DialogStackContext.Provider value={{ isTopMost }}>
       <ManageAccountRepositoriesDialog
         account={alice}
         accounts={[alice, bob]}
@@ -129,6 +136,9 @@ function renderDialog(repos: ReadonlyArray<Repository> = repositories) {
     ...view,
     rerenderWith: (repos: ReadonlyArray<Repository>) =>
       view.rerender(element(repos)),
+    setTopMost: (isTopMost: boolean) =>
+      view.rerender(element(repos, isTopMost)),
+    showPopup,
     updateAccountRepositories,
     dismissed: () => dismissed,
   }
@@ -156,6 +166,46 @@ async function flush() {
 }
 
 describe('ManageAccountRepositoriesDialog', () => {
+  it('opens Git preferences without losing the selection, filter, or return focus', () => {
+    const view = renderDialog()
+    const filter = screen.getByRole('searchbox', {
+      name: 'Filter repositories',
+      hidden: true,
+    })
+    fireEvent.change(filter, { target: { value: 'mine' } })
+    const selected = screen.getByRole('checkbox', {
+      name: 'mine',
+      hidden: true,
+    })
+    assert.ok(selected instanceof HTMLInputElement)
+    fireEvent.click(selected)
+    const link = screen.getByRole('button', {
+      name: 'separate identities for each account',
+      hidden: true,
+    })
+    link.focus()
+    fireEvent.click(link)
+    assert.deepStrictEqual(view.showPopup.mock.calls[0].arguments, [
+      {
+        type: PopupType.Preferences,
+        initialSelectedTab: PreferencesTab.Git,
+      },
+    ])
+    assert.strictEqual(view.dismissed(), 0)
+    view.setTopMost(false)
+    view.setTopMost(true)
+    assert.strictEqual(
+      screen.getByRole('searchbox', {
+        name: 'Filter repositories',
+        hidden: true,
+      }),
+      filter
+    )
+    assert.strictEqual(filter.getAttribute('value'), 'mine')
+    assert.strictEqual(selected.checked, false)
+    assert.strictEqual(document.activeElement, link)
+  })
+
   it('lists every repository on the host with its current association', () => {
     renderDialog()
     assert.deepStrictEqual(rows(), [

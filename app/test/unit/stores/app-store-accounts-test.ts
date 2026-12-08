@@ -6,6 +6,7 @@ import type { AppStore } from '../../../src/lib/stores/app-store'
 import type { SignInResult } from '../../../src/lib/stores/sign-in-store'
 import { Account } from '../../../src/models/account'
 import { PopupType } from '../../../src/models/popup'
+import { PreferencesTab } from '../../../src/models/preferences'
 import type { Popup } from '../../../src/models/popup'
 import {
   isRepositoryWithGitHubRepository,
@@ -20,6 +21,7 @@ describe('AppStore repository accounts', () => {
   let appStore: AppStore
   let statsDb: TestStatsDatabase
   let stores: ITestStores
+  let showPopup: AppStore['_showPopup']
   const endpoint = 'https://api.github.com'
   const alice = new Account(
     'alice',
@@ -101,6 +103,7 @@ describe('AppStore repository accounts', () => {
       ),
       new CopilotStore(stores.accountsStore)
     )
+    showPopup = appStore._showPopup.bind(appStore)
     mock.method(appStore, '_showPopup', async (popup: Popup) => {
       popups.push(popup)
     })
@@ -166,6 +169,32 @@ describe('AppStore repository accounts', () => {
     }
     assert.fail('Repository snapshot was not published')
   }
+
+  it('reuses existing preferences above account assignment and returns on dismissal', async () => {
+    const manager = appStore['popupManager']
+    await showPopup({
+      type: PopupType.Preferences,
+      initialSelectedTab: PreferencesTab.Git,
+    })
+    const preferences = manager.currentPopup
+    assert.ok(preferences?.id !== undefined)
+    await showPopup({
+      type: PopupType.ManageAccountRepositories,
+      account: alice,
+    })
+    const manage = manager.currentPopup
+    assert.ok(manage?.id !== undefined)
+    await showPopup({
+      type: PopupType.Preferences,
+      initialSelectedTab: PreferencesTab.Git,
+    })
+    assert.strictEqual(manager.allPopups.length, 2)
+    assert.deepStrictEqual(manager.currentPopup, preferences)
+    assert.notStrictEqual(manager.currentPopup, preferences)
+    appStore._closePopupById(preferences.id)
+    assert.strictEqual(manager.currentPopup, manage)
+    appStore._closePopupById(manage.id)
+  })
 
   it('resolves managed authorship by repository assignment, not signed-in credentials', async () => {
     const repository = await addRepository('/managed-authorship', 'bob')
