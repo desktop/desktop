@@ -1,6 +1,6 @@
 import memoizeOne from 'memoize-one'
 import { RE2JS, RE2JSException } from 're2js'
-import { IMatch, match } from '../../lib/fuzzy-find'
+import { IMatch, IMatches, match } from '../../lib/fuzzy-find'
 
 /** The interpretation of text typed into a filter list. */
 export type FilterQuery =
@@ -69,6 +69,33 @@ function getRegexMatchIndices(text: string, regex: RE2JS) {
 }
 
 /**
+ * Lazily compute highlight indices for a regex match.
+ *
+ * Patterns that can match zero-width (e.g. `x*`, `\b`, `$`) force a search
+ * at nearly every character, which is far more expensive than testing
+ * whether an item matches. Deferring the scan until a row actually renders
+ * keeps filtering fast for large lists since only visible rows pay the cost.
+ */
+function createLazyRegexMatches(
+  strings: ReadonlyArray<string>,
+  regex: RE2JS
+): IMatches {
+  let title: ReadonlyArray<number> | undefined
+  let subtitle: ReadonlyArray<number> | undefined
+
+  return {
+    get title() {
+      return (title ??=
+        strings.length > 0 ? getRegexMatchIndices(strings[0], regex) : [])
+    },
+    get subtitle() {
+      return (subtitle ??=
+        strings.length > 1 ? getRegexMatchIndices(strings[1], regex) : [])
+    },
+  }
+}
+
+/**
  * Match items against filter text.
  *
  * Plain text is fuzzy matched (case-insensitively) and sorted by score. Regex
@@ -103,12 +130,7 @@ export function matchFilterItems<T>(
     matches.push({
       item,
       score: 1,
-      matches: {
-        title:
-          strings.length > 0 ? getRegexMatchIndices(strings[0], regex) : [],
-        subtitle:
-          strings.length > 1 ? getRegexMatchIndices(strings[1], regex) : [],
-      },
+      matches: createLazyRegexMatches(strings, regex),
     })
   }
   return matches

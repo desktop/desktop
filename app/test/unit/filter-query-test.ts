@@ -42,6 +42,11 @@ describe('matchFilterItems', () => {
     })
   })
 
+  it('highlights only non-empty matches of zero-width patterns', () => {
+    const [result] = matchFilterItems('/x*', ['axxbx'], s => [s])
+    assert.deepEqual(result.matches, { title: [1, 2, 4], subtitle: [] })
+  })
+
   it('can restrict which strings regexes test', () => {
     const matches = matchFilterItems('/OpenAI', items, getText, item =>
       item.text.slice(0, 1)
