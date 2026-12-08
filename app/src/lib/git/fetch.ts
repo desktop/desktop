@@ -1,3 +1,4 @@
+import { ChildProcess } from 'child_process'
 import { git, IGitStringExecutionOptions } from './core'
 import { Repository } from '../../models/repository'
 import { IFetchProgress } from '../../models/progress'
@@ -41,11 +42,16 @@ export async function fetch(
   repository: Repository,
   remote: IRemote,
   progressCallback?: (progress: IFetchProgress) => void,
-  isBackgroundTask = false
+  isBackgroundTask = false,
+  executionOptions?: {
+    readonly signal?: AbortSignal
+    readonly processCallback?: (process: ChildProcess) => void
+  }
 ): Promise<void> {
   let opts: IGitStringExecutionOptions = {
     successExitCodes: new Set([0]),
     env: await envForRemoteOperation(remote.url),
+    signal: executionOptions?.signal,
   }
 
   if (progressCallback) {
@@ -82,6 +88,18 @@ export async function fetch(
 
     // Initial progress
     progressCallback({ kind, title, value: 0, remote: remote.name })
+  }
+
+  if (executionOptions?.processCallback) {
+    const progressProcessCallback = opts.processCallback
+    const externalProcessCallback = executionOptions.processCallback
+    opts = {
+      ...opts,
+      processCallback: process => {
+        progressProcessCallback?.(process)
+        externalProcessCallback(process)
+      },
+    }
   }
 
   const args = await getFetchArgs(remote.name, progressCallback)

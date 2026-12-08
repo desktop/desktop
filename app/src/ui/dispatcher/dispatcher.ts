@@ -1,4 +1,5 @@
 import { Disposable } from 'event-kit'
+import { IBulkOperationState } from '../../models/bulk-operation'
 
 import {
   IAPIOrganization,
@@ -849,6 +850,69 @@ export class Dispatcher {
   /** Fetch all refs for the repository */
   public fetch(repository: Repository, fetchType: FetchType): Promise<void> {
     return this.appStore._fetch(repository, fetchType)
+  }
+
+  /** Fetch multiple repositories with bounded concurrency. */
+  public startBulkFetch(
+    repositories: ReadonlyArray<Repository>
+  ): Promise<IBulkOperationState> {
+    return this.appStore._startBulkFetch(repositories)
+  }
+
+  /** Pull multiple repositories (fast-forward-only) with bounded concurrency. */
+  public startBulkPull(
+    repositories: ReadonlyArray<Repository>
+  ): Promise<IBulkOperationState> {
+    return this.appStore._startBulkPull(repositories)
+  }
+
+  /** Retry a single repository item from the bulk operation results. */
+  public retryBulkRepositoryOperationItem(repositoryId: number): Promise<void> {
+    return this.appStore._retryBulkRepositoryOperationItem(repositoryId)
+  }
+
+  /** Open a repository from the bulk operation dialog while preserving results. */
+  public openRepositoryFromBulkOperation(
+    repository: Repository
+  ): Promise<void> {
+    return this.appStore._openRepositoryFromBulkOperation(repository)
+  }
+
+  /** Reopen the bulk operation dialog to view the last results. */
+  public openBulkOperationDialog(): void {
+    this.appStore._openBulkOperationDialog()
+  }
+
+  /** Clear finished bulk operation state and close the dialog. */
+  public clearAndDismissBulkOperation(): void {
+    this.appStore._clearAndDismissBulkOperation()
+  }
+
+  /** Cancel pending repositories in the active bulk operation. */
+  public cancelBulkRepositoryOperation(): void {
+    this.appStore._cancelBulkRepositoryOperation()
+  }
+
+  /** Stop all in-flight and pending repositories in the active bulk operation. */
+  public stopBulkRepositoryOperation(): void {
+    this.appStore._stopBulkRepositoryOperation()
+  }
+
+  /** Stop the active bulk operation and start the pending selection instead. */
+  public stopAndStartPendingBulkOperation(): Promise<
+    IBulkOperationState | undefined
+  > {
+    return this.appStore._stopAndStartPendingBulkOperation()
+  }
+
+  /** Dismiss the pending start prompt and keep waiting on the active run. */
+  public keepWaitingBulkRepositoryOperation(): void {
+    this.appStore._keepWaitingBulkRepositoryOperation()
+  }
+
+  /** Dismiss the bulk operation state, or cancel pending items if running. */
+  public dismissBulkRepositoryOperation(): void {
+    this.appStore._dismissBulkRepositoryOperation()
   }
 
   /** Publish the repository to GitHub with the given properties. */

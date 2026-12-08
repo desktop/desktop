@@ -12,6 +12,7 @@ import type {
   ICopilotSkippedFile,
 } from './copilot-conflict-resolution'
 import { Account, IAccountIdentity } from '../models/account'
+import { IBulkOperationState } from '../models/bulk-operation'
 import { ICommitIdentitySettings } from './managed-commit-identity'
 import { CommitIdentity } from '../models/commit-identity'
 import { IDiff, ImageDiffType } from '../models/diff'
@@ -448,6 +449,9 @@ export interface IAppState {
    * the user has not configured any custom providers.
    */
   readonly byokProviders: ReadonlyArray<IBYOKProvider>
+
+  /** Current or most recent bulk repository operation state, if any. */
+  readonly bulkOperationState: IBulkOperationState | null
 }
 
 export enum FoldoutType {

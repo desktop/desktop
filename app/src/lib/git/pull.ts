@@ -1,3 +1,4 @@
+import { ChildProcess } from 'child_process'
 import {
   git,
   gitRebaseArguments,
@@ -38,6 +39,9 @@ export async function pull(
     ) => Promise<'abort' | 'ignore'>
     onTerminalOutputAvailable?: TerminalOutputCallback
     noVerify?: boolean
+    ffOnly?: boolean
+    signal?: AbortSignal
+    processCallback?: (process: ChildProcess) => void
   }
 ): Promise<void> {
   // Git pull forwards the remote name to its child git fetch without a `--`
@@ -49,6 +53,7 @@ export async function pull(
 
   let opts: IGitStringExecutionOptions = {
     env: await envForRemoteOperation(remote.url),
+    signal: options?.signal,
     // git pull triggers merge or rebase hooks depending on config, instead of
     // trying to check pull.rebase and friends we'll just intercept all possible
     // hooks that could be run as part of a pull operation.
@@ -100,18 +105,47 @@ export async function pull(
     options.progressCallback({ kind, title, value: 0, remote: remote.name })
   }
 
-  const args = [
+  if (options?.processCallback) {
+    const progressProcessCallback = opts.processCallback
+    const externalProcessCallback = options.processCallback
+    opts = {
+      ...opts,
+      processCallback: process => {
+        progressProcessCallback?.(process)
+        externalProcessCallback(process)
+      },
+    }
+  }
+
+  const args = await getPullArguments(repository, remote, options)
+
+  await git(args, repository.path, 'pull', opts)
+}
+
+export async function getPullArguments(
+  repository: Repository,
+  remote: IRemote,
+  options?: {
+    progressCallback?: (progress: IPullProgress) => void
+    noVerify?: boolean
+    ffOnly?: boolean
+  }
+): Promise<string[]> {
+  const divergentArgs = options?.ffOnly
+    ? ['--ff-only']
+    : await getDefaultPullDivergentBranchArguments(repository)
+
+  return [
     ...gitRebaseArguments(),
+    ...(options?.ffOnly ? ['-c', 'pull.rebase=false'] : []),
     'pull',
-    ...(await getDefaultPullDivergentBranchArguments(repository)),
+    ...divergentArgs,
     '--recurse-submodules',
     ...(options?.progressCallback ? ['--progress'] : []),
     ...(options?.noVerify ? ['--no-verify'] : []),
     '--',
     remote.name,
   ]
-
-  await git(args, repository.path, 'pull', opts)
 }
 
 /**

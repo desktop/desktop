@@ -34,6 +34,17 @@
     // name and truncate accordingly
     width: 100%;
 
+    .repository-list-item-checkbox-wrapper {
+      display: flex;
+      align-items: center;
+      margin-right: var(--spacing-half);
+      flex-shrink: 0;
+
+      .checkbox-component {
+        margin: 0;
+      }
+    }
+
     .icon-for-repository {
       // Some room between the icon and repository name
       margin-right: var(--spacing-half);
@@ -72,6 +83,58 @@
     text-overflow: ellipsis;
     overflow-x: hidden;
     white-space: nowrap;
+  }
+
+  .repository-list-filter-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--spacing-half);
+    flex-shrink: 0;
+  }
+
+  .multi-select-toggle-button {
+    flex-shrink: 0;
+    padding: 0 var(--spacing-half);
+
+    &[aria-pressed='true'] {
+      background-color: var(--box-selected-background-color);
+      border-color: var(--focus-color);
+    }
+  }
+
+  .repository-list-multi-select-bar {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-half);
+    padding: var(--spacing-half) var(--spacing);
+    border-bottom: var(--base-border);
+    background-color: var(--box-alt-background-color);
+
+    .multi-select-row,
+    .multi-select-actions {
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--spacing-half);
+    }
+
+    .multi-select-count {
+      font-size: var(--font-size-sm);
+      color: var(--text-secondary-color);
+      font-weight: var(--font-weight-semibold);
+    }
+
+    .multi-select-controls {
+      display: flex;
+      flex-direction: row;
+      gap: var(--spacing-half);
+    }
+
+    .multi-select-actions .button-component {
+      flex: 1;
+    }
   }
 
   .new-repository-button {

@@ -1,3 +1,4 @@
+import { ChildProcess } from 'child_process'
 import * as Path from 'path'
 import {
   getNonForkGitHubRepository,
@@ -103,6 +104,7 @@ import {
   withRepositoryGitOperation,
   withoutRepositoryGitAccess,
   getRepositoryGitErrorPropagation,
+  isRepositoryGitErrorPropagationRequested,
 } from '../git/repository-operation'
 
 /** The number of commits to load from history per batch. */
@@ -1040,7 +1042,10 @@ export class GitStore extends BaseStore {
         ...errorMetadata,
       })
 
-      if (getRepositoryGitErrorPropagation()) {
+      if (
+        getRepositoryGitErrorPropagation() ||
+        isRepositoryGitErrorPropagationRequested()
+      ) {
         throw e
       }
       this.emitError(e)
@@ -1081,7 +1086,11 @@ export class GitStore extends BaseStore {
    */
   public async fetch(
     backgroundTask: boolean,
-    progressCallback?: (fetchProgress: IFetchProgress) => void
+    progressCallback?: (fetchProgress: IFetchProgress) => void,
+    executionOptions?: {
+      readonly signal?: AbortSignal
+      readonly processCallback?: (process: ChildProcess) => void
+    }
   ): Promise<void> {
     // Use a map as a simple way of getting a unique set of remotes.
     // Note that maps iterate in insertion order so the order in which
@@ -1107,7 +1116,8 @@ export class GitStore extends BaseStore {
       await this.fetchRemotes(
         [...remotes.values()],
         backgroundTask,
-        progressCallback
+        progressCallback,
+        executionOptions
       )
     }
 
@@ -1146,7 +1156,11 @@ export class GitStore extends BaseStore {
   public async fetchRemotes(
     remotes: ReadonlyArray<IRemote>,
     backgroundTask: boolean,
-    progressCallback?: (fetchProgress: IFetchProgress) => void
+    progressCallback?: (fetchProgress: IFetchProgress) => void,
+    executionOptions?: {
+      readonly signal?: AbortSignal
+      readonly processCallback?: (process: ChildProcess) => void
+    }
   ): Promise<void> {
     if (!remotes.length) {
       return
@@ -1158,14 +1172,19 @@ export class GitStore extends BaseStore {
       const remote = remotes[i]
       const startProgressValue = i * weight
 
-      await this.fetchRemote(remote, backgroundTask, progress => {
-        if (progress && progressCallback) {
-          progressCallback({
-            ...progress,
-            value: startProgressValue + progress.value * weight,
-          })
-        }
-      })
+      await this.fetchRemote(
+        remote,
+        backgroundTask,
+        progress => {
+          if (progress && progressCallback) {
+            progressCallback({
+              ...progress,
+              value: startProgressValue + progress.value * weight,
+            })
+          }
+        },
+        executionOptions
+      )
     }
   }
 
@@ -1181,7 +1200,11 @@ export class GitStore extends BaseStore {
   public async fetchRemote(
     remote: IRemote,
     backgroundTask: boolean,
-    progressCallback?: (fetchProgress: IFetchProgress) => void
+    progressCallback?: (fetchProgress: IFetchProgress) => void,
+    executionOptions?: {
+      readonly signal?: AbortSignal
+      readonly processCallback?: (process: ChildProcess) => void
+    }
   ): Promise<void> {
     const repo = this.repository
     const retryAction: RetryAction = {
@@ -1190,7 +1213,13 @@ export class GitStore extends BaseStore {
     }
     const fetchSucceeded = await this.performFailableOperation(
       async () => {
-        await fetchRepo(repo, remote, progressCallback, backgroundTask)
+        await fetchRepo(
+          repo,
+          remote,
+          progressCallback,
+          backgroundTask,
+          executionOptions
+        )
         return true
       },
       { backgroundTask, retryAction }
@@ -1242,7 +1271,9 @@ export class GitStore extends BaseStore {
     readonly propagateErrors: boolean
   }): Promise<IStatusResult | null> {
     const strict =
-      options?.propagateErrors === true || getRepositoryGitErrorPropagation()
+      options?.propagateErrors === true ||
+      getRepositoryGitErrorPropagation() ||
+      isRepositoryGitErrorPropagationRequested()
     const status = strict
       ? await getStatus(this.repository, true, true)
       : await this.performFailableOperation(() => getStatus(this.repository))
