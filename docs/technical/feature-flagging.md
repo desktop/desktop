@@ -47,6 +47,19 @@ See pull request integration in [#3339](https://github.com/desktop/desktop/pull/
 This separation and naming scheme makes it easier to clean up the new or old
 feature once things are stabilized.
 
+### Development-only pull-request actions
+
+`enablePullRequestActions()` is the shared gate for the planned pull-request
+toolbar/dropdown and Watch and fix (Agent Merge). It checks `__DEV__` directly
+(while respecting the local `Disable` switch), rather than
+`enableDevelopmentFeatures()`. Beta, production, and test builds cannot opt in
+through `GITHUB_DESKTOP_PREVIEW_FEATURES`.
+
+Desktop also fetches per-account remote flags from `/desktop_internal/features`
+and stores them in `Account.features`. This gate does not consult those flags
+or configure a server-side rollout. The flag alone does not add either feature;
+their implementations must check it when added.
+
 ## How to test
 
 **Opting-in for preview features**
