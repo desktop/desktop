@@ -1,84 +1,21 @@
 import { IFileListFilterState } from '../../lib/app-state'
 import { IChangesListItem } from './filter-changes-list'
 import memoizeOne from 'memoize-one'
-import { IMatch, match } from '../../lib/fuzzy-find'
+import { IMatch } from '../../lib/fuzzy-find'
+import { matchFilterItems, parseFilterQuery } from '../lib/filter-query'
 import { IFilterListItem } from '../lib/filter-list'
-
-type ChangesFilter =
-  | { readonly kind: 'fuzzy' }
-  | { readonly kind: 'regex'; readonly regex: RegExp }
-  | { readonly kind: 'invalid'; readonly message: string }
-
-/**
- * Parse a slash-prefixed file filter. A closing slash is optional; /i opts into
- * case-insensitive matching. Escaped trailing slashes belong to the pattern.
- */
-export const parseChangesFilter = memoizeOne((text: string): ChangesFilter => {
-  if (!text.startsWith('/')) {
-    return { kind: 'fuzzy' }
-  }
-
-  const closingSlash = text.endsWith('/i')
-    ? text.length - 2
-    : text.endsWith('/')
-    ? text.length - 1
-    : -1
-  let backslashes = 0
-  for (let i = closingSlash - 1; i >= 0 && text[i] === '\\'; i--) {
-    backslashes++
-  }
-  const hasClosingSlash = closingSlash > 0 && backslashes % 2 === 0
-  const pattern = text.slice(1, hasClosingSlash ? closingSlash : undefined)
-  const flags = hasClosingSlash && text.endsWith('/i') ? 'i' : ''
-
-  try {
-    return { kind: 'regex', regex: new RegExp(pattern, flags) }
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) {
-      throw error
-    }
-    return {
-      kind: 'invalid',
-      message:
-        'Invalid regular expression. Check brackets, parentheses, and escapes.',
-    }
-  }
-})
 
 /** Match changed file paths, preserving file order in regex mode. */
 export function matchChangesFilter<T extends IFilterListItem>(
   text: string,
   items: ReadonlyArray<T>
 ): ReadonlyArray<IMatch<T>> {
-  const filter = parseChangesFilter(text)
-  if (filter.kind === 'fuzzy') {
-    return match(text.toLowerCase(), items, item => item.text)
-  }
-  if (filter.kind === 'invalid') {
-    return []
-  }
-
-  const matches: IMatch<T>[] = []
-  const regex = new RegExp(filter.regex.source, `${filter.regex.flags}g`)
-  for (const item of items) {
-    const path = item.text[0]
-    const pathMatches = Array.from(path.matchAll(regex))
-    if (pathMatches.length === 0) {
-      continue
-    }
-
-    matches.push({
-      item,
-      score: 1,
-      matches: {
-        title: pathMatches.flatMap(result =>
-          Array.from({ length: result[0].length }, (_, i) => result.index + i)
-        ),
-        subtitle: [],
-      },
-    })
-  }
-  return matches
+  return matchFilterItems(
+    text,
+    items,
+    item => item.text,
+    item => item.text.slice(0, 1)
+  )
 }
 
 /**
@@ -160,7 +97,7 @@ export function getNoResultsMessage(
     return undefined
   }
 
-  const filter = parseChangesFilter(filters.filterText)
+  const filter = parseFilterQuery(filters.filterText)
   if (filter.kind === 'invalid') {
     return filter.message
   }

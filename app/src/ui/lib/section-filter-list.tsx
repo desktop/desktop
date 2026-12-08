@@ -10,7 +10,9 @@ import { isUpKeyEvent, isDownKeyEvent } from '../lib/list/selection'
 import { TextBox } from '../lib/text-box'
 import { Row } from '../lib/row'
 
-import { match, IMatch, IMatches } from '../../lib/fuzzy-find'
+import { IMatch, IMatches } from '../../lib/fuzzy-find'
+import { matchFilterItems, parseFilterQuery } from './filter-query'
+import { FilterQueryTextBox } from './filter-query-text-box'
 import { AriaLiveContainer } from '../accessibility/aria-live-container'
 import {
   InvalidRowIndexPath,
@@ -277,8 +279,8 @@ export class SectionFilterList<
 
   public renderTextBox() {
     return (
-      <TextBox
-        ref={this.onTextBoxRef}
+      <FilterQueryTextBox
+        onTextBoxRef={this.onTextBoxRef}
         displayClearButton={true}
         prefixedIcon={octicons.search}
         autoFocus={true}
@@ -300,7 +302,11 @@ export class SectionFilterList<
 
     const itemRows = this.state.rows.flat().filter(row => row.kind === 'item')
     const resultsPluralized = itemRows.length === 1 ? 'result' : 'results'
-    const screenReaderMessage = `${itemRows.length} ${resultsPluralized}`
+    const query = parseFilterQuery(this.state.filterValue)
+    const screenReaderMessage =
+      query.kind === 'invalid'
+        ? query.message
+        : `${itemRows.length} ${resultsPluralized}`
 
     return (
       <AriaLiveContainer
@@ -703,7 +709,7 @@ function createStateUpdate<T extends IFilterListItem, GroupIdentifier>(
   state: IFilterListState<T, GroupIdentifier> | null
 ) {
   const rows = new Array<Array<IFilterListRow<T, GroupIdentifier>>>()
-  const filter = (props.filterText || '').toLowerCase()
+  const filter = props.filterText || ''
   let selectedRow = InvalidRowIndexPath
   let section = 0
   const selectedItem = props.selectedItem
@@ -712,7 +718,7 @@ function createStateUpdate<T extends IFilterListItem, GroupIdentifier>(
   for (const [idx, group] of props.groups.entries()) {
     const groupRows = new Array<IFilterListRow<T, GroupIdentifier>>()
     const items: ReadonlyArray<IMatch<T>> = filter
-      ? match(filter, group.items, getText)
+      ? matchFilterItems(filter, group.items, getText)
       : group.items.map(item => ({
           score: 1,
           matches: { title: [], subtitle: [] },

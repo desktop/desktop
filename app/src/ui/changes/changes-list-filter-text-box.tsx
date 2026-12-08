@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { TextBox } from '../lib/text-box'
-import { parseChangesFilter } from './filter-changes-logic'
+import { parseFilterQuery } from '../lib/filter-query'
 
 interface IChangesListFilterTextBoxProps {
   readonly value: string
@@ -13,7 +13,7 @@ interface IChangesListFilterTextBoxProps {
 export function ChangesListFilterTextBox(
   props: IChangesListFilterTextBoxProps
 ) {
-  const filter = parseChangesFilter(props.value)
+  const filter = parseFilterQuery(props.value)
   const invalid = filter.kind === 'invalid'
   const message =
     filter.kind === 'invalid'

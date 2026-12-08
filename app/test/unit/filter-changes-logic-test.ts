@@ -11,8 +11,8 @@ import {
   hasActiveFilters,
   applyFilters,
   matchChangesFilter,
-  parseChangesFilter,
 } from '../../src/ui/changes/filter-changes-logic'
+import { parseFilterQuery } from '../../src/ui/lib/filter-query'
 import { IFileListFilterState } from '../../src/lib/app-state'
 import { IChangesListItem } from '../../src/ui/changes/filter-changes-list'
 
@@ -156,11 +156,11 @@ describe('filter-changes-logic', () => {
 
     it('reports invalid patterns without falling back to fuzzy matching', () => {
       for (const query of ['/[', '/(', '/\\']) {
-        const filter = parseChangesFilter(query)
+        const filter = parseFilterQuery(query)
         assert.strictEqual(filter.kind, 'invalid')
         assert.deepEqual(matchChangesFilter(query, items), [])
       }
-      assert.strictEqual(parseChangesFilter('/\\.meta$/i').kind, 'regex')
+      assert.strictEqual(parseFilterQuery('/\\.meta$/i').kind, 'regex')
     })
   })
 

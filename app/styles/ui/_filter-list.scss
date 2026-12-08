@@ -52,3 +52,31 @@
     margin-right: var(--spacing-half);
   }
 }
+
+.filter-query-input {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+
+  input[aria-invalid='true'] {
+    border-color: var(--error-color);
+  }
+}
+
+// Keep buttons beside the filter at input height while regex help is shown.
+.filter-field-row:has(.filter-query-status) {
+  align-items: flex-start;
+}
+
+.filter-query-status {
+  margin-top: var(--spacing-half);
+  line-height: 1.3;
+  color: var(--text-secondary-color);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+
+  &.error {
+    color: var(--error-color);
+  }
+}

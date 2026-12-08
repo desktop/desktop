@@ -79,8 +79,8 @@ import {
   hasActiveFilters,
   applyFilters,
   matchChangesFilter,
-  parseChangesFilter,
 } from './filter-changes-logic'
+import { parseFilterQuery } from '../lib/filter-query'
 import { ChangesListFilterOptions } from './changes-list-filter-options'
 import { ChangesListFilterTextBox } from './changes-list-filter-text-box'
 import { HookProgress } from '../../lib/git'
@@ -1560,7 +1560,7 @@ export class FilterChangesList extends React.Component<
 
     // Check if any filters are active (including text filter)
     const filtersActive = hasActiveFilters(this.props.fileListFilter)
-    const filter = parseChangesFilter(this.props.fileListFilter.filterText)
+    const filter = parseFilterQuery(this.props.fileListFilter.filterText)
     const invalidRegex = filter.kind === 'invalid'
 
     const BlankSlateImage = encodePathAsUrl(

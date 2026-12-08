@@ -10,7 +10,9 @@ import { isUpKeyEvent, isDownKeyEvent } from '../lib/list/selection'
 import { TextBox } from '../lib/text-box'
 import { Row } from '../lib/row'
 
-import { match, IMatch, IMatches } from '../../lib/fuzzy-find'
+import { IMatch, IMatches } from '../../lib/fuzzy-find'
+import { matchFilterItems } from './filter-query'
+import { FilterQueryTextBox } from './filter-query-text-box'
 import { AriaLiveContainer } from '../accessibility/aria-live-container'
 import {
   InvalidRowIndexPath,
@@ -346,8 +348,8 @@ export class AugmentedSectionFilterList<
 
   public renderTextBox() {
     return (
-      <TextBox
-        ref={this.onTextBoxRef}
+      <FilterQueryTextBox
+        onTextBoxRef={this.onTextBoxRef}
         displayClearButton={true}
         prefixedIcon={octicons.search}
         autoFocus={true}
@@ -844,7 +846,7 @@ function createStateUpdate<T extends IFilterListItem>(
     const items: ReadonlyArray<IMatch<T>> = filter
       ? props.matchItems
         ? props.matchItems(filter, itemsToMatch)
-        : match(filter.toLowerCase(), itemsToMatch, getText)
+        : matchFilterItems(filter, itemsToMatch, getText)
       : itemsToMatch.map(item => ({
           score: 1,
           matches: { title: [], subtitle: [] },
