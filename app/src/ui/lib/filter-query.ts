@@ -1,16 +1,21 @@
 import memoizeOne from 'memoize-one'
+import { RE2JS, RE2JSException } from 're2js'
 import { IMatch, match } from '../../lib/fuzzy-find'
 
 /** The interpretation of text typed into a filter list. */
 export type FilterQuery =
   | { readonly kind: 'fuzzy' }
-  | { readonly kind: 'regex'; readonly regex: RegExp }
+  | { readonly kind: 'regex'; readonly regex: RE2JS }
   | { readonly kind: 'invalid' }
 
 /**
  * Parse filter text. A leading slash enables regex mode; a closing slash is
  * optional and /i opts into case-insensitive matching. Escaped trailing
  * slashes belong to the pattern.
+ *
+ * Patterns use RE2 syntax, which guarantees linear-time matching so that a
+ * pathological pattern can't freeze the UI. Unsupported constructs such as
+ * lookaround and backreferences are treated as invalid patterns.
  */
 export const parseFilterQuery = memoizeOne((text: string): FilterQuery => {
   if (!text.startsWith('/')) {
@@ -28,12 +33,13 @@ export const parseFilterQuery = memoizeOne((text: string): FilterQuery => {
   }
   const hasClosingSlash = closingSlash > 0 && backslashes % 2 === 0
   const pattern = text.slice(1, hasClosingSlash ? closingSlash : undefined)
-  const flags = hasClosingSlash && text.endsWith('/i') ? 'i' : ''
+  const flags =
+    hasClosingSlash && text.endsWith('/i') ? RE2JS.CASE_INSENSITIVE : 0
 
   try {
-    return { kind: 'regex', regex: new RegExp(pattern, flags) }
+    return { kind: 'regex', regex: RE2JS.compile(pattern, flags) }
   } catch (error) {
-    if (!(error instanceof SyntaxError)) {
+    if (!(error instanceof RE2JSException)) {
       throw error
     }
     return { kind: 'invalid' }
@@ -45,10 +51,21 @@ export function isRegexFilterText(text: string | undefined) {
   return text !== undefined && text.startsWith('/')
 }
 
-function getRegexMatchIndices(text: string, regex: RegExp) {
-  return Array.from(text.matchAll(regex)).flatMap(result =>
-    Array.from({ length: result[0].length }, (_, i) => result.index + i)
-  )
+function getRegexMatchIndices(text: string, regex: RE2JS) {
+  // An empty pattern matches (with zero width) at every position but can
+  // never produce a highlight, so skip scanning altogether.
+  if (regex.pattern() === '') {
+    return []
+  }
+
+  const indices = new Array<number>()
+  const matcher = regex.matcher(text)
+  while (matcher.find()) {
+    for (let i = matcher.start(); i < matcher.end(); i++) {
+      indices.push(i)
+    }
+  }
+  return indices
 }
 
 /**
@@ -75,11 +92,11 @@ export function matchFilterItems<T>(
     return []
   }
 
-  const regex = new RegExp(query.regex.source, `${query.regex.flags}g`)
+  const { regex } = query
   const matches = new Array<IMatch<T>>()
   for (const item of items) {
     const strings = getRegexText(item)
-    if (!strings.some(s => query.regex.test(s))) {
+    if (!strings.some(s => regex.test(s))) {
       continue
     }
 

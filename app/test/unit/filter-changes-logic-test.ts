@@ -145,17 +145,17 @@ describe('filter-changes-logic', () => {
 
     it('includes zero-width matches without looping or inventing highlights', () => {
       assert.deepEqual(
-        matchChangesFilter('/(?=Assets)', items).map(result => ({
+        matchChangesFilter('/^', items).map(result => ({
           path: result.item.id,
           matches: result.matches.title,
         })),
-        items.slice(0, 4).map(item => ({ path: item.id, matches: [] }))
+        items.map(item => ({ path: item.id, matches: [] }))
       )
       assert.strictEqual(matchChangesFilter('/', items).length, items.length)
     })
 
-    it('matches nothing for invalid patterns instead of falling back to fuzzy matching', () => {
-      for (const query of ['/[', '/(', '/\\']) {
+    it('matches nothing for invalid or unsupported patterns instead of falling back to fuzzy matching', () => {
+      for (const query of ['/[', '/(', '/\\', '/(?=Assets)', '/(a)\\1']) {
         const filter = parseFilterQuery(query)
         assert.strictEqual(filter.kind, 'invalid')
         assert.deepEqual(matchChangesFilter(query, items), [])

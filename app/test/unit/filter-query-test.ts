@@ -53,6 +53,14 @@ describe('matchFilterItems', () => {
     assert.deepEqual(ids('/('), [])
   })
 
+  it('matches pathological patterns in linear time', () => {
+    const path = `app/${'a'.repeat(64)}!`
+    const start = performance.now()
+    const matches = matchFilterItems('/(a+)+$', [path], p => [p])
+    assert.deepEqual(matches, [])
+    assert.ok(performance.now() - start < 1000)
+  })
+
   it('detects regex filter text', () => {
     assert.strictEqual(isRegexFilterText('/'), true)
     assert.strictEqual(isRegexFilterText('feature/x'), false)
