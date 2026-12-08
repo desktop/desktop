@@ -52,7 +52,8 @@ additional chunk requests.
 Forge launches the packaged development executable rather than the generic
 Electron binary, preserving macOS entitlements, app identity, keychain access,
 and askpass behavior. Incremental esbuild contexts write into that app's resource
-directory. Reload the window to see renderer or stylesheet changes; type `rs`
+directory. Stylesheet changes are applied to open windows automatically without
+reloading the page. Reload the window to see renderer code changes; type `rs`
 and Enter in the terminal to restart the main process. There is no HTTP dev
 server, HMR middleware, or dependency on a fixed localhost port.
 

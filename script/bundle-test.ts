@@ -3,8 +3,9 @@ import { it } from 'node:test'
 import { build, context } from 'esbuild'
 import { readFile, writeFile } from 'fs/promises'
 import { join } from 'path'
+import { fileURLToPath, pathToFileURL } from 'url'
 import { runInNewContext } from 'vm'
-import { getBundleOptions } from './bundle'
+import { getBundleOptions, writeHTML } from './bundle'
 import { IHighlightRequest } from '../app/src/lib/highlighter/types'
 import { createTempDirectory } from '../app/test/helpers/temp'
 
@@ -59,6 +60,56 @@ it(
     )
   }
 )
+
+it('reloads stylesheets in watched development HTML only', async t => {
+  const root = await createTempDirectory(t)
+  await writeHTML(root)
+  assert.doesNotMatch(await readFile(join(root, 'index.html'), 'utf8'), /watch/)
+
+  await writeHTML(root, true)
+  const html = await readFile(join(root, 'index.html'), 'utf8')
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1]
+  assert.ok(script)
+
+  let onChange: (() => void) | undefined
+  let watchedFile: string | undefined
+  let removed = false
+  let inserted: { href: string; onload?: () => void } | undefined
+  const current = {
+    cloneNode: () => ({ href: '' }),
+    after: (next: { href: string; onload?: () => void }) => {
+      inserted = next
+    },
+    remove: () => {
+      removed = true
+    },
+  }
+  runInNewContext(script, {
+    URL,
+    location: { href: pathToFileURL(join(root, 'index.html')).href },
+    document: { querySelector: () => current },
+    clearTimeout,
+    setTimeout: (callback: () => void) => callback(),
+    Date: { now: () => 123 },
+    require: (name: string) =>
+      name === 'url'
+        ? { fileURLToPath }
+        : {
+            watch: (file: string, callback: () => void) => {
+              watchedFile = file
+              onChange = callback
+            },
+          },
+  })
+
+  assert.equal(watchedFile, join(root, 'renderer.css'))
+  assert.ok(onChange)
+  onChange()
+  assert.equal(inserted?.href, 'renderer.css?123')
+  assert.equal(removed, false)
+  inserted?.onload?.()
+  assert.equal(removed, true)
+})
 
 it('scopes unminified renderer variables away from read-only window properties', async () => {
   for (const options of getBundleOptions().slice(1, 3)) {

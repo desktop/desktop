@@ -43,7 +43,8 @@ The typical workflow to get up running is as follows:
 * Run `npm ci` to get all required dependencies on your machine.
 * Run `npm run build:dev` to create a development build in `dist/`.
 * Run `npm start` to launch that build with Electron Forge. Changes will be
-  compiled incrementally by esbuild in the background. The app can then be reloaded to see the changes (<kbd>Ctrl/Command+Alt+R</kbd>).
+  compiled incrementally by esbuild in the background. Stylesheet changes are
+  applied automatically; for code changes, reload the app (<kbd>Ctrl/Command+Alt+R</kbd>).
 
 **Optional Tip**: On macOS and Linux, you can use `screen` to avoid filling your terminal with logging output:
 

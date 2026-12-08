@@ -201,7 +201,30 @@ export function getBundleOptions(): ReadonlyArray<BuildOptions> {
   ]
 }
 
-async function writeHTML(output: string) {
+/**
+ * Swap in rebuilt stylesheets without reloading the page, replacing the
+ * CSS hot reloading previously provided by webpack's development server.
+ */
+function getStylesheetReloadScript(entry: string) {
+  return `<script>
+(() => {
+  const file = require('url').fileURLToPath(new URL('${entry}.css', location.href))
+  let timer
+  require('fs').watch(file, () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => {
+      const current = document.querySelector('link[data-desktop-stylesheet]')
+      const next = current.cloneNode()
+      next.href = '${entry}.css?' + Date.now()
+      next.onload = () => current.remove()
+      current.after(next)
+    }, 50)
+  })
+})()
+</script>`
+}
+
+export async function writeHTML(output: string, watch = false) {
   const template = await readFile(join(root, 'app/static/index.html'), 'utf8')
   await Promise.all(
     [
@@ -213,9 +236,14 @@ async function writeHTML(output: string) {
         template
           .replace(
             '</head>',
-            `<link rel="stylesheet" href="${entry}.css" /></head>`
+            `<link rel="stylesheet" href="${entry}.css" data-desktop-stylesheet /></head>`
           )
-          .replace('</body>', `<script src="${entry}.js"></script></body>`)
+          .replace(
+            '</body>',
+            `${
+              watch ? getStylesheetReloadScript(entry) : ''
+            }<script src="${entry}.js"></script></body>`
+          )
       )
     )
   )
@@ -231,7 +259,7 @@ export async function bundle(watch = false, output = outRoot) {
     const contexts = await Promise.all(options.map(option => context(option)))
     try {
       await Promise.all(contexts.map(compiler => compiler.rebuild()))
-      await writeHTML(output)
+      await writeHTML(output, true)
       await Promise.all(contexts.map(compiler => compiler.watch()))
       return async () => {
         await Promise.all(contexts.map(compiler => compiler.dispose()))
