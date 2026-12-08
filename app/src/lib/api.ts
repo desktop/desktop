@@ -814,6 +814,56 @@ export interface IAPICreatePushProtectionBypassResponse {
   token_type: string
 }
 
+/** An Agent Merge enrollment as reported by GraphQL. */
+export interface IAPIAgentMergeEnrollment {
+  readonly enabled: boolean
+  readonly allowedActions: ReadonlyArray<string> | null
+  readonly createdAt: string
+  readonly updatedAt: string
+  readonly disabledReason: string | null
+  readonly enabledBy: {
+    readonly login: string
+    readonly databaseId: number | null
+  } | null
+}
+
+/** A pull request's Agent Merge capabilities and settings. */
+export interface IAPIAgentMergeCapabilities {
+  readonly viewerCanSeeAgentMerge: boolean | null
+  readonly viewerCanEnableAgentMerge: boolean | null
+  readonly viewerCanDisableAgentMerge: boolean | null
+  readonly agentMerge: {
+    readonly enrollment: IAPIAgentMergeEnrollment | null
+    readonly availableActions: ReadonlyArray<string>
+    readonly viewerEligibility: {
+      readonly decision: 'ALLOWED' | 'DENIED' | 'UNAVAILABLE'
+      readonly reason: string
+    }
+  } | null
+}
+
+/** An error returned alongside a partial GraphQL result. */
+export interface IAPIAgentMergeGraphQLError {
+  readonly message: string
+  readonly path?: ReadonlyArray<string | number>
+  readonly type?: string
+}
+
+/** Agent Merge data and any errors affecting individual fields. */
+export interface IAPIAgentMergeCapabilitiesResult {
+  readonly capabilities: IAPIAgentMergeCapabilities | null
+  readonly errors: ReadonlyArray<IAPIAgentMergeGraphQLError>
+}
+
+interface IAPIAgentMergeCapabilitiesResponse {
+  readonly data?: {
+    readonly repository: {
+      readonly pullRequest: IAPIAgentMergeCapabilities | null
+    } | null
+  } | null
+  readonly errors?: ReadonlyArray<IAPIAgentMergeGraphQLError>
+}
+
 /**
  * An object for making authenticated requests to the GitHub API
  */
@@ -1314,6 +1364,80 @@ export class API {
     } catch (e) {
       log.warn(`failed fetching PR for ${owner}/${name}/pulls/${prNumber}`, e)
       throw e
+    }
+  }
+
+  /**
+   * Read Agent Merge capabilities and settings for a pull request.
+   *
+   * GraphQL may return field errors alongside partial data, such as when it
+   * cannot represent an enrollment's saved action selection.
+   */
+  public async fetchAgentMergeCapabilities(
+    owner: string,
+    name: string,
+    prNumber: number
+  ): Promise<IAPIAgentMergeCapabilitiesResult> {
+    const query = `
+    query AgentMergeCapabilities($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          viewerCanSeeAgentMerge
+          viewerCanEnableAgentMerge
+          viewerCanDisableAgentMerge
+          agentMerge {
+            enrollment {
+              enabled
+              allowedActions
+              createdAt
+              updatedAt
+              disabledReason
+              enabledBy {
+                login
+                databaseId
+              }
+            }
+            availableActions
+            viewerEligibility {
+              decision
+              reason
+            }
+          }
+        }
+      }
+    }
+    `
+
+    const response = await this.ghRequest('POST', '/graphql', {
+      body: { query, variables: { owner, name, number: prNumber } },
+    })
+    const result = await parsedResponse<IAPIAgentMergeCapabilitiesResponse>(
+      response
+    )
+    const errors = result.errors ?? []
+    if (result.data == null) {
+      throw new Error(
+        `fetchAgentMergeCapabilities: ${
+          errors.length > 0
+            ? errors.map(error => error.message).join('; ')
+            : 'GraphQL returned no data'
+        }`
+      )
+    }
+
+    const repository = result.data.repository
+    if (
+      repository === undefined ||
+      (repository !== null && repository.pullRequest === undefined)
+    ) {
+      throw new Error(
+        'fetchAgentMergeCapabilities: GraphQL returned incomplete data'
+      )
+    }
+
+    return {
+      capabilities: repository?.pullRequest ?? null,
+      errors,
     }
   }
 

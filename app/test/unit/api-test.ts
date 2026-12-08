@@ -285,6 +285,195 @@ describe('API', () => {
     })
   })
 
+  describe('fetchAgentMergeCapabilities', () => {
+    interface IRecordedRequest {
+      readonly method: string
+      readonly path: string
+      readonly body:
+        | {
+            readonly query: string
+            readonly variables: {
+              readonly owner: string
+              readonly name: string
+              readonly number: number
+            }
+          }
+        | undefined
+    }
+
+    const pullRequest = {
+      viewerCanSeeAgentMerge: true,
+      viewerCanEnableAgentMerge: true,
+      viewerCanDisableAgentMerge: false,
+      agentMerge: {
+        enrollment: {
+          enabled: true,
+          allowedActions: ['FIX_CI', 'RESOLVE_MERGE_CONFLICTS'],
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-02T00:00:00Z',
+          disabledReason: null,
+          enabledBy: { login: 'mona', databaseId: 42 },
+        },
+        availableActions: ['FIX_CI', 'RESOLVE_MERGE_CONFLICTS'],
+        viewerEligibility: { decision: 'ALLOWED', reason: 'NONE' },
+      },
+    }
+
+    function createAPI(
+      response: object,
+      status = 200,
+      requests: IRecordedRequest[] = []
+    ) {
+      const api = new API('https://api.github.com', 'token')
+      Reflect.set(
+        api,
+        'request',
+        async (
+          _endpoint: string,
+          method: string,
+          path: string,
+          options: { body?: IRecordedRequest['body'] }
+        ) => {
+          requests.push({ method, path, body: options.body })
+          return new Response(JSON.stringify(response), { status })
+        }
+      )
+      return api
+    }
+
+    it('reads the enrollment, actions, and viewer capabilities', async () => {
+      const requests: IRecordedRequest[] = []
+      const api = createAPI(
+        { data: { repository: { pullRequest } } },
+        200,
+        requests
+      )
+
+      assert.deepStrictEqual(
+        await api.fetchAgentMergeCapabilities('desktop', 'desktop', 123),
+        { capabilities: pullRequest, errors: [] }
+      )
+      assert.strictEqual(requests.length, 1)
+      const [request] = requests
+      assert.strictEqual(request.method, 'POST')
+      assert.strictEqual(request.path, '/graphql')
+      assert.deepStrictEqual(request.body?.variables, {
+        owner: 'desktop',
+        name: 'desktop',
+        number: 123,
+      })
+      assert.match(request.body?.query ?? '', /\ballowedActions\b/)
+      assert.match(request.body?.query ?? '', /\bavailableActions\b/)
+      assert.match(request.body?.query ?? '', /\bviewerEligibility\b/)
+    })
+
+    it('preserves an absent enrollment or unavailable pull request', async () => {
+      const notEnrolled = {
+        ...pullRequest,
+        agentMerge: { ...pullRequest.agentMerge, enrollment: null },
+      }
+      const api = createAPI({
+        data: { repository: { pullRequest: notEnrolled } },
+      })
+      assert.deepStrictEqual(
+        await api.fetchAgentMergeCapabilities('desktop', 'desktop', 1),
+        { capabilities: notEnrolled, errors: [] }
+      )
+
+      const hidden = {
+        viewerCanSeeAgentMerge: false,
+        viewerCanEnableAgentMerge: null,
+        viewerCanDisableAgentMerge: null,
+        agentMerge: null,
+      }
+      const hiddenAPI = createAPI({
+        data: { repository: { pullRequest: hidden } },
+      })
+      assert.deepStrictEqual(
+        await hiddenAPI.fetchAgentMergeCapabilities('desktop', 'desktop', 1),
+        { capabilities: hidden, errors: [] }
+      )
+
+      const missing = createAPI({ data: { repository: { pullRequest: null } } })
+      assert.deepStrictEqual(
+        await missing.fetchAgentMergeCapabilities('desktop', 'desktop', 1),
+        { capabilities: null, errors: [] }
+      )
+    })
+
+    it('returns field errors with partial enrollment data', async () => {
+      const partial = {
+        ...pullRequest,
+        viewerCanEnableAgentMerge: false,
+        viewerCanDisableAgentMerge: true,
+        agentMerge: {
+          ...pullRequest.agentMerge,
+          enrollment: {
+            ...pullRequest.agentMerge.enrollment,
+            allowedActions: null,
+          },
+          viewerEligibility: {
+            decision: 'DENIED',
+            reason: 'UNSUPPORTED_CONFIGURATION',
+          },
+        },
+      }
+      const errors = [
+        {
+          message: 'Cannot represent the saved actions',
+          type: 'UNPROCESSABLE',
+          path: [
+            'repository',
+            'pullRequest',
+            'agentMerge',
+            'enrollment',
+            'allowedActions',
+          ],
+        },
+      ]
+      const api = createAPI({
+        data: { repository: { pullRequest: partial } },
+        errors,
+      })
+
+      assert.deepStrictEqual(
+        await api.fetchAgentMergeCapabilities('desktop', 'desktop', 1),
+        { capabilities: partial, errors }
+      )
+    })
+
+    it('throws when GraphQL returns no data', async () => {
+      const api = createAPI({
+        data: null,
+        errors: [{ message: 'Query is unavailable' }],
+      })
+
+      await assert.rejects(
+        () => api.fetchAgentMergeCapabilities('desktop', 'desktop', 1),
+        /Query is unavailable/
+      )
+    })
+
+    it('throws when GraphQL omits requested fields', async () => {
+      for (const data of [{}, { repository: {} }]) {
+        const api = createAPI({ data })
+        await assert.rejects(
+          () => api.fetchAgentMergeCapabilities('desktop', 'desktop', 1),
+          /GraphQL returned incomplete data/
+        )
+      }
+    })
+
+    it('throws for HTTP errors', async () => {
+      const api = createAPI({ message: 'Service unavailable' }, 503)
+
+      await assert.rejects(
+        () => api.fetchAgentMergeCapabilities('desktop', 'desktop', 1),
+        /Service unavailable/
+      )
+    })
+  })
+
   describe('fetchProtectedBranches', () => {
     const createAPI = (request: () => Promise<Response>) => {
       const api = new API('https://api.github.com', 'token')
