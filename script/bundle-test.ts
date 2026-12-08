@@ -63,12 +63,22 @@ it(
 
 it('reloads stylesheets in watched development HTML only', async t => {
   const root = await createTempDirectory(t)
+  const parser = new DOMParser()
+  const inlineScriptSelector = 'script:not([src])'
   await writeHTML(root)
-  assert.doesNotMatch(await readFile(join(root, 'index.html'), 'utf8'), /watch/)
+  const packagedHTML = await readFile(join(root, 'index.html'), 'utf8')
+  assert.equal(
+    parser
+      .parseFromString(packagedHTML, 'text/html')
+      .querySelector(inlineScriptSelector),
+    null
+  )
 
   await writeHTML(root, true)
   const html = await readFile(join(root, 'index.html'), 'utf8')
-  const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1]
+  const script = parser
+    .parseFromString(html, 'text/html')
+    .querySelector(inlineScriptSelector)?.textContent
   assert.ok(script)
 
   let onChange: (() => void) | undefined
