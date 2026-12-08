@@ -1090,6 +1090,7 @@ export class GitStore extends BaseStore {
     executionOptions?: {
       readonly signal?: AbortSignal
       readonly processCallback?: (process: ChildProcess) => void
+      readonly nonInteractive?: boolean
     }
   ): Promise<void> {
     // Use a map as a simple way of getting a unique set of remotes.
@@ -1160,6 +1161,7 @@ export class GitStore extends BaseStore {
     executionOptions?: {
       readonly signal?: AbortSignal
       readonly processCallback?: (process: ChildProcess) => void
+      readonly nonInteractive?: boolean
     }
   ): Promise<void> {
     if (!remotes.length) {
@@ -1204,6 +1206,7 @@ export class GitStore extends BaseStore {
     executionOptions?: {
       readonly signal?: AbortSignal
       readonly processCallback?: (process: ChildProcess) => void
+      readonly nonInteractive?: boolean
     }
   ): Promise<void> {
     const repo = this.repository

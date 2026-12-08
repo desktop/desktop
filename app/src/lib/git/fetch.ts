@@ -46,12 +46,15 @@ export async function fetch(
   executionOptions?: {
     readonly signal?: AbortSignal
     readonly processCallback?: (process: ChildProcess) => void
+    readonly nonInteractive?: boolean
   }
 ): Promise<void> {
   let opts: IGitStringExecutionOptions = {
     successExitCodes: new Set([0]),
     env: await envForRemoteOperation(remote.url),
     signal: executionOptions?.signal,
+    isBackgroundTask:
+      isBackgroundTask || executionOptions?.nonInteractive === true,
   }
 
   if (progressCallback) {
@@ -59,7 +62,12 @@ export async function fetch(
     const kind = 'fetch'
 
     opts = await executionOptionsWithProgress(
-      { ...opts, trackLFSProgress: true, isBackgroundTask },
+      {
+        ...opts,
+        trackLFSProgress: true,
+        isBackgroundTask:
+          isBackgroundTask || executionOptions?.nonInteractive === true,
+      },
       new FetchProgressParser(),
       progress => {
         // In addition to progress output from the remote end and from

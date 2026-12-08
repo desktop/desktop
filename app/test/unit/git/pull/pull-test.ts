@@ -197,6 +197,7 @@ describe('git/pull', () => {
         'pull.rebase=false',
         'pull',
         '--ff-only',
+        '--no-autostash',
         '--recurse-submodules',
         '--',
         'origin',

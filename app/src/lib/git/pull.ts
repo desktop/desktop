@@ -40,6 +40,7 @@ export async function pull(
     onTerminalOutputAvailable?: TerminalOutputCallback
     noVerify?: boolean
     ffOnly?: boolean
+    nonInteractive?: boolean
     signal?: AbortSignal
     processCallback?: (process: ChildProcess) => void
   }
@@ -54,6 +55,7 @@ export async function pull(
   let opts: IGitStringExecutionOptions = {
     env: await envForRemoteOperation(remote.url),
     signal: options?.signal,
+    isBackgroundTask: options?.nonInteractive === true,
     // git pull triggers merge or rebase hooks depending on config, instead of
     // trying to check pull.rebase and friends we'll just intercept all possible
     // hooks that could be run as part of a pull operation.
@@ -132,7 +134,7 @@ export async function getPullArguments(
   }
 ): Promise<string[]> {
   const divergentArgs = options?.ffOnly
-    ? ['--ff-only']
+    ? ['--ff-only', '--no-autostash']
     : await getDefaultPullDivergentBranchArguments(repository)
 
   return [

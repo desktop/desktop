@@ -803,4 +803,45 @@ describe('AppStore bulk pull', () => {
     )
     appStore._clearAndDismissBulkOperation()
   })
+
+  it('disables merge.autoStash during bulk pull so dirty worktrees report LocalChangesBlock without stashing', async t => {
+    const { localRepo, seedRepoPath } = await createUpstreamAndClone(t)
+    await exec(['config', 'merge.autoStash', 'true'], localRepo.path)
+    await exec(['config', 'rebase.autoStash', 'true'], localRepo.path)
+
+    // Advance upstream on the same file
+    await fs.writeFile(
+      Path.join(seedRepoPath, 'README.md'),
+      'upstream content\n'
+    )
+    await exec(['add', 'README.md'], seedRepoPath)
+    await exec(['commit', '-m', 'upstream update'], seedRepoPath)
+    await exec(['push', 'origin', 'HEAD'], seedRepoPath)
+
+    const headBefore = (
+      await exec(['rev-parse', 'HEAD'], localRepo.path)
+    ).stdout.trim()
+    await fs.writeFile(Path.join(localRepo.path, 'README.md'), 'dirty local\n')
+
+    const finalState = await appStore._startBulkPull([localRepo])
+    assert.equal(finalState.isRunning, false)
+    assert.equal(
+      finalState.items[0].status,
+      BulkRepositoryOperationStatus.NeedsManualAttention
+    )
+    assert.equal(
+      finalState.items[0].reasonCode,
+      BulkRepositoryOperationReasonCode.LocalChangesBlock
+    )
+    const headAfter = (
+      await exec(['rev-parse', 'HEAD'], localRepo.path)
+    ).stdout.trim()
+    assert.equal(headAfter, headBefore)
+    const localContent = await fs.readFile(
+      Path.join(localRepo.path, 'README.md'),
+      'utf8'
+    )
+    assert.equal(localContent, 'dirty local\n')
+    appStore._clearAndDismissBulkOperation()
+  })
 })

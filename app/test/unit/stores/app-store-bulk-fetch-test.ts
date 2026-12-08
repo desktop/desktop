@@ -679,4 +679,65 @@ describe('AppStore bulk fetch', () => {
     )
     appStore._closePopup(PopupType.BulkRepositoryOperation)
   })
+
+  it('waits for aborted worker lock cleanup before starting replacement run on overlapping repository', async t => {
+    const repoRaw = await setupEmptyRepository(t)
+    const repo = await repositoriesStore.addRepository(repoRaw.path, undefined)
+
+    let releaseFirstWorker!: () => void
+    const firstWorkerStarted = new Promise<void>(resolveStarted => {
+      let callCount = 0
+      t.mock.method(
+        appStore as any,
+        'executeBulkFetchForRepository',
+        async () => {
+          callCount++
+          if (callCount === 1) {
+            repositoryStateCache.update(repo, () => ({
+              isPushPullFetchInProgress: true,
+            }))
+            resolveStarted()
+            await new Promise<void>(resolve => {
+              releaseFirstWorker = () => {
+                // Simulate delayed finally cleanup after abort
+                setTimeout(() => {
+                  repositoryStateCache.update(repo, () => ({
+                    isPushPullFetchInProgress: false,
+                  }))
+                  resolve()
+                }, 40)
+              }
+            })
+            return { status: BulkRepositoryOperationStatus.Completed }
+          }
+          if (repositoryStateCache.get(repo).isPushPullFetchInProgress) {
+            return {
+              status: BulkRepositoryOperationStatus.NeedsManualAttention,
+              errorMessage:
+                'Another Git operation is already in progress for this repository.',
+            }
+          }
+          return { status: BulkRepositoryOperationStatus.Completed }
+        }
+      )
+    })
+
+    const firstRunPromise = appStore._startBulkFetch([repo])
+    await firstWorkerStarted
+
+    // Request replacement run with the same repository while first is locked
+    await appStore._startBulkFetch([repo])
+    releaseFirstWorker()
+
+    const replacementState = await appStore._stopAndStartPendingBulkOperation()
+    assert.ok(replacementState !== undefined)
+    assert.equal(replacementState.items.length, 1)
+    assert.equal(
+      replacementState.items[0].status,
+      BulkRepositoryOperationStatus.Completed,
+      `Expected Completed, got ${replacementState.items[0].status} (${replacementState.items[0].errorMessage})`
+    )
+    await firstRunPromise
+    appStore._closePopup(PopupType.BulkRepositoryOperation)
+  })
 })

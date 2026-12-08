@@ -348,6 +348,35 @@ function sendSignalSafely(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
+async function getProcessIdentityPosix(pid: number): Promise<string | null> {
+  try {
+    const stat = await fs.readFile(`/proc/${pid}/stat`, 'utf8')
+    const rparen = stat.lastIndexOf(')')
+    if (rparen !== -1) {
+      const fields = stat
+        .slice(rparen + 2)
+        .trim()
+        .split(/\s+/)
+      // Field 22 (1-based) in /proc/<pid>/stat is starttime; after ') ' it is index 19.
+      return fields[19] ?? null
+    }
+  } catch {
+    // Fall back to ps on non-Linux POSIX (e.g. macOS)
+  }
+
+  try {
+    const { stdout } = await execFileAsync(
+      'ps',
+      ['-o', 'lstart=', '-p', String(pid)],
+      { encoding: 'utf8' }
+    )
+    const trimmed = stdout.trim()
+    return trimmed.length > 0 ? trimmed : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Terminate a spawned child process and all of its descendants (e.g.
  * `git` -> `git-remote-http` -> `git-credential-desktop`).
@@ -372,14 +401,38 @@ export async function killProcessTree(pid: number | undefined): Promise<void> {
 
   const descendants = await getDescendantPidsPosix(pid)
   const targets = [...descendants, pid]
+  const capturedIdentities = new Map<number, string | null>()
+  await Promise.all(
+    targets.map(async targetPid => {
+      capturedIdentities.set(
+        targetPid,
+        await getProcessIdentityPosix(targetPid)
+      )
+    })
+  )
+
   for (const targetPid of targets) {
     sendSignalSafely(targetPid, 'SIGTERM')
   }
 
   const graceTimer = setTimeout(async () => {
-    const remaining = [...(await getDescendantPidsPosix(pid)), pid]
-    for (const targetPid of remaining) {
-      sendSignalSafely(targetPid, 'SIGKILL')
+    const liveDescendants = await getDescendantPidsPosix(pid)
+    const liveSet = new Set<number>([...liveDescendants, pid])
+    for (const livePid of liveSet) {
+      if (!capturedIdentities.has(livePid)) {
+        capturedIdentities.set(livePid, await getProcessIdentityPosix(livePid))
+      }
+    }
+
+    for (const [targetPid, expectedIdentity] of capturedIdentities) {
+      if (expectedIdentity !== null) {
+        const currentIdentity = await getProcessIdentityPosix(targetPid)
+        if (currentIdentity === expectedIdentity) {
+          sendSignalSafely(targetPid, 'SIGKILL')
+        }
+      } else if (liveSet.has(targetPid)) {
+        sendSignalSafely(targetPid, 'SIGKILL')
+      }
     }
   }, PROCESS_KILL_GRACE_MS)
   if (
@@ -506,6 +559,7 @@ export class BulkRepositoryOperationRunner {
   private readonly concurrency: number
   private readonly timeoutMs: number
   private readonly stopController = new AbortController()
+  private readonly inFlightCleanupPromises = new Set<Promise<void>>()
   private cancelled = false
   private stopped = false
   private running = false
@@ -605,6 +659,34 @@ export class BulkRepositoryOperationRunner {
     this.emitState()
   }
 
+  /**
+   * Wait for in-flight worker promises (and their repository lock `finally`
+   * cleanup) to settle up to `timeoutMs` after `stop()` has been called.
+   */
+  public async waitForCleanup(timeoutMs = 3000): Promise<void> {
+    if (this.inFlightCleanupPromises.size === 0) {
+      return
+    }
+    const allSettled = Promise.allSettled([...this.inFlightCleanupPromises])
+    if (timeoutMs <= 0) {
+      await allSettled
+      return
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([
+      allSettled,
+      new Promise<void>(resolve => {
+        timer = setTimeout(resolve, timeoutMs)
+        if (typeof timer === 'object' && timer !== null && 'unref' in timer) {
+          timer.unref()
+        }
+      }),
+    ])
+    if (timer !== undefined) {
+      clearTimeout(timer)
+    }
+  }
+
   public async start(): Promise<IBulkOperationState> {
     if (this.running || this.stopped) {
       return this.getState()
@@ -643,11 +725,11 @@ export class BulkRepositoryOperationRunner {
           const outcome = await executeBulkRowWithGuard({
             timeoutMs: this.timeoutMs,
             externalSignal: this.stopController.signal,
-            run: context =>
-              this.worker(
+            run: context => {
+              const workerPromise = this.worker(
                 item.repository,
                 status => {
-                  if (this.stopped) {
+                  if (this.stopped || context.signal.aborted) {
                     return
                   }
                   context.reportActivity()
@@ -657,7 +739,18 @@ export class BulkRepositoryOperationRunner {
                   })
                 },
                 context
-              ),
+              )
+              const cleanup = workerPromise
+                .then(
+                  () => undefined,
+                  () => undefined
+                )
+                .finally(() => {
+                  this.inFlightCleanupPromises.delete(cleanup)
+                })
+              this.inFlightCleanupPromises.add(cleanup)
+              return workerPromise
+            },
           })
 
           if (this.stopped) {

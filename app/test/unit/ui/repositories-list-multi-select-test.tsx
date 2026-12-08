@@ -143,7 +143,8 @@ describe('RepositoriesList multi-select mode', () => {
     assert.equal(pullButton.getAttribute('aria-disabled'), 'true')
     assert.equal(deselectAllButton.getAttribute('aria-disabled'), 'true')
 
-    // Select first repository via checkbox
+    // Select first repository via checkbox and verify it is exposed to screen readers
+    assert.equal(checkboxes[0].closest('[aria-hidden="true"]'), null)
     fireEvent.click(checkboxes[0])
     await waitFor(() => {
       assert.ok(screen.getByText('1 selected'))

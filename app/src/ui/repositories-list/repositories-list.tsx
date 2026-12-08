@@ -405,7 +405,9 @@ export class RepositoriesList extends React.Component<
           }}
           onItemContextMenu={this.onItemContextMenu}
           getGroupAriaLabel={this.getGroupAriaLabelGetter(groups)}
-          getItemAriaLabel={this.getItemAriaLabel}
+          getItemAriaLabel={
+            this.state.isMultiSelectMode ? undefined : this.getItemAriaLabel
+          }
           onSelectionChanged={this.onSelectionChanged}
         />
       </div>
