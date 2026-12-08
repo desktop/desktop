@@ -1,5 +1,6 @@
 import assert from 'node:assert'
 import { describe, it } from 'node:test'
+import { RE2JS } from 're2js'
 import {
   isRegexFilterText,
   matchFilterItems,
@@ -45,6 +46,21 @@ describe('matchFilterItems', () => {
   it('highlights only non-empty matches of zero-width patterns', () => {
     const [result] = matchFilterItems('/x*', ['axxbx'], s => [s])
     assert.deepEqual(result.matches, { title: [1, 2, 4], subtitle: [] })
+  })
+
+  it('skips highlight scans for patterns that only match zero-width', t => {
+    const matcher = t.mock.method(RE2JS.prototype, 'matcher')
+    const highlights = (text: string) =>
+      matchFilterItems(text, ['ab cd'], s => [s]).map(m => m.matches.title)
+
+    for (const text of ['/', '/^', '/$', '/\\b', '/(?i)^$|\\b/i', '/(?:)+']) {
+      assert.deepEqual(highlights(text), [[]], text)
+    }
+    assert.strictEqual(matcher.mock.callCount(), 0)
+
+    assert.deepEqual(highlights('/\\bc'), [[3]])
+    assert.deepEqual(highlights('/\\\\b'), [])
+    assert.strictEqual(matcher.mock.callCount(), 1)
   })
 
   it('can restrict which strings regexes test', () => {

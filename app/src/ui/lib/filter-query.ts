@@ -5,8 +5,22 @@ import { IMatch, IMatches, match } from '../../lib/fuzzy-find'
 /** The interpretation of text typed into a filter list. */
 export type FilterQuery =
   | { readonly kind: 'fuzzy' }
-  | { readonly kind: 'regex'; readonly regex: RE2JS }
+  | {
+      readonly kind: 'regex'
+      readonly regex: RE2JS
+      /** Whether the pattern can only ever match the empty string. */
+      readonly zeroWidth: boolean
+    }
   | { readonly kind: 'invalid' }
+
+/**
+ * Matches the source of a (valid) pattern made up solely of zero-width
+ * constructs: anchors, word boundaries, empty groups, alternation, flag
+ * groups and quantifiers. Such a pattern can never consume a character, so
+ * it can never produce a highlight.
+ */
+const zeroWidthPatternRe =
+  /^(?:\^|\$|\\[bBAz]|\(\?[imsU-]*[:)]|\(\?P?<\w+>|[()|*+?])*$/
 
 /**
  * Parse filter text. A leading slash enables regex mode; a closing slash is
@@ -37,7 +51,11 @@ export const parseFilterQuery = memoizeOne((text: string): FilterQuery => {
     hasClosingSlash && text.endsWith('/i') ? RE2JS.CASE_INSENSITIVE : 0
 
   try {
-    return { kind: 'regex', regex: RE2JS.compile(pattern, flags) }
+    return {
+      kind: 'regex',
+      regex: RE2JS.compile(pattern, flags),
+      zeroWidth: zeroWidthPatternRe.test(pattern),
+    }
   } catch (error) {
     if (!(error instanceof RE2JSException)) {
       throw error
@@ -52,15 +70,10 @@ export function isRegexFilterText(text: string | undefined) {
 }
 
 function getRegexMatchIndices(text: string, regex: RE2JS) {
-  // An empty pattern matches (with zero width) at every position but can
-  // never produce a highlight, so skip scanning altogether.
-  if (regex.pattern() === '') {
-    return []
-  }
-
   const indices = new Array<number>()
   const matcher = regex.matcher(text)
   while (matcher.find()) {
+    // Zero-width matches (e.g. `x*` between x's) have nothing to highlight.
     for (let i = matcher.start(); i < matcher.end(); i++) {
       indices.push(i)
     }
@@ -119,7 +132,7 @@ export function matchFilterItems<T>(
     return []
   }
 
-  const { regex } = query
+  const { regex, zeroWidth } = query
   const matches = new Array<IMatch<T>>()
   for (const item of items) {
     const strings = getRegexText(item)
@@ -130,7 +143,9 @@ export function matchFilterItems<T>(
     matches.push({
       item,
       score: 1,
-      matches: createLazyRegexMatches(strings, regex),
+      matches: zeroWidth
+        ? { title: [], subtitle: [] }
+        : createLazyRegexMatches(strings, regex),
     })
   }
   return matches
