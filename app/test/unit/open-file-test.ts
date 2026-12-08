@@ -40,6 +40,26 @@ describe('openFile', () => {
     })
   }
 
+  for (const name of ['profile.terminal', 'profile.TeRmInAl']) {
+    it(`reveals ${name} instead of opening it on macOS`, async t => {
+      const platform = { __DARWIN__, __WIN32__ }
+      Object.assign(globalThis, { __DARWIN__: true, __WIN32__: false })
+      t.after(() => Object.assign(globalThis, platform))
+      const openPath = t.mock.method(shell, 'openPath', async () => '')
+      const reveal = t.mock.method(shell, 'showItemInFolder', () => {})
+      const fullPath = join(root, name)
+
+      await openFile(
+        fullPath,
+        createMockDispatcher(async () => {})
+      )
+
+      assert.strictEqual(openPath.mock.callCount(), 0)
+      assert.strictEqual(reveal.mock.callCount(), 1)
+      assert.deepStrictEqual(reveal.mock.calls[0].arguments, [fullPath])
+    })
+  }
+
   it('does not open a restricted file if revealing fails', async t => {
     const windows = __WIN32__
     Object.assign(globalThis, { __WIN32__: true })
@@ -84,6 +104,7 @@ describe('openFile', () => {
   const paths = [
     'readme.txt',
     'notes.exe.txt',
+    'profile.terminal.txt',
     'my notes.txt',
     'readme#notes.txt',
     'readme?notes.txt',

@@ -85,13 +85,6 @@ export class PullRequestFilesChanged extends React.Component<
 
   private onOpenFile = (path: string) => {
     const fullPath = Path.join(this.props.repository.path, path)
-    this.onOpenBinaryFile(fullPath)
-  }
-
-  /**
-   * Opens or reveals a binary file according to the default-opening policy.
-   */
-  private onOpenBinaryFile = (fullPath: string) => {
     openFile(fullPath, this.props.dispatcher)
   }
 
@@ -301,7 +294,6 @@ export class PullRequestFilesChanged extends React.Component<
         hideWhitespaceInDiff={hideWhitespaceInDiff}
         showSideBySideDiff={showSideBySideDiff}
         showDiffCheckMarks={false}
-        onOpenBinaryFile={this.onOpenBinaryFile}
         onChangeImageDiffType={this.onChangeImageDiffType}
         onHideWhitespaceInDiffChanged={this.onHideWhitespaceInDiffChanged}
       />
