@@ -540,16 +540,10 @@ DESKTOP_E2E_APP_MODE=unpackaged npx playwright test \
   app/test/e2e/my-feature.e2e.ts
 ```
 
-> ⚠️ **Do NOT use `npm run build:dev` for E2E tests.** The development build
-> produces an `index.html` that loads the renderer bundle from
-> `http://localhost:3000/build/renderer.js` (the webpack dev server). Without
-> the dev server running, the React app never mounts and the Playwright
-> `waitForFunction` on `desktop-app-container` will time out silently.
->
 > Always use `npm run test:e2e:build:unpackaged` (or the combined
 > `npm run test:e2e:unpackaged`) which runs a **production** build with
-> `DESKTOP_SKIP_PACKAGE=1`. This bundles `renderer.js` directly into `out/`
-> so the app is self-contained.
+> `DESKTOP_SKIP_PACKAGE=1` and the mock updater endpoint. Forge stages the
+> self-contained app in `out/` without signing or packaging it.
 
 ### Handling the welcome flow and macOS dialogs
 
@@ -621,7 +615,7 @@ conditions and show the full UI.
   being `false` in production E2E builds (`RELEASE_CHANNEL=production`).
 - **Watch out for tree-shaking.** The E2E build uses `NODE_ENV=production`.
   Constants like `__DEV__` are `false` in that mode, so any code guarded by
-  `if (__DEV__)` will be dead-code-eliminated by webpack. If you need the
+  `if (__DEV__)` will be dead-code-eliminated by esbuild. If you need the
   fake data to survive the production build, don't guard it.
 - **Verify the revert is complete.** After capturing artifacts, run
   `git diff -- <files you touched>` and confirm zero output before moving on.

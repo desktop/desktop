@@ -1,125 +1,99 @@
 # Building and Packaging Desktop
 
-This document outlines how Desktop is currently packaged for all platforms -
-there are some parts in common but then each platform has it's own quirks.
+Electron Forge owns Desktop's package, make, and development lifecycle.
+`script/forge.ts` adapts the npm commands to Forge's programmatic API, and
+`script/forge-config.ts` configures its hooks, packager, and makers.
 
-## `webpack`
+## Commands
 
-GitHub Desktop use webpack to transpile and bundle its application resources.
-The configuration files that webpack uses are found under `app/`:
+| Command | Result |
+| --- | --- |
+| `npm start` | Start the development app in `dist/` with incremental compilation, packaging it first only if it doesn't exist |
+| `npm run compile:dev` | Compile development bundles into `out/` |
+| `npm run compile:prod` | Compile optimized bundles into `out/` |
+| `npm run check:app` | Type-check the application and syntax highlighter without emitting files |
+| `npm run build:dev` | Type-check and create a development app in `dist/` |
+| `npm run build:prod` | Type-check and create a production app in `dist/` |
+| `npm run package` | Make distribution artifacts from the already packaged app |
+| `npm run start:prod` | Run an already packaged production app without rebuilding |
 
- - `app/webpack.common.ts` - base config and settings
- - `app/webpack.development.ts` - additional changes to base config for building
-    and running Desktop in development mode
- - `app/webpack.production.ts` - additional changes to base config for building
-    and running the app in production mode
+`DESKTOP_SKIP_PACKAGE=1 npm run build:prod` stages a self-contained app in `out/`
+without packaging or signing, for unpackaged E2E tests. Compilation commands
+transpile only; packaging commands also run the TypeScript checks.
 
-The webpack configuration files organize the source files into these targets:
+## Compilation
 
- - `main.js` - logic in the main process in Electron
- - `renderer.js` - logic in the renderer process in Electron
- - `crash.js` - specialised UI for displaying an error that crashed the app
- - `highlighter.js` - logic for syntax highlighting, which runs in a web worker
- - `cli.js` - logic for the `github` command line interface
+`script/bundle.ts` uses esbuild to compile these entry points in parallel:
 
-Webpack also handles these steps:
+- `main.js`: Electron's main process
+- `renderer.js`: the main React UI
+- `crash.js`: the crash-reporting UI
+- `highlighter.js`: the DOM-free syntax-highlighting worker
+- `cli.js`: the `github` command-line interface
 
- - placeholders in source for platform-specific values are now replaced, using
-   `app/app-info.ts` and the values of the platform the build is being performed
-   on
- - SCSS stylesheets under `app/styles/` are transpiled to CSS and emitted
- - source maps are generated to help with correlating runtime errors to the
-   corresponding TypeScript source
+Build-time constants still come from `app/app-info.ts`. The Sass compiler emits
+the renderer and crash stylesheets, which their generated HTML files load
+locally. Every bundle has a neighboring source map. `out/bundle-meta.json`
+contains esbuild's input/output metadata for bundle-size investigations and is
+excluded from packaged apps.
 
-The output from webpack is stored in the `out` directory, and this folder is
-ignored in version control.
+Node and Electron built-ins remain native imports. Native `.node` files are
+emitted as hashed assets and loaded with Node's `require`, avoiding filename
+collisions. Only the target `@koromix/koffi-<platform>-<architecture>` package is
+included; missing target packages fail the build. The Copilot SDK retains its
+renderer-safe async-context replacement.
 
-The renderer includes the Copilot SDK's native Koffi dependency. Only the
-`@koromix/koffi-<platform>-<architecture>` package matching the build target is
-bundled, even if cross-compilation setup installed optional packages for other
-platforms. The architecture comes from `getDistArchitecture()` (including its
-`npm_config_arch` override), not necessarily the build machine's architecture.
-The target package must be installed; a missing package fails the build.
-`npm run test:script` verifies that multiple installed Koffi packages produce only
-the target's `koffi.node`, without filename collisions.
+The highlighter bundles CodeMirror's DOM-free runmode implementation and its
+modes into one worker. Mode initialization remains lazy, but does not require
+additional chunk requests.
 
-## `app/package.json`
+## Development
 
-The `version` attribute in `app/package.json` is the canonical reference for
-the version number you see in the **About** view of GitHub Desktop.
+Forge launches the packaged development executable rather than the generic
+Electron binary, preserving macOS entitlements, app identity, keychain access,
+and askpass behavior. Incremental esbuild contexts write into that app's resource
+directory. Reload the window to see renderer or stylesheet changes; type `rs`
+and Enter in the terminal to restart the main process. There is no HTTP dev
+server, HMR middleware, or dependency on a fixed localhost port.
 
-## `changelog.json`
+## Runtime resources
 
-This file is used to track user-facing changes associated with each Desktop
-release. This can include new features, bug fixes, improvements or even removed
-features.
+Forge's `generateAssets` hook stages resources using `script/forge-assets.ts`:
 
-## `script/build.ts`
+- bundled Git and Desktop's credential and askpass helpers
+- Copilot's CLI/runtime and architecture-specific native dependencies
+- `process-proxy`, `printenvz`, and platform helpers
+- static resources, emoji, repository license templates, and acknowledgements
 
-After webpack the next component in the pipeline is  `script/build.ts` which
-handles moving app resources into place and launching `electron-packager`, which
-merges the application resources and Electron runtime for the current
-platform into an executable program.
+License-policy and generated-Sass checks run before packaging. The app version
+still comes from `app/package.json`; release notes remain in `changelog.json`.
 
-This script is responsible for:
+The target architecture is selected consistently using `TARGET_ARCH`, then
+`npm_config_arch`, then the host architecture. Only x64 and arm64 are supported.
+Cross-compilation requires installing the target's native dependencies first.
 
- - merging additional static resources into the output directory
- - generating a license bundle from the projects that Desktop uses, which are
-   accessible from the **About GitHub Desktop** dialog
- - generating license metadata from the `choosealicense.com` source repository,
-   so the user can add a suitable license to their new repository when creating
-   a repository in Desktop
+## Packaging and signing
 
-`electron-packager` is also responsible for code-signing on macOS at this stage,
-and if you do not have this configured you will likely see an error like this:
+Forge's packager preserves the existing `dist/<executable>-<platform>-<arch>/`
+layout, executable names, bundle identifiers, protocols, icons, entitlements,
+and Windows version metadata. ASAR remains disabled because Git, native modules,
+and helper executables need filesystem paths.
 
-```
-Packaging app for platform darwin x64 using electron v2.0.9
-WARNING: Code sign failed; please retry manually. Error: No identity found for signing.
-```
+macOS development builds are ad-hoc signed. Published builds retain keychain
+setup, hardened-runtime signing, and API-key notarization. Release builds on CI
+fail if notarization credentials are missing.
 
-This is fine for development purposes, but code-signing is highly recommended
-when distributing Desktop to end users.
+## Distribution artifacts
 
-## `script/package.ts`
+Forge's ZIP maker creates the macOS update archive. Its Squirrel maker creates
+the Windows EXE, MSI, full NuGet package, and (for production/beta) delta package.
+Squirrel retains the existing product identity, bypass-staggered-release URL,
+installer artwork, and Azure Trusted Signing configuration.
 
-After the build is the final step is to package the application for distribution
-to end users, and this is where much of the platform-specific variations occur.
+The `postMake` hook in `script/forge-makers.ts` copies these outputs to the
+existing release-service filenames at the root of `dist/`, adds architecture
+suffixes to NuGet packages, updates their `RELEASES` entries, and writes bundle
+size and bundle hash metadata. Maker intermediates remain in `dist/make/`.
 
-### macOS
-
-macOS does not need any additional work, as the previous step generated an
-application bundle and performed the required code-signing.
-
-The generated app is compressed into a `.zip` archive, reducing the download
-size by ~60%.
-
-### Windows
-
-Desktop uses `electron-winstaller` to generate two installers:
-
- - a [Squirrel](https://github.com/Squirrel/Squirrel.Windows)-based `.exe` that
-   does not require elevated permissions to install
- - an installer based on [Windows Installer](https://docs.microsoft.com/en-us/windows/desktop/msi/windows-installer-portal)
-   that supports being installed by administrators. Please note that this is a
-   partial solution and this still leverages `%LOCALAPPDATA%` when each users
-   runs the app for the first time. See [#1086](https://github.com/desktop/desktop/issues/1086)
-   for an ongoing discussion about alternatives.
-
-Other things to note about the Windows packaging process:
-
- - `electron-winstaller` is responsible for signing these installers
- - Squirrel supports generating delta packages (representing the difference
-   between this version and the previous version) to avoid downloading bytes
-   that haven't changed. This has been enabled for Desktop, and requires
-   downloading the previous version from Central to generate the delta package.
-
-### Linux
-
-Refer to the [`shiftkey/desktop`](https://github.com/shiftkey/desktop) fork
-for packaging details about Linux.
-
-## `script/publish.ts`
-
-This script uploads the packaging artifacts to our S3 bucket, which is then
-verified before the build is made available to users.
+Linux app packaging remains available; distribution makers are maintained by
+the [`shiftkey/desktop`](https://github.com/shiftkey/desktop) fork.

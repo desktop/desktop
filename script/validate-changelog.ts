@@ -39,7 +39,7 @@ for (const release of releases) {
     /^([0-9]+.[0-9]+.[0-9]+)(-beta[0-9]+|-test[0-9]+)?$/.test(release),
     `Release ${release} does not match the expected format`
   )
-  const changes = changelogObj['releases'][release]
+  const changes: unknown = changelogObj['releases'][release]
   assert(
     Array.isArray(changes),
     `Expected changes for ${release} to be an array`
