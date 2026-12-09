@@ -141,8 +141,8 @@ export function getPackagerConfig(): NonNullable<
     extraResource: [assetsCarPath],
     overwrite: true,
     tmpdir: false,
-    derefSymlinks: true,
-    prune: false, // Runtime dependencies have already been bundled.
+    derefSymlinks: false,
+    prune: false, // Runtime dependencies are bundled by esbuild.
     ignore: [
       new RegExp('/node_modules/electron($|/)'),
       new RegExp('/node_modules/@electron/packager($|/)'),
