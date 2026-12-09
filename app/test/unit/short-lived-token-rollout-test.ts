@@ -1,6 +1,7 @@
 import assert from 'node:assert'
 import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
+import { updateEndpointVersion } from '../../src/lib/endpoint-capabilities'
 import { enableShortLivedTokens } from '../../src/lib/feature-flag'
 import { getVersion } from '../../src/ui/lib/app-proxy'
 
@@ -51,7 +52,7 @@ describe('short-lived token rollout', () => {
   })
 
   for (const build of ['production', 'beta', 'development', 'preview']) {
-    it(`uses the ${build} build's opt-in before consulting Central, but never for GHES`, async t => {
+    it(`uses the ${build} build's opt-in before consulting Central for dotcom, ghe.com, and GHES >= 3.23`, async t => {
       Object.assign(globalThis, {
         __DEV__: build === 'development',
         __RELEASE_CHANNEL__: build === 'beta' ? 'beta' : 'production',
@@ -62,21 +63,39 @@ describe('short-lived token rollout', () => {
       const optedIn = build !== 'production'
       assert.strictEqual(enableShortLivedTokens(), optedIn)
       guidError = new Error('Opted-in builds should not read the GUID')
-      const fetch = t.mock.method(globalThis, 'fetch', async () => {
-        throw new Error('Unexpected Central request')
-      })
+      const ghesCapable = `https://ghes-323-${build}.example.com/api/v3`
+      const ghesIncapable = `https://ghes-322-${build}.example.com/api/v3`
+      let centralCalls = 0
+      const fetch = t.mock.method(
+        globalThis,
+        'fetch',
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          assert.ok(typeof input === 'string')
+          const url = new URL(input)
+          if (url.hostname === 'central.github.com') {
+            centralCalls += 1
+            throw new Error('Unexpected Central request')
+          }
+          assert.strictEqual(init?.method, 'HEAD')
+          assert.strictEqual(url.pathname, '/api/v3/meta')
+          const version = url.hostname.includes('323') ? '3.23.0' : '3.22.9'
+          return new Response(null, {
+            status: 200,
+            headers: { 'x-github-enterprise-version': version },
+          })
+        }
+      )
 
       for (const endpoint of [
         'https://api.github.com',
         'https://api.customer.ghe.com',
+        ghesCapable,
       ]) {
         assert.strictEqual(await checkRollout(endpoint), optedIn)
       }
-      assert.strictEqual(
-        await checkRollout('https://enterprise.example.com/api/v3'),
-        false
-      )
-      assert.strictEqual(fetch.mock.callCount(), 0)
+      assert.strictEqual(await checkRollout(ghesIncapable), false)
+      assert.strictEqual(centralCalls, 0)
+      assert.strictEqual(fetch.mock.callCount(), 2)
     })
   }
 
@@ -125,15 +144,91 @@ describe('short-lived token rollout', () => {
     }
   }
 
-  it('skips Central for GitHub Enterprise Server', async t => {
-    const fetch = t.mock.method(globalThis, 'fetch', async () => {
-      throw new Error('Unexpected Central request')
+  for (const enabled of [false, true]) {
+    it(`probes /meta and uses Central's ${enabled} decision for GHES >= 3.23`, async t => {
+      const ghesEndpoint = `https://ghes-central-${enabled}.example.com/api/v3`
+      const fetch = t.mock.method(
+        globalThis,
+        'fetch',
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          assert.ok(typeof input === 'string')
+          const url = new URL(input)
+          if (url.pathname === '/api/v3/meta') {
+            assert.strictEqual(init?.method, 'HEAD')
+            assert.strictEqual(init.cache, 'no-store')
+            assert.strictEqual(init.redirect, 'error')
+            assert.strictEqual(init.credentials, 'omit')
+            assert.ok(url.searchParams.get('ghd'))
+            assert.ok(init.signal)
+            return new Response(null, {
+              status: 200,
+              headers: { 'x-github-enterprise-version': '3.23.0' },
+            })
+          }
+          assert.strictEqual(
+            url.origin + url.pathname,
+            'https://central.github.com/api/features/desktop/desktop/short-lived-tokens'
+          )
+          return Response.json({ enabled })
+        }
+      )
+      assert.strictEqual(await checkRollout(ghesEndpoint), enabled)
+      assert.strictEqual(fetch.mock.callCount(), 2)
     })
-    assert.strictEqual(
-      await checkRollout('https://enterprise.example.com/api/v3'),
-      false
+  }
+
+  it('skips Central for GHES versions older than 3.23', async t => {
+    const ghesEndpoint = 'https://ghes-old.example.com/api/v3'
+    const fetch = t.mock.method(
+      globalThis,
+      'fetch',
+      async (input: RequestInfo | URL) => {
+        assert.ok(typeof input === 'string')
+        const url = new URL(input)
+        assert.strictEqual(url.pathname, '/api/v3/meta')
+        return new Response(null, {
+          status: 200,
+          headers: { 'x-github-enterprise-version': '3.22.0' },
+        })
+      }
     )
-    assert.strictEqual(fetch.mock.callCount(), 0)
+    assert.strictEqual(await checkRollout(ghesEndpoint), false)
+    assert.strictEqual(fetch.mock.callCount(), 1)
+  })
+
+  it('refreshes a cached GHES version when the server upgrades to 3.23', async t => {
+    Object.assign(globalThis, { __DEV__: true })
+    const ghesEndpoint = 'https://ghes-upgraded.example.com/api/v3'
+    updateEndpointVersion(ghesEndpoint, '3.22.0')
+    t.mock.method(globalThis, 'fetch', async () => {
+      return new Response(null, {
+        status: 200,
+        headers: { 'x-github-enterprise-version': '3.23.0' },
+      })
+    })
+    assert.strictEqual(await checkRollout(ghesEndpoint), true)
+  })
+
+  it('skips Central and returns false when the GHES /meta probe fails for an unknown host', async t => {
+    Object.assign(globalThis, { __DEV__: true })
+    const ghesEndpoint = 'https://ghes-unreachable.example.com/api/v3'
+    const fetch = t.mock.method(globalThis, 'fetch', async () => {
+      throw new Error('Network unavailable')
+    })
+    assert.strictEqual(await checkRollout(ghesEndpoint), false)
+    assert.strictEqual(fetch.mock.callCount(), 1)
+  })
+
+  it('skips Central and returns false when the GHES /meta response omits the version header', async t => {
+    Object.assign(globalThis, { __DEV__: true })
+    const ghesEndpoint = 'https://ghes-no-header.example.com/api/v3'
+    const fetch = t.mock.method(
+      globalThis,
+      'fetch',
+      async () => new Response(null, { status: 200 })
+    )
+    assert.strictEqual(await checkRollout(ghesEndpoint), false)
+    assert.strictEqual(fetch.mock.callCount(), 1)
   })
 
   for (const value of [
