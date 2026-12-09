@@ -311,10 +311,10 @@ export class CopilotCommitPanel extends React.Component<
 
     const description =
       filesSelectedCount === 0
-        ? 'Select the changes you want to commit and Copilot will split them into commits and write their messages.'
-        : `Copilot will split the ${filesSelectedCount} selected ${
+        ? 'Select the changes you want to commit and Copilot will group them into one or more commits and write a message for each.'
+        : `Copilot will group the ${filesSelectedCount} selected ${
             filesSelectedCount === 1 ? 'file' : 'files'
-          } into commits and write their messages.`
+          } into one or more commits and write a message for each.`
 
     return (
       <>
