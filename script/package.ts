@@ -187,8 +187,10 @@ async function packageLinux() {
     mimeType: [
       'x-scheme-handler/x-github-client',
       'x-scheme-handler/x-github-desktop-auth',
+      // Builds made with the development OAuth app redirect here
+      'x-scheme-handler/x-github-desktop-dev-auth',
     ],
-    StartupWMClass: 'github-desktop',
+    desktopTemplate: path.resolve(__dirname, 'linux/desktop.ejs'),
     maintainer: 'GitHub Desktop Linux <noreply@github.com>',
     description: productName,
     productDescription:
