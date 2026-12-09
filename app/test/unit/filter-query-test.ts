@@ -48,19 +48,21 @@ describe('matchFilterItems', () => {
     assert.deepEqual(result.matches, { title: [1, 2, 4], subtitle: [] })
   })
 
-  it('skips highlight scans for patterns that only match zero-width', t => {
+  it('skips highlight scans only for an empty pattern', t => {
     const matcher = t.mock.method(RE2JS.prototype, 'matcher')
     const highlights = (text: string) =>
       matchFilterItems(text, ['ab cd'], s => [s]).map(m => m.matches.title)
 
-    for (const text of ['/', '/^', '/$', '/\\b', '/(?i)^$|\\b/i', '/(?:)+']) {
-      assert.deepEqual(highlights(text), [[]], text)
-    }
+    assert.deepEqual(highlights('/'), [[]])
     assert.strictEqual(matcher.mock.callCount(), 0)
 
+    for (const text of ['/^', '/$', '/\\b', '/(?i)^$|\\b/i', '/(?:)+']) {
+      assert.deepEqual(highlights(text), [[]], text)
+    }
+    assert.strictEqual(matcher.mock.callCount(), 5)
+
     assert.deepEqual(highlights('/\\bc'), [[3]])
-    assert.deepEqual(highlights('/\\\\b'), [])
-    assert.strictEqual(matcher.mock.callCount(), 1)
+    assert.strictEqual(matcher.mock.callCount(), 6)
   })
 
   it('can restrict which strings regexes test', () => {

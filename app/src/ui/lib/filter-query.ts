@@ -8,19 +8,8 @@ export type FilterQuery =
   | {
       readonly kind: 'regex'
       readonly regex: RE2JS
-      /** Whether the pattern can only ever match the empty string. */
-      readonly zeroWidth: boolean
     }
   | { readonly kind: 'invalid' }
-
-/**
- * Matches the source of a (valid) pattern made up solely of zero-width
- * constructs: anchors, word boundaries, empty groups, alternation, flag
- * groups and quantifiers. Such a pattern can never consume a character, so
- * it can never produce a highlight.
- */
-const zeroWidthPatternRe =
-  /^(?:\^|\$|\\[bBAz]|\(\?[imsU-]*[:)]|\(\?P?<\w+>|[()|*+?])*$/
 
 /**
  * Parse filter text. A leading slash enables regex mode; a closing slash is
@@ -54,7 +43,6 @@ export const parseFilterQuery = memoizeOne((text: string): FilterQuery => {
     return {
       kind: 'regex',
       regex: RE2JS.compile(pattern, flags),
-      zeroWidth: zeroWidthPatternRe.test(pattern),
     }
   } catch (error) {
     if (!(error instanceof RE2JSException)) {
@@ -70,6 +58,10 @@ export function isRegexFilterText(text: string | undefined) {
 }
 
 function getRegexMatchIndices(text: string, regex: RE2JS) {
+  if (regex.pattern() === '') {
+    return []
+  }
+
   const indices = new Array<number>()
   const matcher = regex.matcher(text)
   while (matcher.find()) {
@@ -132,7 +124,7 @@ export function matchFilterItems<T>(
     return []
   }
 
-  const { regex, zeroWidth } = query
+  const { regex } = query
   const matches = new Array<IMatch<T>>()
   for (const item of items) {
     const strings = getRegexText(item)
@@ -143,9 +135,7 @@ export function matchFilterItems<T>(
     matches.push({
       item,
       score: 1,
-      matches: zeroWidth
-        ? { title: [], subtitle: [] }
-        : createLazyRegexMatches(strings, regex),
+      matches: createLazyRegexMatches(strings, regex),
     })
   }
   return matches
