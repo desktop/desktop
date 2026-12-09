@@ -3,7 +3,7 @@ import assert from 'node:assert'
 import {
   parseAppURL,
   IOpenRepositoryFromURLAction,
-  IOAuthAction,
+  IOAuthSuccessAction,
 } from '../../src/lib/parse-app-url'
 
 describe('parseAppURL', () => {
@@ -18,8 +18,21 @@ describe('parseAppURL', () => {
       )
       assert.equal(result.name, 'oauth')
 
-      const openRepo = result as IOAuthAction
+      const openRepo = result as IOAuthSuccessAction
       assert.equal(openRepo.code, '18142422')
+    })
+
+    it('returns OAuth errors returned by the server', () => {
+      const result = parseAppURL(
+        'x-github-desktop-auth://oauth/?error=application_suspended&error_description=Your+application+has+been+suspended&state=e4cd2dea-1567-46aa-8eb2-c7f56e943187'
+      )
+
+      assert.deepEqual(result, {
+        name: 'oauth',
+        error: 'application_suspended',
+        errorDescription: 'Your application has been suspended',
+        state: 'e4cd2dea-1567-46aa-8eb2-c7f56e943187',
+      })
     })
   })
 

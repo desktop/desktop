@@ -13,6 +13,25 @@ export type ShellEnvResult =
       shellKind?: SupportedHooksEnvShell
     }
 
+const defaultWindowsPathExt =
+  '.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC'
+
+function getShellSpawnEnv(): NodeJS.ProcessEnv {
+  if (!__WIN32__) {
+    return {}
+  }
+
+  // Node/libuv omits PATHEXT when spawning with an empty env object on Windows,
+  // which causes PowerShell to initialize PATHEXT to just ".CPL" and break
+  // extensionless lookup for tools like git, git-lfs, or .cmd shims in hooks.
+  const pathExt =
+    Object.entries(process.env).find(
+      ([key]) => key.toUpperCase() === 'PATHEXT'
+    )?.[1] || defaultWindowsPathExt
+
+  return { PATHEXT: pathExt }
+}
+
 export const getShellEnv = async (
   cwd?: string,
   shellKind?: SupportedHooksEnvShell,
@@ -32,7 +51,7 @@ export const getShellEnv = async (
 
   return await new Promise((resolve, reject) => {
     const child = spawn(shell, [...args, quoteCommand(printenvzPath)], {
-      env: {},
+      env: getShellSpawnEnv(),
       windowsVerbatimArguments,
       argv0,
       stdio: 'pipe',
