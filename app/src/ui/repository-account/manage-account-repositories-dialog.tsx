@@ -320,7 +320,10 @@ export class ManageAccountRepositoriesDialog extends React.Component<
         <p>
           Choose the repositories on {account.friendlyEndpoint} that should use
           @{account.login} for GitHub API requests and HTTPS authentication.
-          This does not change your Git remotes, author name, or email.
+          This does not change your Git remotes. If you&apos;ve configured a
+          separate commit name and email for each account in Git settings, this
+          also determines the name and email used for commits in these
+          repositories.
         </p>
         <TextBox
           className="account-repositories-filter"
