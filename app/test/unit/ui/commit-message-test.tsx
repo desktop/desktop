@@ -896,11 +896,14 @@ describe('CommitMessage', () => {
       fireEvent.click(
         screen.getByRole('button', { name: 'Choose how to commit' })
       )
-      assert.strictEqual(
-        screen
-          .getByRole('menuitemradio', { name: /Commit with Copilot/ })
-          .getAttribute('aria-checked'),
-        'true'
+      const copilotModeOption = screen.getByRole('menuitemradio', {
+        name: /Commit with Copilot/,
+      })
+      assert.strictEqual(copilotModeOption.getAttribute('aria-checked'), 'true')
+      assert.ok(
+        screen.getByText(
+          'Copilot groups the selected changes into one or more commits and writes a message for each.'
+        )
       )
 
       fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })

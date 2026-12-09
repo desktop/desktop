@@ -279,6 +279,15 @@ describe('CopilotCommitPanel', () => {
     assert.ok(panel?.classList.contains('working'))
     assert.ok(view.container.querySelector('.copilot-sprite-thinking'))
     assert.ok(screen.getByText('Copilot is on it…'))
+    assert.ok(
+      screen.getByText(
+        'Grouping your changes into one or more commits and writing a message for each.'
+      )
+    )
+    assert.strictEqual(
+      view.container.querySelector('[aria-live="polite"]')?.textContent,
+      'Copilot is grouping your changes into one or more commits'
+    )
 
     view.rerender(
       <CopilotCommitPanel filesSelectedCount={1} isWorking={false} />
