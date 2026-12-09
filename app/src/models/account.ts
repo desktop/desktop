@@ -1,5 +1,7 @@
 import { getDotComAPIEndpoint, getHTMLURL, IAPIEmail } from '../lib/api'
 
+export const CopilotLicenseTypeNoAccess = 'NO_ACCESS'
+
 /**
  * Returns a value indicating whether two account instances
  * can be considered equal. Equality is determined by comparing
@@ -10,6 +12,35 @@ import { getDotComAPIEndpoint, getHTMLURL, IAPIEmail } from '../lib/api'
  */
 export function accountEquals(x: Account, y: Account) {
   return x.endpoint === y.endpoint && x.id === y.id
+}
+
+/**
+ * Identifies an account by its endpoint and login without carrying any of its
+ * credentials. Use this when an account needs to be referenced from data that
+ * may outlive the operation it was created for (for example retry actions),
+ * and resolve the signed-in `Account` when its token is needed.
+ */
+export interface IAccountIdentity {
+  readonly endpoint: string
+  readonly login: string
+}
+
+/**
+ * Get a key uniquely identifying an account by its endpoint and login.
+ *
+ * Multiple accounts can be signed in to the same endpoint, so the endpoint
+ * alone doesn't identify an account. Logins are compared case-insensitively.
+ */
+export function getAccountKey(account: IAccountIdentity): string {
+  return `${account.endpoint}/users/${account.login}`.toLowerCase()
+}
+
+/** Whether both refer to the same account, by endpoint and login. */
+export function isSameAccount(
+  x: IAccountIdentity,
+  y: IAccountIdentity | null | undefined
+): boolean {
+  return y != null && getAccountKey(x) === getAccountKey(y)
 }
 
 /**
@@ -39,6 +70,7 @@ export class Account {
    * @param copilotEndpoint The endpoint for the Copilot API
    * @param isCopilotDesktopEnabled Whether Copilot for Desktop is enabled for this account
    * @param features The Desktop-specific features available to this account
+   * @param copilotLicenseType The user's Copilot license type
    */
   public constructor(
     public readonly login: string,
@@ -51,7 +83,8 @@ export class Account {
     public readonly plan?: string,
     public readonly copilotEndpoint?: string,
     public readonly isCopilotDesktopEnabled?: boolean,
-    public readonly features?: ReadonlyArray<string>
+    public readonly features?: ReadonlyArray<string>,
+    public readonly copilotLicenseType?: string
   ) {}
 
   public withToken(token: string): Account {
@@ -66,7 +99,8 @@ export class Account {
       this.plan,
       this.copilotEndpoint,
       this.isCopilotDesktopEnabled,
-      this.features
+      this.features,
+      this.copilotLicenseType
     )
   }
 
@@ -88,10 +122,21 @@ export class Account {
    * hostname without the protocol and/or path.
    */
   public get friendlyEndpoint(): string {
-    return (this._friendlyEndpoint ??= isDotComAccount(this)
-      ? 'GitHub.com'
-      : new URL(getHTMLURL(this.endpoint)).hostname)
+    return (this._friendlyEndpoint ??= getFriendlyEndpoint(this.endpoint))
   }
+}
+
+/**
+ * Get a human-friendly description of an API endpoint.
+ *
+ * The GitHub.com API endpoint returns the string 'GitHub.com' whereas
+ * GitHub Enterprise endpoints return the hostname without the protocol
+ * and/or path.
+ */
+export function getFriendlyEndpoint(endpoint: string): string {
+  return endpoint === getDotComAPIEndpoint()
+    ? 'GitHub.com'
+    : new URL(getHTMLURL(endpoint)).hostname
 }
 
 /**

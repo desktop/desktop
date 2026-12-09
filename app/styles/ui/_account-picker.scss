@@ -6,6 +6,10 @@
       .login {
         font-weight: var(--font-weight-semibold);
       }
+
+      &.placeholder {
+        color: var(--text-secondary-color);
+      }
     }
   }
 
@@ -34,6 +38,11 @@
       .avatar {
         width: 32px;
         height: 32px;
+      }
+
+      // Align "No account" with the logins next to the avatars
+      &.no-account .info {
+        margin-left: calc(32px + var(--spacing));
       }
 
       .icon {

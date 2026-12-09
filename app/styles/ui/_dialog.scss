@@ -5,6 +5,8 @@
 @import 'dialogs/push-needs-pull';
 @import 'dialogs/publish-repository';
 @import 'dialogs/repository-settings';
+@import 'dialogs/repository-account';
+@import 'dialogs/manage-account-repositories';
 @import 'dialogs/release-notes';
 @import 'dialogs/usage-reporting';
 @import 'dialogs/stash-changes';
@@ -27,6 +29,8 @@
 @import 'dialogs/push-protection';
 @import 'dialogs/hook-failed';
 @import 'dialogs/commit_progress';
+@import 'dialogs/copilot-conflicts-loading';
+@import 'dialogs/copilot-app-not-found';
 
 // The styles herein attempt to follow a flow where margins are only applied
 // to the bottom of elements (with the exception of the last child). This to
@@ -352,6 +356,14 @@ dialog {
     }
   }
 
+  &#delete-worktree-failed {
+    max-width: 750px;
+    .xterm {
+      padding: var(--spacing);
+      margin-bottom: var(--spacing);
+    }
+  }
+
   &#app-error {
     // Use wider dialogs for raw git errors, to make sure we can display lines
     // up to 80 characters long without wrapping them.
@@ -518,13 +530,41 @@ dialog {
   &#preferences {
     width: 600px;
 
+    @media (max-height: 650px) {
+      .dialog-content,
+      .tab-bar,
+      .tab-container {
+        overflow-y: auto;
+        max-height: calc(100vh - 150px) !important;
+      }
+
+      .dialog-content {
+        min-height: calc(100vh - 150px) !important;
+      }
+    }
+
     .dialog-content {
-      $default-tab-height: 430px;
+      $default-tab-height: 500px;
       min-height: $default-tab-height;
 
       &.accounts-tab {
         max-height: $default-tab-height;
         overflow: auto;
+      }
+
+      &.git-preferences {
+        max-height: $default-tab-height;
+        overflow: auto;
+      }
+
+      &.copilot-tab {
+        padding: 0;
+
+        .copilot-tab-content {
+          padding: 0;
+          max-height: $default-tab-height;
+          overflow: hidden;
+        }
       }
     }
   }
@@ -535,6 +575,10 @@ dialog {
 
   &#create-repository {
     width: 400px;
+
+    .account-picker {
+      width: 100%;
+    }
 
     #create-repo-path-msg {
       margin-bottom: var(--spacing);
@@ -547,6 +591,9 @@ dialog {
     .link-button-component {
       display: inline;
     }
+  }
+  &#rename-branch {
+    width: 400px;
   }
   &#push-branch-commits {
     width: 450px;
@@ -590,12 +637,6 @@ dialog {
 
       .button-component {
         width: 100%;
-      }
-    }
-
-    .existing-account-warning {
-      .ref-component {
-        word-break: break-word;
       }
     }
 

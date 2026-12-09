@@ -31,13 +31,9 @@ import { IMatches } from '../../lib/fuzzy-find'
 import { startTimer } from '../lib/timing'
 import { dragAndDropManager } from '../../lib/drag-and-drop-manager'
 import { DragType, DropTargetType } from '../../models/drag-drop'
-import {
-  enablePullRequestQuickView,
-  enableResizingToolbarButtons,
-} from '../../lib/feature-flag'
+import { enablePullRequestQuickView } from '../../lib/feature-flag'
 import { PullRequestQuickView } from '../pull-request-quick-view'
 import { Emoji } from '../../lib/emoji'
-import classNames from 'classnames'
 
 interface IBranchesContainerProps {
   readonly dispatcher: Dispatcher
@@ -50,6 +46,10 @@ interface IBranchesContainerProps {
   readonly pullRequests: ReadonlyArray<PullRequest>
   readonly onRenameBranch: (branchName: string) => void
   readonly onDeleteBranch: (branchName: string) => void
+  readonly onCheckoutInNewWorktree?: (branch: Branch) => void
+
+  /** Optional callback to checkout a PR in a new worktree */
+  readonly onCheckoutPRInNewWorktree?: (pullRequest: PullRequest) => void
 
   /** The pull request associated with the current branch. */
   readonly currentPullRequest: PullRequest | null
@@ -117,11 +117,8 @@ export class BranchesContainer extends React.Component<
   }
 
   public render() {
-    const classes = classNames('branches-container', {
-      resizable: enableResizingToolbarButtons(),
-    })
     return (
-      <div className={classes}>
+      <div className="branches-container">
         {this.renderTabBar()}
         {this.renderSelectedTab()}
         {this.renderMergeButtonRow()}
@@ -143,6 +140,7 @@ export class BranchesContainer extends React.Component<
     return (
       <PullRequestQuickView
         dispatcher={this.props.dispatcher}
+        localRepository={this.props.repository}
         emoji={this.props.emoji}
         pullRequest={pr}
         pullRequestItemTop={prListItemTop}
@@ -289,6 +287,7 @@ export class BranchesContainer extends React.Component<
             renderPreList={this.renderPreList}
             onRenameBranch={this.props.onRenameBranch}
             onDeleteBranch={this.props.onDeleteBranch}
+            onCheckoutInNewWorktree={this.props.onCheckoutInNewWorktree}
           />
         )
       case BranchesTab.PullRequests: {
@@ -382,6 +381,7 @@ export class BranchesContainer extends React.Component<
         isLoadingPullRequests={this.props.isLoadingPullRequests}
         onMouseEnterPullRequest={this.onMouseEnterPullRequestListItem}
         onMouseLeavePullRequest={this.onMouseLeavePullRequestListItem}
+        onCheckoutInNewWorktree={this.props.onCheckoutPRInNewWorktree}
       />
     )
   }

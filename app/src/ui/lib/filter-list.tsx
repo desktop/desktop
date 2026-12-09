@@ -7,6 +7,8 @@ import {
   findNextSelectableRow,
   ClickSource,
   SelectionDirection,
+  isUpKeyEvent,
+  isDownKeyEvent,
 } from '../lib/list'
 import { TextBox } from '../lib/text-box'
 import { Row } from '../lib/row'
@@ -30,6 +32,9 @@ export interface IFilterListGroup<
 > {
   /** The identifier for this group. */
   readonly identifier: Identifier
+
+  /** Whether to render this group's header. Defaults to true. */
+  readonly showHeader?: boolean
 
   /** The items in the group. */
   readonly items: ReadonlyArray<Item>
@@ -502,9 +507,9 @@ export class FilterList<
 
     let shouldFocus = false
 
-    if (event.key === 'ArrowUp' && row === firstSelectableRow) {
+    if (isUpKeyEvent(event) && row === firstSelectableRow) {
       shouldFocus = true
-    } else if (event.key === 'ArrowDown' && row === lastSelectableRow) {
+    } else if (isDownKeyEvent(event) && row === lastSelectableRow) {
       shouldFocus = true
     }
 
@@ -536,26 +541,12 @@ export class FilterList<
 
     const rowCount = this.state.rows.length
 
-    if (key === 'ArrowDown') {
+    if (isDownKeyEvent(event) || isUpKeyEvent(event)) {
       if (rowCount > 0) {
+        const direction = isDownKeyEvent(event) ? 'down' : 'up'
         const selectedRow = findNextSelectableRow(
           rowCount,
-          { direction: 'down', row: -1 },
-          this.canSelectRow
-        )
-        if (selectedRow != null) {
-          this.setState({ selectedRow }, () => {
-            list.focus()
-          })
-        }
-      }
-
-      event.preventDefault()
-    } else if (key === 'ArrowUp') {
-      if (rowCount > 0) {
-        const selectedRow = findNextSelectableRow(
-          rowCount,
-          { direction: 'up', row: 0 },
+          { direction, row: direction === 'down' ? -1 : 0 },
           this.canSelectRow
         )
         if (selectedRow != null) {
@@ -617,7 +608,7 @@ function createStateUpdate<T extends IFilterListItem, GroupIdentifier>(
       continue
     }
 
-    if (props.renderGroupHeader) {
+    if (props.renderGroupHeader && group.showHeader !== false) {
       flattenedRows.push({ kind: 'group', identifier: group.identifier })
     }
 

@@ -1,25 +1,47 @@
-import { Repository } from '../models/repository'
-import { Account } from '../models/account'
-import { getAccountForEndpoint } from './api'
-import { enableCommitMessageGeneration } from './feature-flag'
+import { Repository, getRepositoryAccountIdentity } from '../models/repository'
+import { Account, isSameAccount } from '../models/account'
+import { enableCopilotAssistedCommit } from './feature-flag'
 
 /** Get the authenticated account for the repository. */
 export function getAccountForRepository(
   accounts: ReadonlyArray<Account>,
   repository: Repository
 ): Account | null {
-  const gitHubRepository = repository.gitHubRepository
-  if (!gitHubRepository) {
-    return null
-  }
-
-  return getAccountForEndpoint(accounts, gitHubRepository.endpoint)
+  const identity = getRepositoryAccountIdentity(repository)
+  return accounts.find(account => isSameAccount(account, identity)) ?? null
 }
 
 /**
- * Get the authenticated account to use for commit message generation.
+ * Get the account used to classify repository activity in usage stats.
+ *
+ * Prefers the repository's assigned account, falling back to any signed-in
+ * account for the repository's endpoint so that unassigned repositories, or
+ * repositories assigned to a signed-out account, are still attributed to
+ * GitHub.com or GitHub Enterprise. Never use this for authentication.
  */
-export function getAccountForCommitMessageGeneration(
+export function getAccountForStatsAttribution(
+  accounts: ReadonlyArray<Account>,
+  repository: Repository
+): Account | null {
+  const endpoint = repository.gitHubRepository?.endpoint
+  if (endpoint === undefined) {
+    // Activity in a repository without a GitHub repository isn't GitHub
+    // activity, even when the repository has an assigned account.
+    return null
+  }
+  return (
+    getAccountForRepository(accounts, repository) ??
+    accounts.find(a => a.endpoint === endpoint) ??
+    null
+  )
+}
+
+/**
+ * Get a Desktop-enabled account for Copilot, preferring the repository's account.
+ *
+ * Callers retain their feature-specific runtime and authorization checks.
+ */
+export function getAccountForCopilot(
   accounts: ReadonlyArray<Account>,
   repository: Repository
 ): Account | undefined {
@@ -27,10 +49,23 @@ export function getAccountForCommitMessageGeneration(
   const repositoryAccount = getAccountForRepository(accounts, repository)
   if (
     repositoryAccount !== null &&
-    enableCommitMessageGeneration(repositoryAccount)
+    repositoryAccount.isCopilotDesktopEnabled === true
   ) {
     return repositoryAccount
   }
 
-  return accounts.find(enableCommitMessageGeneration)
+  return accounts.find(account => account.isCopilotDesktopEnabled === true)
+}
+
+/**
+ * Get a Desktop-enabled account whose assisted-commit rollout is enabled.
+ */
+export function getAccountForCopilotAssistedCommits(
+  accounts: ReadonlyArray<Account>,
+  repository: Repository
+): Account | undefined {
+  return getAccountForCopilot(
+    accounts.filter(enableCopilotAssistedCommit),
+    repository
+  )
 }
