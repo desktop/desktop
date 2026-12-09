@@ -51,7 +51,7 @@ import type {
 } from '../../lib/stores/copilot-store'
 import { getCopilotAccountCacheKey } from '../../lib/stores/copilot-store'
 import type { IBYOKProvider } from '../../lib/copilot/byok'
-import { Popup, PopupType } from '../../models/popup'
+import { PopupType } from '../../models/popup'
 import {
   ICustomIntegration,
   TargetPathArgument,
@@ -98,7 +98,7 @@ interface IPreferencesProps {
   readonly notificationsEnabled: boolean
   readonly optOutOfUsageTracking: boolean
   readonly useExternalCredentialHelper: boolean
-  readonly popup: Extract<Popup, { type: PopupType.Preferences }>
+  readonly initialSelectedTab?: PreferencesTab
   readonly confirmRepositoryRemoval: boolean
   readonly confirmDiscardChanges: boolean
   readonly confirmDiscardChangesPermanently: boolean
@@ -228,7 +228,7 @@ export class Preferences extends React.Component<
       manageExternalApplications:
         props.commitIdentitySettings.manageExternalApplications ?? false,
       commitIdentityEdits: [],
-      selectedIndex: props.popup.initialSelectedTab ?? PreferencesTab.Accounts,
+      selectedIndex: this.props.initialSelectedTab || PreferencesTab.Accounts,
       committerName: '',
       committerEmail: '',
       defaultBranch: '',
@@ -357,16 +357,6 @@ export class Preferences extends React.Component<
   }
 
   public componentDidUpdate(prevProps: IPreferencesProps) {
-    if (
-      prevProps.popup !== this.props.popup &&
-      this.props.popup.initialSelectedTab !== undefined
-    ) {
-      this.setState({
-        selectedIndex: this.props.popup.initialSelectedTab,
-        selectedGitTabIndex: 0,
-      })
-    }
-
     if (
       prevProps.selectedCopilotModelsByAccount !==
       this.props.selectedCopilotModelsByAccount

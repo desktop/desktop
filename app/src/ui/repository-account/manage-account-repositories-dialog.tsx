@@ -6,8 +6,6 @@ import {
   getRepositoriesForAccountHost,
 } from '../../lib/account-repositories'
 import { Account, isSameAccount } from '../../models/account'
-import { PopupType } from '../../models/popup'
-import { PreferencesTab } from '../../models/preferences'
 import {
   Repository,
   RepositoryWithGitHubRepository,
@@ -24,7 +22,6 @@ import { OkCancelButtonGroup } from '../dialog/ok-cancel-button-group'
 import { Dispatcher } from '../dispatcher'
 import { Button } from '../lib/button'
 import { Checkbox, CheckboxValue } from '../lib/checkbox'
-import { LinkButton } from '../lib/link-button'
 import { TextBox } from '../lib/text-box'
 import { Octicon } from '../octicons'
 import * as octicons from '../octicons/octicons.generated'
@@ -232,13 +229,6 @@ export class ManageAccountRepositoriesDialog extends React.Component<
     this.setState({ filterText })
   }
 
-  private onOpenGitPreferences = () => {
-    this.props.dispatcher.showPopup({
-      type: PopupType.Preferences,
-      initialSelectedTab: PreferencesTab.Git,
-    })
-  }
-
   private setSelected(ids: ReadonlyArray<number>, selected: boolean) {
     this.setState(state => {
       const next = new Set(state.selected)
@@ -330,14 +320,9 @@ export class ManageAccountRepositoriesDialog extends React.Component<
         <p>
           Choose the repositories on {account.friendlyEndpoint} that should use
           @{account.login} for GitHub API requests and HTTPS authentication.
-          This does not change your Git remotes. If you&apos;ve configured{' '}
-          <LinkButton
-            onClick={this.onOpenGitPreferences}
-            disabled={this.state.isSubmitting}
-          >
-            separate identities for each account
-          </LinkButton>
-          , this also determines the commit identity used for these
+          This does not change your Git remotes. If you&apos;ve configured a
+          separate commit name and email for each account in Git settings, this
+          also determines the name and email used for commits in these
           repositories.
         </p>
         <TextBox

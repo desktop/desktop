@@ -4946,18 +4946,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // applicable on Windows where we draw a custom app menu.
     this._closeFoldout(FoldoutType.AppMenu)
 
-    const preferences =
-      this.popupManager.currentPopup?.type ===
-        PopupType.ManageAccountRepositories &&
-      popup.type === PopupType.Preferences &&
-      popup.initialSelectedTab !== undefined
-        ? this.popupManager.getPopupsOfType(PopupType.Preferences).at(0)
-        : undefined
-    if (preferences !== undefined) {
-      this.popupManager.movePopupToTop({ ...popup, id: preferences.id })
-    } else {
-      this.popupManager.addPopup(popup)
-    }
+    this.popupManager.addPopup(popup)
     this.notifyRemovedPopups()
     this.emitUpdate()
   }

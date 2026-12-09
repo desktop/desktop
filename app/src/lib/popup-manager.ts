@@ -185,20 +185,6 @@ export class PopupManager {
     ]
   }
 
-  /** Raise an existing popup without remounting it or covering error popups. */
-  public movePopupToTop(popup: Popup) {
-    if (
-      popup.id === undefined ||
-      !this.popupStack.some(p => p.id === popup.id)
-    ) {
-      log.warn('Attempted to raise a popup not in the stack.')
-      return
-    }
-
-    this.removePopup(popup)
-    this.insertBeforeErrorPopups(popup)
-  }
-
   /**
    * Removes a popup based on it's id.
    */
