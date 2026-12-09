@@ -37,6 +37,20 @@ function enableBetaFeatures(): boolean {
 }
 
 /**
+ * Enable a feature for beta and development builds, or when preview features
+ * are enabled, without checking the account flag.
+ *
+ * Otherwise, including in production and test release-channel builds, the
+ * account must have the given remote flag.
+ */
+function enableProductionWithRemoteFlag(
+  account: Account,
+  flag: string
+): boolean {
+  return enableBetaFeatures() || (account.features ?? []).includes(flag)
+}
+
+/**
  * Should the app show menu items that are used for testing various parts of the
  * UI
  *
@@ -94,12 +108,12 @@ export function enableImagePreviewsForDDSFiles(): boolean {
  * Should we offer the Copilot-assisted commit mode, where Copilot splits the
  * selected changes into commits and writes their messages?
  *
- * Enabled in beta and development builds, through preview features, or for
- * accounts in the `desktop_copilot_assisted_commits` rollout.
+ * Production and test release-channel builds require the remote
+ * `desktop_copilot_assisted_commits` flag. Beta and development builds and
+ * builds with preview features enabled do not.
  */
 export const enableCopilotAssistedCommit = (account: Account) =>
-  enableBetaFeatures() ||
-  (account.features ?? []).includes('desktop_copilot_assisted_commits')
+  enableProductionWithRemoteFlag(account, 'desktop_copilot_assisted_commits')
 
 export function enableAccessibleListToolTips(): boolean {
   return enableBetaFeatures()

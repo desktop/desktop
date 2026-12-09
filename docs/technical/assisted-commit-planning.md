@@ -219,6 +219,8 @@ assisted rollout before shared `getAccountForCopilot` selection and Desktop
 entitlement. Beta and development builds, or builds with preview features
 enabled, do not require the account flag. Otherwise, the selected account must
 have `desktop_copilot_assisted_commits` in `features`.
+Test release-channel builds also require the account flag unless development or
+preview features are enabled.
 Runtime availability and issuing-session authorization remain required; the
 feature's dialog owner manages assisted consent. The independent `assisted-commit`
 model preference reuses the existing picker and account-scoped persistence, not
