@@ -2,15 +2,15 @@ import * as React from 'react'
 import * as Path from 'path'
 
 import { Dispatcher } from '../dispatcher'
+import { getDefaultObjectFormat, initGitRepository } from '../../lib/git/init'
 import {
-  initGitRepository,
   createCommit,
   getStatus,
   getAuthorIdentity,
   getRepositoryType,
   RepositoryType,
-  GitObjectFormat,
 } from '../../lib/git'
+import type { GitObjectFormat } from '../../lib/git/rev-parse'
 import { TextBox } from '../lib/text-box'
 import { Row } from '../lib/row'
 import { Checkbox, CheckboxValue } from '../lib/checkbox'
@@ -126,8 +126,24 @@ interface ICreateRepositoryState {
   /** The account to assign to the repository, or null for no account. */
   readonly account: Account | null
 
-  /** The object format to use, or the Git-configured default. */
-  readonly objectFormat: GitObjectFormat | 'default'
+  /** Git's default object format, or null until it has been detected. */
+  readonly defaultObjectFormat: GitObjectFormat | null
+
+  /** The selected object format, or null until Git's default is detected. */
+  readonly objectFormat: GitObjectFormat | null
+}
+
+type ICreateRepositoryOptions = Pick<
+  ICreateRepositoryState,
+  | 'name'
+  | 'description'
+  | 'createWithReadme'
+  | 'gitIgnore'
+  | 'license'
+  | 'licenses'
+  | 'account'
+> & {
+  readonly objectFormat: GitObjectFormat
 }
 
 /** The Create New Repository component. */
@@ -171,7 +187,8 @@ export class CreateRepository extends React.Component<
       readMeExists: false,
       isSubFolderOfRepository: false,
       account: null,
-      objectFormat: 'default',
+      defaultObjectFormat: null,
+      objectFormat: null,
     }
   }
 
@@ -179,11 +196,24 @@ export class CreateRepository extends React.Component<
     this.mounted = true
     this.checkIsTopMostDialog(this.props.isTopMost)
 
-    const gitIgnoreNames = await getGitIgnoreNames()
-    const licenses = await getLicenses()
+    try {
+      const [gitIgnoreNames, licenses, defaultObjectFormat] = await Promise.all(
+        [getGitIgnoreNames(), getLicenses(), getDefaultObjectFormat()]
+      )
 
-    if (this.mounted) {
-      this.setState({ gitIgnoreNames, licenses })
+      if (this.mounted) {
+        this.setState({
+          gitIgnoreNames,
+          licenses,
+          defaultObjectFormat,
+          objectFormat: defaultObjectFormat,
+        })
+      }
+    } catch (error) {
+      log.error('createRepository: unable to load creation options', error)
+      if (this.mounted) {
+        this.postCreationError(error)
+      }
     }
   }
 
@@ -299,6 +329,18 @@ export class CreateRepository extends React.Component<
     if (this.state.creating) {
       return
     }
+    if (this.state.objectFormat === null) {
+      const error = new Error(
+        "Unable to determine Git's default hash algorithm."
+      )
+      log.error(
+        'createRepository: Git object format has not been detected',
+        error
+      )
+      this.postCreationError(error)
+      return
+    }
+    const objectFormat = this.state.objectFormat
     const initialState = Object.freeze({
       name: this.state.name,
       path: this.state.path,
@@ -308,7 +350,7 @@ export class CreateRepository extends React.Component<
       license: this.state.license,
       licenses: this.state.licenses,
       account: this.getSelectedAccount(),
-      objectFormat: this.state.objectFormat,
+      objectFormat,
     })
     this.setState({ creating: true })
     try {
@@ -337,17 +379,7 @@ export class CreateRepository extends React.Component<
 
   private async createRepositoryCore(
     fullPath: string,
-    options: Pick<
-      ICreateRepositoryState,
-      | 'name'
-      | 'description'
-      | 'createWithReadme'
-      | 'gitIgnore'
-      | 'license'
-      | 'licenses'
-      | 'account'
-      | 'objectFormat'
-    >
+    options: ICreateRepositoryOptions
   ): Promise<Repository | undefined> {
     try {
       await mkdir(fullPath, { recursive: true })
@@ -371,10 +403,7 @@ export class CreateRepository extends React.Component<
     }
 
     try {
-      await initGitRepository(
-        fullPath,
-        options.objectFormat === 'default' ? undefined : options.objectFormat
-      )
+      await initGitRepository(fullPath, options.objectFormat)
     } catch (e) {
       log.error(
         `createRepository: unable to initialize a Git repository at ${fullPath}`,
@@ -550,11 +579,7 @@ export class CreateRepository extends React.Component<
     event: React.FormEvent<HTMLSelectElement>
   ) => {
     const objectFormat = event.currentTarget.value
-    if (
-      objectFormat === 'default' ||
-      objectFormat === 'sha1' ||
-      objectFormat === 'sha256'
-    ) {
+    if (objectFormat === 'sha1' || objectFormat === 'sha256') {
       this.setState({ objectFormat })
     } else {
       log.error(`Unexpected Git object format: ${objectFormat}`)
@@ -649,44 +674,40 @@ export class CreateRepository extends React.Component<
   }
 
   private renderObjectFormat() {
-    const isSHA256 = this.state.objectFormat === 'sha256'
+    const { defaultObjectFormat, objectFormat } = this.state
     return (
       <>
         <Row>
           <Select
             label="Hash algorithm"
-            value={this.state.objectFormat}
+            value={objectFormat ?? 'detecting'}
+            disabled={objectFormat === null}
             onChange={this.onObjectFormatChange}
-            ariaDescribedBy={
-              isSHA256
-                ? 'hash-algorithm-caption sha256-repository-warning'
-                : 'hash-algorithm-caption'
-            }
+            ariaDescribedBy="hash-algorithm-caption"
           >
-            <option value="default">Git default</option>
-            <option value="sha1">SHA-1</option>
-            <option value="sha256">SHA-256</option>
+            {objectFormat === null ? (
+              <option value="detecting">Detecting Git default…</option>
+            ) : (
+              <>
+                <option value="sha1">
+                  SHA-1{defaultObjectFormat === 'sha1' ? ' (Git default)' : ''}
+                </option>
+                <option value="sha256">
+                  SHA-256
+                  {defaultObjectFormat === 'sha256' ? ' (Git default)' : ''}
+                </option>
+              </>
+            )}
           </Select>
         </Row>
         <Row>
           <Caption id="hash-algorithm-caption">
-            The hash algorithm cannot be changed after creation.{' '}
-            <LinkButton uri={hashAlgorithmDocsUrl}>Learn more.</LinkButton>
+            <LinkButton uri={hashAlgorithmDocsUrl}>
+              Learn about repository hash algorithms and why the choice cannot
+              be changed after creation.
+            </LinkButton>
           </Caption>
         </Row>
-        {isSHA256 && (
-          <Row>
-            <InputWarning
-              id="sha256-repository-warning"
-              trackedUserInput={isSHA256}
-              ariaLiveMessage="SHA-256 repositories are in preview and require compatible tools. Publishing to GitHub Enterprise Server is not supported."
-            >
-              SHA-256 repositories are in preview and require Git 2.30 or later
-              and compatible tools. Publishing to GitHub Enterprise Server is
-              not supported.
-            </InputWarning>
-          </Row>
-        )}
       </>
     )
   }
@@ -822,6 +843,7 @@ export class CreateRepository extends React.Component<
     const disabled =
       this.state.fullPath === null ||
       this.state.creating ||
+      this.state.objectFormat === null ||
       this.state.isRepository ||
       protectedDestination
 

@@ -3,7 +3,10 @@ import assert from 'node:assert'
 import * as path from 'path'
 import { existsSync } from 'fs'
 
-import { initGitRepository } from '../../../src/lib/git/init'
+import {
+  getDefaultObjectFormat,
+  initGitRepository,
+} from '../../../src/lib/git/init'
 import { getDefaultBranch } from '../../../src/lib/helpers/default-branch'
 import { getRepositoryObjectFormat, getStatus } from '../../../src/lib/git'
 import { withLocalGitEnvironment } from '../../../src/lib/git/execution-environment'
@@ -47,5 +50,26 @@ describe('git/init', () => {
     assert.strictEqual(await getRepositoryObjectFormat(defaultPath), 'sha256')
     assert.strictEqual(await getRepositoryObjectFormat(sha1Path), 'sha1')
     assert.strictEqual(await getRepositoryObjectFormat(sha256Path), 'sha256')
+  })
+
+  it("detects Git's configured default object format", async () => {
+    await withLocalGitEnvironment({ GIT_DEFAULT_HASH: 'sha1' }, async () => {
+      assert.strictEqual(await getDefaultObjectFormat(), 'sha1')
+    })
+
+    await withLocalGitEnvironment({ GIT_DEFAULT_HASH: 'sha256' }, async () => {
+      assert.strictEqual(await getDefaultObjectFormat(), 'sha256')
+    })
+
+    await withLocalGitEnvironment(
+      {
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'init.defaultObjectFormat',
+        GIT_CONFIG_VALUE_0: 'sha256',
+      },
+      async () => {
+        assert.strictEqual(await getDefaultObjectFormat(), 'sha256')
+      }
+    )
   })
 })
