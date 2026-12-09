@@ -140,9 +140,11 @@ Shared `getAccountForCopilot` selection serves ordinary generation and conflict
 resolution, preferring the repository-assigned account, then the first
 Desktop-enabled account. `getAccountForCopilotAssistedCommits` uses that same
 selection policy among accounts whose assisted-commit rollout is enabled:
-development/preview features are enabled **or** that account's `features` contains
-`desktop_copilot_assisted_commits`. A different account's flag cannot authorize
-the selected account. The model picker uses its owning account's rollout.
+beta, development, or preview features are enabled **or** the account's
+`features` contains `desktop_copilot_assisted_commits`. A different account's
+flag cannot authorize the selected account. The model picker uses its owning
+account's rollout. Test release-channel builds require the account flag unless
+development or preview features are enabled.
 Desktop entitlement remains required; retired commit-message, SDK and conflict
 rollout flags are not eligibility gates. Ordinary generation always uses the SDK.
 The account-scoped `assisted-commit` model preference resolves to

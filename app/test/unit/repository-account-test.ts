@@ -150,7 +150,7 @@ describe('Copilot account resolution', () => {
     }
   })
 
-  it('gates only assisted account selection on its own feature flag', t => {
+  it('preserves beta and preview access without the assisted rollout flag', t => {
     const previousPreview = process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
     const previousChannel = __RELEASE_CHANNEL__
     delete process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
@@ -169,6 +169,12 @@ describe('Copilot account resolution', () => {
       getAccountForCopilotAssistedCommits([account], repository('alice')),
       undefined
     )
+    Object.assign(globalThis, { __RELEASE_CHANNEL__: 'beta' })
+    assert.equal(
+      getAccountForCopilotAssistedCommits([account], repository('alice')),
+      account
+    )
+    Object.assign(globalThis, { __RELEASE_CHANNEL__: 'production' })
     process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = '1'
     const fallback = withCopilotAccess(bob, true)
     assert.equal(
@@ -193,10 +199,14 @@ describe('Copilot account resolution', () => {
       undefined
     )
   })
-  it('ignores the assisted rollout flag outside preview', t => {
+
+  it('selects only Desktop-enabled accounts in the assisted rollout in production', t => {
     const previousPreview = process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+    const previousChannel = __RELEASE_CHANNEL__
     delete process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+    Object.assign(globalThis, { __RELEASE_CHANNEL__: 'production' })
     t.after(() => {
+      Object.assign(globalThis, { __RELEASE_CHANNEL__: previousChannel })
       if (previousPreview === undefined) {
         delete process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
       } else {
@@ -211,7 +221,7 @@ describe('Copilot account resolution', () => {
         [assigned, optedIn],
         repository('alice')
       ),
-      undefined
+      optedIn
     )
     const assignedOptedIn = withCopilotAccess(alice, true, features)
     assert.equal(
@@ -219,7 +229,7 @@ describe('Copilot account resolution', () => {
         [optedIn, assignedOptedIn],
         repository('ALICE')
       ),
-      undefined
+      assignedOptedIn
     )
     for (const account of [
       assigned,
@@ -235,14 +245,6 @@ describe('Copilot account resolution', () => {
     assert.equal(
       getAccountForCopilot([assigned, optedIn], repository('alice')),
       assigned
-    )
-    process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = '1'
-    assert.equal(
-      getAccountForCopilotAssistedCommits(
-        [optedIn, assignedOptedIn],
-        repository('ALICE')
-      ),
-      assignedOptedIn
     )
   })
 })

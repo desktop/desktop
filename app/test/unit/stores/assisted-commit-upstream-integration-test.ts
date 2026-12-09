@@ -113,10 +113,14 @@ async function assignedAccountHarness(t: TestContext) {
 }
 
 describe('assisted runs with repository-assigned accounts', () => {
-  for (const withdrawPreview of [false, true]) {
-    it(`uses preview access and ${
-      withdrawPreview ? 'revokes' : 'retains'
-    } its prepared intent`, async t => {
+  for (const [withdrawPreview, inRollout, expectedOutcome] of [
+    [false, false, 'local-ready'],
+    [true, false, 'error'],
+    [true, true, 'local-ready'],
+  ] as const) {
+    it(`settles a prepared intent as ${expectedOutcome} with preview ${
+      withdrawPreview ? 'withdrawn' : 'retained'
+    } and rollout ${inRollout ? 'enabled' : 'disabled'}`, async t => {
       const source = await seed(t, { file: 'before\n' })
       await writeFile(join(source.path, 'file'), 'selected\n')
       const h = await createAssistedCommitRunHarness(t)
@@ -133,7 +137,7 @@ describe('assisted runs with repository-assigned accounts', () => {
         original.plan,
         original.copilotEndpoint,
         true,
-        ['desktop_copilot_assisted_commits'],
+        inRollout ? ['desktop_copilot_assisted_commits'] : [],
         original.copilotLicenseType
       )
       h.stores.accountsStore['credentials'].inheritSession(original, account)
@@ -150,9 +154,12 @@ describe('assisted runs with repository-assigned accounts', () => {
         repository,
         prepared
       )
-      assert.equal(outcome.kind, withdrawPreview ? 'error' : 'local-ready')
-      assert.equal(h.propose.mock.callCount(), withdrawPreview ? 0 : 1)
-      assert.equal(await count(repository), withdrawPreview ? 1 : 2)
+      assert.equal(outcome.kind, expectedOutcome)
+      assert.equal(
+        h.propose.mock.callCount(),
+        expectedOutcome === 'error' ? 0 : 1
+      )
+      assert.equal(await count(repository), expectedOutcome === 'error' ? 1 : 2)
     })
   }
 
