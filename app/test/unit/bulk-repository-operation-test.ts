@@ -14,6 +14,7 @@ import {
   BulkRepositoryOperationRunner,
   classifyBulkOperationError,
   DEFAULT_BULK_CONCURRENCY,
+  killProcessTree,
 } from '../../src/lib/stores/helpers/bulk-repository-operation'
 import { ErrorWithMetadata } from '../../src/lib/error-with-metadata'
 import { GitError, IGitResult } from '../../src/lib/git/core'
@@ -334,5 +335,64 @@ describe('bulk-repository-operation', () => {
       ]
     )
     assert.ok(states.length >= 2)
+  })
+
+  it('killProcessTree does not enumerate or SIGKILL children of a reused root PID during grace period', async t => {
+    if (process.platform === 'win32') {
+      t.skip('POSIX-specific PID identity check')
+      return
+    }
+
+    const signals: Array<{ pid: number; signal: NodeJS.Signals }> = []
+    let afterSigterm = false
+    let graceGetDescendantCalls = 0
+
+    await killProcessTree(1000, {
+      graceMs: 25,
+      getDescendantPids: async () => {
+        if (!afterSigterm) {
+          return [1001]
+        }
+        graceGetDescendantCalls++
+        return [2001]
+      },
+      getProcessIdentity: async targetPid => {
+        if (!afterSigterm) {
+          if (targetPid === 1000) {
+            return 'start-1000-old'
+          }
+          if (targetPid === 1001) {
+            return 'start-1001-old'
+          }
+          return null
+        }
+        // After SIGTERM, root 1000 exited and PID 1000 was reused by an unrelated process
+        if (targetPid === 1000) {
+          return 'start-1000-new'
+        }
+        if (targetPid === 2001) {
+          return 'start-2001-new'
+        }
+        // Original reparented descendant 1001 is still alive
+        if (targetPid === 1001) {
+          return 'start-1001-old'
+        }
+        return null
+      },
+      sendSignal: (targetPid, signal) => {
+        signals.push({ pid: targetPid, signal })
+        if (signal === 'SIGTERM' && targetPid === 1000) {
+          afterSigterm = true
+        }
+      },
+    })
+
+    await new Promise(resolve => setTimeout(resolve, 60))
+
+    assert.equal(graceGetDescendantCalls, 0)
+    assert.deepEqual(
+      signals.filter(s => s.signal === 'SIGKILL'),
+      [{ pid: 1001, signal: 'SIGKILL' }]
+    )
   })
 })

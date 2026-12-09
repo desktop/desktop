@@ -22,6 +22,9 @@ interface ICheckboxProps {
   /** The function to call on input click. */
   readonly onClick?: (event: React.MouseEvent<HTMLInputElement>) => void
 
+  /** The function to call on input keydown. */
+  readonly onKeyDown?: (event: React.KeyboardEvent<HTMLInputElement>) => void
+
   /** The tab index of the input element. */
   readonly tabIndex?: number
 
@@ -129,6 +132,7 @@ export class Checkbox extends React.Component<ICheckboxProps, ICheckboxState> {
           type="checkbox"
           onChange={this.onChange}
           onClick={this.props.onClick}
+          onKeyDown={this.props.onKeyDown}
           onDoubleClick={this.onDoubleClick}
           ref={this.onInputRef}
           disabled={this.props.disabled}

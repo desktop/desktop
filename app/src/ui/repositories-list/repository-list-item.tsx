@@ -84,6 +84,7 @@ export class RepositoryListItem extends React.Component<
                 }
                 onChange={this.onCheckboxChange}
                 onClick={this.onCheckboxClick}
+                onKeyDown={this.onCheckboxKeyDown}
               />
             </div>
           )}
@@ -130,6 +131,16 @@ export class RepositoryListItem extends React.Component<
   private onCheckboxClick = (event: React.MouseEvent<HTMLInputElement>) => {
     // Prevent row click handler from firing and double-toggling selection.
     event.stopPropagation()
+  }
+
+  private onCheckboxKeyDown = (
+    event: React.KeyboardEvent<HTMLInputElement>
+  ) => {
+    // Prevent Space/Enter from bubbling to the parent List row and toggling
+    // the currently selected row instead of activating this checkbox natively.
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.stopPropagation()
+    }
   }
 
   private onCheckboxChange = () => {

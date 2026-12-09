@@ -420,4 +420,50 @@ describe('RepositoriesList multi-select mode', () => {
       [repo1.id]
     )
   })
+
+  it('does not let Space on a focused checkbox toggle the selected row instead', async () => {
+    const repo1 = makeRepo(1, 'alpha')
+    const repo2 = makeRepo(2, 'beta')
+    render(
+      <RepositoriesList
+        {...makeProps([repo1, repo2], { selectedRepository: repo1 })}
+      />
+    )
+
+    await waitFor(() => assert.ok(screen.getByText('alpha')))
+    fireEvent.click(
+      screen.getByRole('button', { name: /select multiple repositories/i })
+    )
+    await waitFor(() => assert.ok(screen.getByText('0 selected')))
+
+    const alphaCheckbox = screen.getByRole('checkbox', {
+      name: 'Select alpha',
+    }) as HTMLInputElement
+    const betaCheckbox = screen.getByRole('checkbox', {
+      name: 'Select beta',
+    }) as HTMLInputElement
+
+    // Select alpha first, then move focus to beta's checkbox (as via Tab)
+    fireEvent.click(alphaCheckbox)
+    await waitFor(() => assert.ok(screen.getByText('1 selected')))
+    assert.equal(alphaCheckbox.checked, true)
+
+    betaCheckbox.focus()
+    assert.equal(document.activeElement, betaCheckbox)
+
+    // Space keydown on beta's checkbox must not be prevented or bubble to toggle alpha
+    const spaceAllowed = fireEvent.keyDown(betaCheckbox, {
+      key: ' ',
+      code: 'Space',
+    })
+    assert.equal(spaceAllowed, true)
+    assert.equal(alphaCheckbox.checked, true)
+    assert.ok(screen.getByText('1 selected'))
+
+    // Native Space activation toggles beta's checkbox while keeping alpha selected
+    fireEvent.click(betaCheckbox)
+    await waitFor(() => assert.ok(screen.getByText('2 selected')))
+    assert.equal(alphaCheckbox.checked, true)
+    assert.equal(betaCheckbox.checked, true)
+  })
 })

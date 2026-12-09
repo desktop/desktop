@@ -1237,9 +1237,12 @@ export class GitStore extends BaseStore {
       // Updating the local HEAD symref isn't critical so we don't want
       // to show an error message to the user and have them retry the
       // entire pull operation if it fails.
-      await updateRemoteHEAD(repo, remote, backgroundTask).catch(e =>
-        log.error('Failed updating remote HEAD', e)
-      )
+      await updateRemoteHEAD(
+        repo,
+        remote,
+        backgroundTask,
+        executionOptions
+      ).catch(e => log.error('Failed updating remote HEAD', e))
     }
   }
 

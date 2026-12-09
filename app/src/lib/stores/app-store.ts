@@ -3279,7 +3279,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public async _loadStatus(
     repository: Repository,
     clearPartialState: boolean = false,
-    propagateErrors: boolean = false
+    propagateErrors: boolean = false,
+    nonInteractive: boolean = false
   ): Promise<IStatusResult | null> {
     return this.assistedCommits.readers.loadStatus(
       repository,
@@ -3295,13 +3296,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
         }
         return status
       },
-      status => this.publishRepositoryStatus(repository, status)
+      status => this.publishRepositoryStatus(repository, status, nonInteractive)
     )
   }
 
   private async publishRepositoryStatus(
     repository: Repository,
-    status: IStatusResult
+    status: IStatusResult,
+    nonInteractive: boolean = false
   ): Promise<void> {
     this.repositoryStateCache.updateChangesState(repository, state => ({
       conflictState: updateConflictState(state, status, this.statsStore),
@@ -3313,7 +3315,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       status
     )
 
-    if (this.isSelectedRepository(repository)) {
+    if (!nonInteractive && this.isSelectedRepository(repository)) {
       this._triggerConflictsFlow(repository, status)
     }
 
@@ -4465,13 +4467,19 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
-  public async _refreshRepository(repository: Repository): Promise<void> {
+  public async _refreshRepository(
+    repository: Repository,
+    options?: { readonly nonInteractive?: boolean }
+  ): Promise<void> {
     return this.assistedCommits.readers.refresh(repository, () =>
-      this.refreshRepositoryCore(repository)
+      this.refreshRepositoryCore(repository, options)
     )
   }
 
-  private async refreshRepositoryCore(repository: Repository): Promise<void> {
+  private async refreshRepositoryCore(
+    repository: Repository,
+    options?: { readonly nonInteractive?: boolean }
+  ): Promise<void> {
     if (repository.missing) {
       return
     }
@@ -4489,7 +4497,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         ) {
           await this._selectRepository(recoveredWorktree)
         } else {
-          await this._refreshRepository(recoveredWorktree)
+          await this._refreshRepository(recoveredWorktree, options)
         }
 
         return
@@ -4517,7 +4525,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // if we cannot get a valid status it's a good indicator that the repository
     // is in a bad state - let's mark it as missing here and give up on the
     // further work
-    const status = await this._loadStatus(repository)
+    const status = await this._loadStatus(
+      repository,
+      false,
+      false,
+      options?.nonInteractive === true
+    )
 
     if (status === null) {
       await this._updateRepositoryMissing(repository, true)
@@ -6642,9 +6655,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
             // Updating the local HEAD symref isn't critical so we don't want
             // to show an error message to the user and have them retry the
             // entire pull operation if it fails.
-            await updateRemoteHEAD(repository, remote, false).catch(e =>
-              log.error('Failed updating remote HEAD', e)
-            )
+            await updateRemoteHEAD(repository, remote, false, {
+              nonInteractive: options?.nonInteractive,
+              signal: options?.signal,
+              processCallback: options?.processCallback,
+            }).catch(e => log.error('Failed updating remote HEAD', e))
           }
 
           const refreshStartProgress = pullWeight + fetchWeight
@@ -6675,7 +6690,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
           // any new branch will immediately report as protected
           await this.refreshBranchProtectionState(repository)
 
-          await this._refreshRepository(repository)
+          await this._refreshRepository(repository, {
+            nonInteractive: options?.nonInteractive,
+          })
         } finally {
           this.updatePushPullFetchProgress(repository, null)
         }
@@ -7638,7 +7655,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     if (needsInitialRefresh) {
       await withRepositoryGitErrorPropagationScope(() =>
-        this._refreshRepository(targetRepo)
+        this._refreshRepository(targetRepo, { nonInteractive: true })
       )
       throwIfBulkContextAborted(context)
       targetRepo = this.gitStoreCache.getRepository(targetRepo)
@@ -7702,6 +7719,18 @@ export class AppStore extends TypedBaseStore<IAppState> {
       }
     }
 
+    if (
+      this.repositoryStateCache.get(targetRepo).changesState.conflictState !==
+      null
+    ) {
+      return {
+        status: BulkRepositoryOperationStatus.Conflict,
+        reasonCode: BulkRepositoryOperationReasonCode.Conflict,
+        errorMessage:
+          'Unresolved conflicts exist. Open the repository to resolve them.',
+      }
+    }
+
     return { status: BulkRepositoryOperationStatus.Completed }
   }
 
@@ -7740,34 +7769,29 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     throwIfBulkContextAborted(context)
 
-    const needsInitialRefresh =
-      !this.gitStoreCache.has(targetRepo) ||
-      !this.repositoryStateCache.has(targetRepo) ||
-      this.repositoryStateCache.get(targetRepo).branchesState.tip.kind ===
-        TipState.Unknown
+    // Always run a non-interactive preflight refresh so retries observe
+    // external fixes to branches, upstream tracking, or conflicts rather than
+    // rejecting based on stale cached state.
+    await withRepositoryGitErrorPropagationScope(() =>
+      this._refreshRepository(targetRepo, { nonInteractive: true })
+    )
+    throwIfBulkContextAborted(context)
+    targetRepo = this.gitStoreCache.getRepository(targetRepo)
 
-    if (needsInitialRefresh) {
-      await withRepositoryGitErrorPropagationScope(() =>
-        this._refreshRepository(targetRepo)
-      )
-      throwIfBulkContextAborted(context)
-      targetRepo = this.gitStoreCache.getRepository(targetRepo)
-
-      if (targetRepo.missing) {
-        return {
-          status: BulkRepositoryOperationStatus.NeedsManualAttention,
-          reasonCode: BulkRepositoryOperationReasonCode.MissingFolder,
-          errorMessage: 'The repository folder could not be found on disk.',
-        }
+    if (targetRepo.missing) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.MissingFolder,
+        errorMessage: 'The repository folder could not be found on disk.',
       }
+    }
 
-      if (this.repositoryStateCache.get(targetRepo).isPushPullFetchInProgress) {
-        return {
-          status: BulkRepositoryOperationStatus.NeedsManualAttention,
-          reasonCode: BulkRepositoryOperationReasonCode.Busy,
-          errorMessage:
-            'Another Git operation is already in progress for this repository.',
-        }
+    if (this.repositoryStateCache.get(targetRepo).isPushPullFetchInProgress) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.Busy,
+        errorMessage:
+          'Another Git operation is already in progress for this repository.',
       }
     }
 
@@ -8060,7 +8084,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
         // any new branch will immediately report as protected
         await this.refreshBranchProtectionState(repository)
 
-        await this._refreshRepository(repository)
+        await this._refreshRepository(repository, {
+          nonInteractive: executionOptions?.nonInteractive,
+        })
       } finally {
         this.updatePushPullFetchProgress(repository, null)
 

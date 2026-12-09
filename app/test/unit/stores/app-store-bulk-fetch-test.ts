@@ -1,5 +1,7 @@
 import assert from 'node:assert'
 import * as http from 'node:http'
+import * as fs from 'node:fs/promises'
+import * as Path from 'node:path'
 import { after, before, describe, it, mock } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { exec } from 'dugite'
@@ -7,7 +9,10 @@ import type { AppStore } from '../../../src/lib/stores/app-store'
 import type { TestStatsDatabase } from '../../helpers/databases/test-stats-database'
 import type { RepositoryStateCache } from '../../../src/lib/stores/repository-state-cache'
 import { Repository } from '../../../src/models/repository'
-import { BulkRepositoryOperationStatus } from '../../../src/models/bulk-operation'
+import {
+  BulkRepositoryOperationReasonCode,
+  BulkRepositoryOperationStatus,
+} from '../../../src/models/bulk-operation'
 import { FetchType } from '../../../src/models/fetch'
 import { PopupType } from '../../../src/models/popup'
 import { setupEmptyRepository } from '../../helpers/repositories'
@@ -739,5 +744,139 @@ describe('AppStore bulk fetch', () => {
     )
     await firstRunPromise
     appStore._closePopup(PopupType.BulkRepositoryOperation)
+  })
+
+  it('kills a hanging updateRemoteHEAD (git remote set-head -a) process on Stop and releases the lock', async t => {
+    const sockets = new Set<import('node:net').Socket>()
+    let requestCount = 0
+    let setHeadStartedResolve!: () => void
+    const setHeadStarted = new Promise<void>(resolve => {
+      setHeadStartedResolve = resolve
+    })
+
+    const server = http.createServer((_req, res) => {
+      requestCount++
+      if (requestCount === 1) {
+        // First request is `git fetch`: respond with an empty valid pkt-line so fetch completes
+        res.writeHead(200, {
+          'Content-Type': 'application/x-git-upload-pack-advertisement',
+        })
+        res.end('001e# service=git-upload-pack\n00000000')
+        return
+      }
+      // Second request is `git remote set-head -a`: intentionally hang
+      setHeadStartedResolve()
+      void res
+    })
+    server.on('connection', socket => {
+      sockets.add(socket)
+      socket.on('close', () => sockets.delete(socket))
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    t.after(() => {
+      for (const s of sockets) {
+        s.destroy()
+      }
+      server.close()
+    })
+    const address = server.address()
+    assert.ok(address && typeof address !== 'string')
+
+    const repoRaw = await setupEmptyRepository(t)
+    await exec(
+      ['remote', 'add', 'origin', `http://127.0.0.1:${address.port}/hung.git`],
+      repoRaw.path
+    )
+    const repo = await repositoriesStore.addRepository(repoRaw.path, undefined)
+    await appStore._refreshRepository(repo)
+
+    const runPromise = appStore._startBulkFetch([repo])
+    await setHeadStarted
+
+    appStore._stopBulkRepositoryOperation()
+    const finalState = await runPromise
+    assert.equal(finalState.isRunning, false)
+    assert.equal(
+      finalState.items[0].status,
+      BulkRepositoryOperationStatus.Cancelled
+    )
+
+    const closeDeadline = Date.now() + 4000
+    while (
+      (sockets.size > 0 ||
+        repositoryStateCache.get(repo).isPushPullFetchInProgress) &&
+      Date.now() < closeDeadline
+    ) {
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+    assert.equal(sockets.size, 0)
+    assert.equal(
+      repositoryStateCache.get(repo).isPushPullFetchInProgress,
+      false
+    )
+    appStore._clearAndDismissBulkOperation()
+  })
+
+  it('does not open conflict resolution or popups during bulk fetch when a selected repository has an in-progress conflicted merge', async t => {
+    const barePath = await createTempDirectory(t)
+    await exec(['init', '--bare'], barePath)
+
+    const seedPath = await createTempDirectory(t)
+    await exec(['init'], seedPath)
+    await exec(['config', 'user.email', 'test@example.com'], seedPath)
+    await exec(['config', 'user.name', 'Test'], seedPath)
+    await fs.writeFile(Path.join(seedPath, 'conflict.txt'), 'base\n')
+    await exec(['add', 'conflict.txt'], seedPath)
+    await exec(['commit', '-m', 'base'], seedPath)
+    await exec(['remote', 'add', 'origin', barePath], seedPath)
+    await exec(['push', '-u', 'origin', 'HEAD'], seedPath)
+
+    const cloneParent = await createTempDirectory(t)
+    const localPath = Path.join(cloneParent, 'local')
+    await exec(['clone', barePath, localPath], cloneParent)
+    await exec(['config', 'user.email', 'test@example.com'], localPath)
+    await exec(['config', 'user.name', 'Test'], localPath)
+
+    // Create a second branch with a conflicting change and merge it to leave MERGE_HEAD + conflict
+    await exec(['checkout', '-b', 'side'], localPath)
+    await fs.writeFile(Path.join(localPath, 'conflict.txt'), 'side\n')
+    await exec(['add', 'conflict.txt'], localPath)
+    await exec(['commit', '-m', 'side'], localPath)
+    await exec(['checkout', '-'], localPath)
+    await fs.writeFile(Path.join(localPath, 'conflict.txt'), 'main\n')
+    await exec(['add', 'conflict.txt'], localPath)
+    await exec(['commit', '-m', 'main'], localPath)
+    const repo = await repositoriesStore.addRepository(localPath, undefined)
+    await appStore._selectRepository(repo)
+    await appStore._refreshRepository(repo)
+
+    // Create an external conflicted merge after initial selection/refresh settles
+    const mergeResult = await exec(['merge', 'side'], localPath)
+    assert.notEqual(mergeResult.exitCode, 0)
+
+    const triggerConflictsSpy = t.mock.method(
+      appStore as any,
+      '_triggerConflictsFlow'
+    )
+    const openPopupSpy = t.mock.method(appStore as any, '_showPopup')
+
+    const finalState = await appStore._startBulkFetch([repo])
+    assert.equal(triggerConflictsSpy.mock.callCount(), 0)
+    // Only the bulk operation popup itself (if opened) may appear, never a conflict popup
+    for (const call of openPopupSpy.mock.calls) {
+      assert.equal(
+        (call.arguments[0] as any)?.type,
+        PopupType.BulkRepositoryOperation
+      )
+    }
+    assert.equal(
+      finalState.items[0].status,
+      BulkRepositoryOperationStatus.Conflict
+    )
+    assert.equal(
+      finalState.items[0].reasonCode,
+      BulkRepositoryOperationReasonCode.Conflict
+    )
+    appStore._clearAndDismissBulkOperation()
   })
 })

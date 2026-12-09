@@ -377,11 +377,23 @@ async function getProcessIdentityPosix(pid: number): Promise<string | null> {
   }
 }
 
+export interface IKillProcessTreePosixDeps {
+  readonly getDescendantPids?: (
+    rootPid: number
+  ) => Promise<ReadonlyArray<number>>
+  readonly getProcessIdentity?: (pid: number) => Promise<string | null>
+  readonly sendSignal?: (pid: number, signal: NodeJS.Signals) => void
+  readonly graceMs?: number
+}
+
 /**
  * Terminate a spawned child process and all of its descendants (e.g.
  * `git` -> `git-remote-http` -> `git-credential-desktop`).
  */
-export async function killProcessTree(pid: number | undefined): Promise<void> {
+export async function killProcessTree(
+  pid: number | undefined,
+  deps?: IKillProcessTreePosixDeps
+): Promise<void> {
   if (pid === undefined || pid <= 0) {
     return
   }
@@ -399,42 +411,57 @@ export async function killProcessTree(pid: number | undefined): Promise<void> {
     return
   }
 
-  const descendants = await getDescendantPidsPosix(pid)
+  const getDescendantPids = deps?.getDescendantPids ?? getDescendantPidsPosix
+  const getProcessIdentity = deps?.getProcessIdentity ?? getProcessIdentityPosix
+  const sendSignal = deps?.sendSignal ?? sendSignalSafely
+  const graceMs = deps?.graceMs ?? PROCESS_KILL_GRACE_MS
+
+  const descendants = await getDescendantPids(pid)
   const targets = [...descendants, pid]
   const capturedIdentities = new Map<number, string | null>()
   await Promise.all(
     targets.map(async targetPid => {
-      capturedIdentities.set(
-        targetPid,
-        await getProcessIdentityPosix(targetPid)
-      )
+      capturedIdentities.set(targetPid, await getProcessIdentity(targetPid))
     })
   )
 
   for (const targetPid of targets) {
-    sendSignalSafely(targetPid, 'SIGTERM')
+    sendSignal(targetPid, 'SIGTERM')
   }
 
   const graceTimer = setTimeout(async () => {
-    const liveDescendants = await getDescendantPidsPosix(pid)
-    const liveSet = new Set<number>([...liveDescendants, pid])
-    for (const livePid of liveSet) {
-      if (!capturedIdentities.has(livePid)) {
-        capturedIdentities.set(livePid, await getProcessIdentityPosix(livePid))
+    const rootExpectedIdentity = capturedIdentities.get(pid) ?? null
+    let rootMatchesExpected = false
+    if (rootExpectedIdentity !== null) {
+      const currentRootIdentity = await getProcessIdentity(pid)
+      rootMatchesExpected = currentRootIdentity === rootExpectedIdentity
+    }
+
+    const liveDescendants = rootMatchesExpected
+      ? await getDescendantPids(pid)
+      : []
+    const liveSet = new Set<number>(
+      rootMatchesExpected ? [...liveDescendants, pid] : liveDescendants
+    )
+    if (rootMatchesExpected) {
+      for (const livePid of liveDescendants) {
+        if (!capturedIdentities.has(livePid)) {
+          capturedIdentities.set(livePid, await getProcessIdentity(livePid))
+        }
       }
     }
 
     for (const [targetPid, expectedIdentity] of capturedIdentities) {
       if (expectedIdentity !== null) {
-        const currentIdentity = await getProcessIdentityPosix(targetPid)
+        const currentIdentity = await getProcessIdentity(targetPid)
         if (currentIdentity === expectedIdentity) {
-          sendSignalSafely(targetPid, 'SIGKILL')
+          sendSignal(targetPid, 'SIGKILL')
         }
       } else if (liveSet.has(targetPid)) {
-        sendSignalSafely(targetPid, 'SIGKILL')
+        sendSignal(targetPid, 'SIGKILL')
       }
     }
-  }, PROCESS_KILL_GRACE_MS)
+  }, graceMs)
   if (
     typeof graceTimer === 'object' &&
     graceTimer !== null &&

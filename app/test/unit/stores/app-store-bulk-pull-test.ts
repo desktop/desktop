@@ -609,16 +609,32 @@ describe('AppStore bulk pull', () => {
     await exec(['commit', '-m', 'Hook test commit'], seedRepoPath)
     await exec(['push', 'origin', 'HEAD'], seedRepoPath)
 
+    const hookMarkerPath = Path.join(localRepo.path, '.post-merge-hook-ran')
+    const hookPath = Path.join(localRepo.path, '.git', 'hooks', 'post-merge')
+    await fs.mkdir(Path.dirname(hookPath), { recursive: true })
+    await fs.writeFile(
+      hookPath,
+      `#!/bin/sh\necho "ran" > "${hookMarkerPath}"\nexit 1\n`,
+      { mode: 0o755 }
+    )
+    await fs.chmod(hookPath, 0o755)
+
     const hookFailureSpy = t.mock.method(
       appStore['assistedCommits'].dialogs,
       'ordinaryHookFailure'
     )
 
-    await appStore._startBulkPull([localRepo])
+    const finalState = await appStore._startBulkPull([localRepo])
+    const markerContent = await fs.readFile(hookMarkerPath, 'utf8')
+    assert.equal(markerContent.trim(), 'ran')
     assert.equal(hookFailureSpy.mock.callCount(), 0)
     assert.notEqual(
       appStore.getState().currentPopup?.type,
       PopupType.HookFailed
+    )
+    assert.equal(
+      finalState.items[0].status,
+      BulkRepositoryOperationStatus.Completed
     )
     appStore._clearAndDismissBulkOperation()
   })
@@ -842,6 +858,37 @@ describe('AppStore bulk pull', () => {
       'utf8'
     )
     assert.equal(localContent, 'dirty local\n')
+    appStore._clearAndDismissBulkOperation()
+  })
+
+  it('refreshes stale cached state on Retry after fixing detached HEAD externally', async t => {
+    const { seedRepoPath, localRepo } = await createUpstreamAndClone(t)
+    const defaultBranch = (
+      await exec(['rev-parse', '--abbrev-ref', 'HEAD'], localRepo.path)
+    ).stdout.trim()
+
+    await exec(['checkout', '--detach', 'HEAD'], localRepo.path)
+
+    const firstState = await appStore._startBulkPull([localRepo])
+    assert.equal(
+      firstState.items[0].reasonCode,
+      BulkRepositoryOperationReasonCode.DetachedHead
+    )
+
+    // Fix detached HEAD externally and push a new upstream commit
+    await exec(['checkout', defaultBranch], localRepo.path)
+    await fs.writeFile(Path.join(seedRepoPath, 'README.md'), 'after fix\n')
+    await exec(['add', 'README.md'], seedRepoPath)
+    await exec(['commit', '-m', 'After detached fix'], seedRepoPath)
+    await exec(['push', 'origin', 'HEAD'], seedRepoPath)
+
+    await appStore._retryBulkRepositoryOperationItem(localRepo.id)
+    const retryState = appStore.getState().bulkOperationState
+    assert.equal(retryState?.isRunning, false)
+    assert.equal(
+      retryState?.items[0].status,
+      BulkRepositoryOperationStatus.Completed
+    )
     appStore._clearAndDismissBulkOperation()
   })
 })
