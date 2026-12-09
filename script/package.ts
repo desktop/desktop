@@ -178,13 +178,17 @@ async function packageLinux() {
   const sharedOptions = {
     src: distPath,
     dest: outputDir,
-    icon: iconSource,
+    icon: { '512x512': iconSource },
     bin: getExecutableName(),
     name: 'github-desktop-linux',
     productName,
     genericName: 'Git Client',
     categories: ['Development', 'RevisionControl'],
-    mimeType: ['x-scheme-handler/x-github-client'],
+    mimeType: [
+      'x-scheme-handler/x-github-client',
+      'x-scheme-handler/x-github-desktop-auth',
+    ],
+    StartupWMClass: 'github-desktop',
     maintainer: 'GitHub Desktop Linux <noreply@github.com>',
     description: productName,
     productDescription:
