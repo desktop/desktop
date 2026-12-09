@@ -347,12 +347,13 @@ describe('git/reword', () => {
     assert.notEqual(await getRebaseInternalState(repository), null)
   })
 
-  it('rejects rewording a shallow clone boundary commit', async t => {
+  it('rejects rewording a shallow clone boundary commit (HEAD and non-HEAD) while allowing non-boundary commits', async t => {
     const repository = await setupEmptyRepositoryDefaultMain(t)
     const first = await addCommit(repository, 'first', 'Shallow root')
-    await addCommit(repository, 'second', 'Child commit')
+    const second = await addCommit(repository, 'second', 'Child commit')
 
-    // Mark first commit as a shallow boundary in .git/shallow
+    // Mark first commit as a shallow boundary (depth-2 clone): first is rejected,
+    // while HEAD (second, non-boundary) can still be reworded safely.
     await writeFile(
       Path.join(repository.path, '.git', 'shallow'),
       `${first.sha}\n`
@@ -360,6 +361,30 @@ describe('git/reword', () => {
 
     await assert.rejects(
       reword(repository, first, null, 'Should reject\n'),
+      /shallow clone boundary/i
+    )
+
+    const headRes = await reword(
+      repository,
+      second,
+      first.sha,
+      'Child edited\n'
+    )
+    assert.equal(headRes, RebaseResult.CompletedWithoutError)
+    const newHead = await getCommit(repository, 'HEAD')
+    assert.ok(newHead)
+    assert.equal(newHead.summary, 'Child edited')
+
+    // Depth-1 clone where HEAD itself is the shallow boundary must be rejected
+    // because `git commit --amend` drops the grafted parent and turns HEAD into
+    // an orphan root commit.
+    await writeFile(
+      Path.join(repository.path, '.git', 'shallow'),
+      `${newHead.sha}\n`
+    )
+
+    await assert.rejects(
+      reword(repository, newHead, null, 'Should reject depth-1 HEAD\n'),
       /shallow clone boundary/i
     )
   })
