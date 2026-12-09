@@ -50,6 +50,15 @@ declare const __RELEASE_CHANNEL__:
 /** The URL for Squirrel's updates. */
 declare const __UPDATES_URL__: string
 
+/** The URL for fetching release notes changelog metadata. */
+declare const __CHANGELOG_URL__: string
+
+/** The URL for fatal exception reports. */
+declare const __ERROR_REPORTING_ENDPOINT__: string | undefined
+
+/** The URL for non-fatal exception reports. */
+declare const __NON_FATAL_ERROR_REPORTING_ENDPOINT__: string | undefined
+
 /**
  * The currently executing process kind, this is specific to desktop
  * and identifies the processes that we have.
@@ -140,7 +149,7 @@ declare namespace NodeJS {
       error: Error,
       context?: { [key: string]: string }
     ): this
-    removeListener(event: 'exit', listener: Function): this
+    removeListener(event: 'exit', listener: (code: number) => void): this
   }
 }
 

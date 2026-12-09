@@ -35,7 +35,11 @@ export const separator: Electron.MenuItemConstructorOptions = {
   type: 'separator',
 }
 
-export function buildDefaultMenu({
+export function buildDefaultMenu(params: MenuLabelsEvent): Electron.Menu {
+  return Menu.buildFromTemplate(buildDefaultMenuTemplate(params))
+}
+
+export function buildDefaultMenuTemplate({
   selectedExternalEditor,
   selectedShell,
   askForConfirmationOnForcePush,
@@ -46,7 +50,7 @@ export function buildDefaultMenu({
   isStashedChangesVisible = false,
   askForConfirmationWhenStashingAllChanges = true,
   isChangesFilterVisible = true,
-}: MenuLabelsEvent): Electron.Menu {
+}: MenuLabelsEvent): Electron.MenuItemConstructorOptions[] {
   contributionTargetDefaultBranch = truncateWithEllipsis(
     contributionTargetDefaultBranch,
     25
@@ -197,6 +201,12 @@ export function buildDefaultMenu({
         id: 'show-branches-list',
         accelerator: 'CmdOrCtrl+B',
         click: emit('show-branches'),
+      },
+      {
+        label: __DARWIN__ ? 'Show Worktrees List' : 'Wor&ktrees list',
+        id: 'show-worktrees-list',
+        accelerator: 'CmdOrCtrl+Alt+W',
+        click: emit('show-worktrees'),
       },
       separator,
       {
@@ -361,6 +371,14 @@ export function buildDefaultMenu({
         click: emit('open-external-editor'),
       },
       {
+        label: __DARWIN__
+          ? 'Open in GitHub Copilot'
+          : 'Open in GitHub &Copilot',
+        id: 'open-in-copilot-app',
+        accelerator: 'CmdOrCtrl+Shift+J',
+        click: emit('open-in-copilot-app'),
+      },
+      {
         label: __DARWIN__ ? 'Open With…' : 'Open &with…',
         id: 'open-with-external-editor',
         accelerator: 'CmdOrCtrl+Shift+Alt+A',
@@ -374,6 +392,13 @@ export function buildDefaultMenu({
           : 'Create &issue on GitHub',
         accelerator: 'CmdOrCtrl+I',
         click: emit('create-issue-in-repository-on-github'),
+      },
+      separator,
+      {
+        id: 'create-worktree',
+        label: __DARWIN__ ? 'New Worktree…' : 'New work&tree…',
+        click: emit('create-worktree'),
+        accelerator: 'CmdOrCtrl+Shift+W',
       },
       separator,
       {
@@ -591,7 +616,7 @@ export function buildDefaultMenu({
 
   ensureItemIds(template)
 
-  return Menu.buildFromTemplate(template)
+  return template
 }
 
 function getPushLabel(
@@ -639,6 +664,9 @@ export function emit(name: MenuEvent): ClickHandler {
         ? focusedWindow
         : BrowserWindow.getAllWindows()[0]
     if (window !== undefined) {
+      if (!window.isVisible()) {
+        window.show()
+      }
       ipcWebContents.send(window.webContents, 'menu-event', name)
     }
   }

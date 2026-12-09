@@ -1,6 +1,6 @@
 import * as React from 'react'
 
-import { Branch, BranchType } from '../../models/branch'
+import { Branch } from '../../models/branch'
 
 import { assertNever } from '../../lib/fatal-error'
 
@@ -131,6 +131,9 @@ interface IBranchListProps {
 
   /** Optional: Callback for if delete context menu should exist */
   readonly onDeleteBranch?: (branchName: string) => void
+
+  /** Optional: Callback to checkout a branch in a new worktree */
+  readonly onCheckoutInNewWorktree?: (branch: Branch) => void
 }
 
 interface IBranchListState {
@@ -283,20 +286,24 @@ export class BranchList extends React.Component<
   ) => {
     event.preventDefault()
 
-    const { onRenameBranch, onDeleteBranch } = this.props
+    const { onRenameBranch, onDeleteBranch, onCheckoutInNewWorktree } =
+      this.props
 
-    if (onRenameBranch === undefined && onDeleteBranch === undefined) {
+    if (
+      onRenameBranch === undefined &&
+      onDeleteBranch === undefined &&
+      onCheckoutInNewWorktree === undefined
+    ) {
       return
     }
 
-    const { type, name } = item.branch
-    const isLocal = type === BranchType.Local
+    const { branch } = item
 
     const items = generateBranchContextMenuItems({
-      name,
-      isLocal,
+      branch,
       onRenameBranch,
       onDeleteBranch,
+      onCheckoutInNewWorktree,
     })
 
     showContextualMenu(items)
@@ -322,12 +329,7 @@ export class BranchList extends React.Component<
     const { tip, name } = item.branch
     const authorDate = this.state.commitAuthorDates.get(tip.sha)
 
-    const absoluteDate = authorDate
-      ? formatDate(authorDate, {
-          dateStyle: 'full',
-          timeStyle: 'short',
-        })
-      : null
+    const absoluteDate = authorDate ? formatDate(authorDate) : null
 
     return (
       <div className="branches-list-item-tooltip list-item-tooltip">

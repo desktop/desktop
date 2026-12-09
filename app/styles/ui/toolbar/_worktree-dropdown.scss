@@ -1,0 +1,13 @@
+.worktree-button {
+  max-width: none;
+  width: 100%;
+
+  .toolbar-dropdown-button {
+    max-width: 100%;
+  }
+
+  .title,
+  .description {
+    @include ellipsis;
+  }
+}

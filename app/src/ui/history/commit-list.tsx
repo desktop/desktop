@@ -10,7 +10,7 @@ import classNames from 'classnames'
 import memoizeOne from 'memoize-one'
 import { IMenuItem, showContextualMenu } from '../../lib/menu-item'
 import { getDotComAPIEndpoint } from '../../lib/api'
-import { clipboard } from 'electron'
+import { writeClipboardText } from '../main-process-proxy'
 import { RowIndexPath } from '../lib/list/list-row-index-path'
 import { assertNever } from '../../lib/fatal-error'
 import { CommitDragElement } from '../drag-elements/commit-drag-element'
@@ -160,6 +160,9 @@ interface ICommitListProps {
    * conflicts resolution step allows interaction with history) */
   readonly isMultiCommitOperationInProgress?: boolean
 
+  /** Whether assisted execution or retained recovery locks this repository. */
+  readonly isAssistedCommitRepositoryLocked?: boolean
+
   /** Callback to render commit drag element */
   readonly onRenderCommitDragElement?: (
     commit: Commit,
@@ -179,6 +182,8 @@ interface ICommitListProps {
   readonly shasToHighlight?: ReadonlyArray<string>
 
   readonly accounts: ReadonlyArray<Account>
+
+  readonly preferAbsoluteDates: boolean
 
   /** This will make the list semantics friendly to screen reader users in browse mode. */
   readonly isInformationalView?: boolean
@@ -300,6 +305,7 @@ export class CommitList extends React.Component<
         emoji={this.props.emoji}
         isDraggable={
           this.props.isMultiCommitOperationInProgress === false &&
+          this.props.isAssistedCommitRepositoryLocked !== true &&
           !this.inKeyboardReorderMode
         }
         onSquash={this.onSquash}
@@ -308,6 +314,7 @@ export class CommitList extends React.Component<
         onRemoveDragElement={this.props.onRemoveCommitDragElement}
         disableSquashing={this.props.disableSquashing}
         accounts={this.props.accounts}
+        preferAbsoluteDates={this.props.preferAbsoluteDates}
       />
     )
   }
@@ -502,10 +509,7 @@ export class CommitList extends React.Component<
       author: { date },
     } = commit
 
-    const absoluteDate = formatDate(date, {
-      dateStyle: 'full',
-      timeStyle: 'short',
-    })
+    const absoluteDate = formatDate(date)
 
     const authorList = avatarUsers.map((user, i) => {
       return (
@@ -560,6 +564,7 @@ export class CommitList extends React.Component<
       emptyListMessage,
       reorderingEnabled,
       isMultiCommitOperationInProgress,
+      isAssistedCommitRepositoryLocked,
     } = this.props
     if (commitSHAs.length === 0) {
       return (
@@ -604,7 +609,8 @@ export class CommitList extends React.Component<
           keyboardInsertionElementRenderer={this.renderKeyboardInsertionElement}
           insertionDragType={
             reorderingEnabled === true &&
-            isMultiCommitOperationInProgress === false
+            isMultiCommitOperationInProgress === false &&
+            isAssistedCommitRepositoryLocked !== true
               ? DragType.Commit
               : undefined
           }
@@ -614,6 +620,8 @@ export class CommitList extends React.Component<
             commitLookupHash: this.commitsHash(this.getVisibleCommits()),
             tagsToPush: this.props.tagsToPush,
             shasToHighlight: this.props.shasToHighlight,
+            preferAbsoluteDates: this.props.preferAbsoluteDates,
+            isAssistedCommitRepositoryLocked,
           }}
           setScrollTop={this.props.compareListScrollTop}
           rowCustomClassNameMap={this.getRowCustomClassMap()}
@@ -843,11 +851,11 @@ export class CommitList extends React.Component<
       { type: 'separator' },
       {
         label: 'Copy SHA',
-        action: () => clipboard.writeText(commit.sha),
+        action: () => writeClipboardText(commit.sha),
       },
       {
         label: __DARWIN__ ? darwinTagsLabel : windowTagsLabel,
-        action: () => clipboard.writeText(commit.tags.join(' ')),
+        action: () => writeClipboardText(commit.tags.join(' ')),
         enabled: commit.tags.length > 0,
       },
       {
@@ -863,14 +871,17 @@ export class CommitList extends React.Component<
   private canCherryPick(): boolean {
     const { onCherryPick, isMultiCommitOperationInProgress } = this.props
     return (
-      onCherryPick !== undefined && isMultiCommitOperationInProgress === false
+      onCherryPick !== undefined &&
+      isMultiCommitOperationInProgress === false &&
+      this.props.isAssistedCommitRepositoryLocked !== true
     )
   }
 
   private canReorder = () =>
     this.props.onKeyboardReorder !== undefined &&
     this.props.disableReordering === false &&
-    this.props.isMultiCommitOperationInProgress === false
+    this.props.isMultiCommitOperationInProgress === false &&
+    this.props.isAssistedCommitRepositoryLocked !== true
 
   private canSquash(): boolean {
     const { onSquash, disableSquashing, isMultiCommitOperationInProgress } =
@@ -878,7 +889,8 @@ export class CommitList extends React.Component<
     return (
       onSquash !== undefined &&
       disableSquashing === false &&
-      isMultiCommitOperationInProgress === false
+      isMultiCommitOperationInProgress === false &&
+      this.props.isAssistedCommitRepositoryLocked !== true
     )
   }
 

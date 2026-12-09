@@ -22,17 +22,22 @@
 @import 'ui/toolbar/button';
 @import 'ui/toolbar/dropdown';
 @import 'ui/toolbar/push-pull-button';
+@import 'ui/toolbar/worktree-dropdown';
 @import 'ui/tab-bar';
 @import 'ui/panel';
 @import 'ui/popup';
 @import 'ui/progress';
 @import 'ui/branches';
+@import 'ui/worktrees';
 @import 'ui/emoji';
 @import 'ui/ui-view';
 @import 'ui/autocompletion';
 @import 'ui/welcome';
 @import 'ui/foldout';
 @import 'ui/preferences';
+@import 'ui/copilot-preferences';
+@import 'ui/test-token-expiration';
+@import 'ui/copilot-animation';
 @import 'ui/path-text';
 @import 'ui/path-label';
 @import 'ui/configure-git-user';
@@ -48,6 +53,7 @@
 @import 'ui/checkbox';
 @import 'ui/errors';
 @import 'ui/dialog';
+@import 'ui/enterprise-server-confirmation';
 @import 'ui/banners';
 @import 'ui/add-repository';
 @import 'ui/discard-changes';
@@ -104,6 +110,7 @@
 @import 'ui/_git-email-not-found-warning';
 @import 'ui/_branch-select';
 @import 'ui/_popover-dropdown';
+@import 'ui/copilot-model-picker';
 @import 'ui/_pull-request-files-changed';
 @import 'ui/_pull-request-merge-status';
 @import 'ui/_open-pull-request-header';
@@ -111,3 +118,4 @@
 @import 'ui/repository-rules/_repo-rules-failure-list';
 @import 'ui/account-picker';
 @import 'ui/call-to-action-bubble';
+@import 'ui/copilot-conflict-resolution';

@@ -12,7 +12,7 @@ import { git } from '../../git'
 import { IRemote } from '../../../models/remote'
 import { getDefaultBranch } from '../../helpers/default-branch'
 import { envForRemoteOperation } from '../../git/environment'
-import { pathExists } from '../../../ui/lib/path-exists'
+import { pathExists } from '../../path-exists'
 
 const nl = __WIN32__ ? '\r\n' : '\n'
 const InitialReadmeContents =
@@ -71,6 +71,9 @@ async function pushRepo(
   const pushOpts = await executionOptionsWithProgress(
     {
       env: await envForRemoteOperation(remote.url),
+      // The tutorial repository isn't added to Desktop until after it's been
+      // pushed, so its account can't be resolved from its path yet.
+      fallbackAccount: { endpoint: account.endpoint, login: account.login },
     },
     new PushProgressParser(),
     progress => {

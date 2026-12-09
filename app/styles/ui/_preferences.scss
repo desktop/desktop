@@ -14,11 +14,119 @@
       margin-bottom: var(--spacing);
     }
 
-    .git-hooks-support-description,
-    .git-hooks-env-description,
-    .git-hooks-cache-description {
-      margin-top: var(--spacing);
+    .commit-identity-mode {
+      margin-bottom: var(--spacing);
+    }
+
+    .managed-identity-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      border: var(--base-border);
+      border-radius: var(--border-radius);
+    }
+
+    .managed-identity {
+      margin: 0;
+      padding: var(--spacing) var(--spacing);
+
+      &:not(:last-child) {
+        border-bottom: var(--base-border);
+      }
+
+      &.expanded {
+        background: var(--box-alt-background-color);
+      }
+    }
+
+    .managed-identity-summary {
+      display: flex;
+      align-items: center;
+      gap: var(--spacing);
+
+      .button-component {
+        flex-shrink: 0;
+        min-width: 56px;
+      }
+    }
+
+    .managed-identity-details {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .managed-identity-primary,
+    .managed-identity-account {
+      display: flex;
+      align-items: baseline;
+      gap: var(--spacing-half);
+      min-width: 0;
+      white-space: nowrap;
+
+      > span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    }
+
+    .managed-identity-name {
+      flex-shrink: 0;
+      max-width: 50%;
+      font-weight: var(--font-weight-semibold);
+    }
+
+    .managed-identity-email {
+      color: var(--text-secondary-color);
+    }
+
+    .managed-identity-name.missing,
+    .managed-identity-email.missing {
+      font-style: italic;
+      font-weight: normal;
+      color: var(--text-secondary-color);
+    }
+
+    .managed-identity-account {
+      margin-top: var(--spacing-third);
       font-size: var(--font-size-sm);
+      color: var(--text-secondary-color);
+
+      > span {
+        flex-shrink: 0;
+      }
+
+      > span:not(:first-child)::before {
+        content: '·';
+        margin-right: var(--spacing-half);
+      }
+    }
+
+    .managed-identity-attention {
+      display: flex;
+      align-items: center;
+      gap: var(--spacing-half);
+      margin-top: var(--spacing-third);
+      font-size: var(--font-size-sm);
+      color: var(--input-error-text-color);
+
+      .octicon {
+        fill: var(--input-error-text-color);
+      }
+    }
+
+    .managed-identity-editor {
+      margin-top: var(--spacing);
+    }
+
+    .managed-identity-field:not(:last-child) {
+      margin-bottom: var(--spacing);
+    }
+
+    .managed-identity-field .input-description {
+      margin-top: var(--spacing-third);
+    }
+
+    .managed-identity-field .input-description-caption {
       color: var(--text-secondary-color);
     }
   }
@@ -28,6 +136,9 @@
     .tab-container {
       border-left: var(--base-border);
       flex: 1;
+      // Without this, a tab whose content has long unbroken text can
+      // grow past the dialog's max-width and break out the right edge.
+      min-width: 0;
     }
 
     fieldset {
@@ -47,10 +158,6 @@
         margin-bottom: var(--spacing-half);
       }
 
-      .git-settings-description {
-        margin-top: var(--spacing);
-      }
-
       .setting-hint-warning {
         margin-top: var(--spacing);
       }
@@ -67,57 +174,106 @@
     }
   }
 
+  .formatting-section {
+    margin-top: var(--spacing);
+
+    .prefer-absolute-dates {
+      margin-top: var(--spacing);
+      margin-bottom: var(--spacing);
+    }
+  }
+
+  .always-show-worktree-list {
+    margin-top: var(--spacing);
+  }
+
   .accounts-tab {
-    .account-info {
-      .user-info-container {
-        display: flex;
+    .accounts-header {
+      display: flex;
+      align-items: flex-start;
+      gap: var(--spacing);
+      margin-bottom: var(--spacing);
+
+      .accounts-header-text {
         flex-grow: 1;
-        gap: var(--spacing);
+        min-width: 0;
+      }
+
+      h2 {
+        margin: 0;
+      }
+
+      .accounts-description {
+        margin: var(--spacing-half) 0 0;
+        color: var(--text-secondary-color);
+      }
+
+      .add-account-button {
+        flex-shrink: 0;
+      }
+    }
+
+    .accounts-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      border: var(--base-border);
+      border-radius: var(--border-radius);
+    }
+
+    .accounts-empty {
+      padding: var(--spacing-double) var(--spacing);
+      text-align: center;
+      color: var(--text-secondary-color);
+    }
+
+    .account-info {
+      display: flex;
+      align-items: center;
+      gap: var(--spacing);
+      margin: 0;
+      padding: var(--spacing);
+
+      &:not(:last-child) {
+        border-bottom: var(--base-border);
       }
 
       .avatar {
         // 32px for the image + 2 on each side for the base border.
         width: 34px;
         height: 34px;
+        flex-shrink: 0;
+      }
 
-        align-self: center;
+      .account-actions-button {
+        flex-shrink: 0;
+        border-color: transparent;
+        background-color: transparent;
+        color: var(--text-color);
+
+        &:not([aria-disabled='true']):hover {
+          border-color: transparent;
+          background-color: var(--box-selected-background-color);
+        }
       }
 
       .user-info {
         flex-grow: 1;
-        align-self: flex-start;
+        min-width: 0;
 
-        .account-title,
         .name {
           font-weight: var(--font-weight-semibold);
-          // Tighten it up a little so that the real name and
-          // username lines up with the avatar.
-          margin-top: -2px;
-          margin-bottom: -2px;
-        }
-      }
-    }
-
-    @media (max-width: 600px) {
-      .account-info {
-        flex-direction: column;
-
-        .user-info-container {
-          margin-bottom: var(--spacing);
         }
 
-        .button-component {
-          align-self: normal;
+        .login {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
         }
-      }
-    }
 
-    .call-to-action {
-      display: block;
-
-      .button-component {
-        margin-top: var(--spacing);
-        margin-left: 0;
+        .host {
+          color: var(--text-secondary-color);
+        }
       }
     }
   }
@@ -142,23 +298,24 @@
     }
   }
 
-  .git-settings-description {
-    margin-top: var(--spacing-double);
+  .settings-description {
+    margin-top: var(--spacing);
     font-size: var(--font-size-sm);
     color: var(--text-secondary-color);
   }
 
+  .example-link {
+    cursor: default !important;
+  }
+
   .theme-selector {
     display: flex;
-    flex-wrap: wrap;
     margin: 0 calc(var(--spacing-half) * -1);
 
     .radio-button-component {
       display: block;
-      flex-shrink: 0;
       padding: var(--spacing-half);
       position: relative;
-      width: 50%;
       margin: 0;
 
       label {
