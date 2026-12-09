@@ -210,7 +210,7 @@ export class CommitMentionLinkFilter implements INodeFilter {
     }
 
     const shas = range.split('...')
-    if (shas.length > 2) {
+    if (shas.length !== 2 || shas[0].length === 0 || shas[1].length === 0) {
       return null
     }
 

@@ -56,7 +56,7 @@ function assertNext(current: IPageInfo, expected: IPageInfo) {
 
 describe('API', () => {
   describe('createRepository', () => {
-    it('sends the selected hash algorithm for personal and organization repositories', async t => {
+    it('sends SHA-256 only for supported hosts', async t => {
       const api = new API('https://api.github.com', 'token')
       const request = t.mock.fn(
         async (
@@ -83,13 +83,15 @@ describe('API', () => {
         'sha256'
       )
       await api.createRepository(null, 'default', '', true)
+      const ghesApi = new API('https://ghe.example.com/api/v3', 'token')
+      Reflect.set(ghesApi, 'request', request)
+      await ghesApi.createRepository(null, 'enterprise', '', true, 'sha256')
 
       assert.strictEqual(request.mock.calls[0].arguments[2], 'user/repos')
       assert.deepStrictEqual(request.mock.calls[0].arguments[3].body, {
         name: 'personal',
         description: '',
         private: true,
-        hash_algorithm: 'sha1',
       })
       assert.strictEqual(
         request.mock.calls[1].arguments[2],
@@ -103,6 +105,11 @@ describe('API', () => {
       })
       assert.deepStrictEqual(request.mock.calls[2].arguments[3].body, {
         name: 'default',
+        description: '',
+        private: true,
+      })
+      assert.deepStrictEqual(request.mock.calls[3].arguments[3].body, {
+        name: 'enterprise',
         description: '',
         private: true,
       })

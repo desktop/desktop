@@ -1155,9 +1155,9 @@ export class API {
           name,
           description,
           private: private_,
-          ...(objectFormat === undefined
+          ...(objectFormat !== 'sha256' || isGHES(this.endpoint)
             ? {}
-            : { hash_algorithm: objectFormat }),
+            : { hash_algorithm: 'sha256' }),
         },
       })
 

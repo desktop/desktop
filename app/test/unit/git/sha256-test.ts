@@ -3,6 +3,9 @@ import { describe, it, TestContext } from 'node:test'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { exec } from 'dugite'
+import { clone } from '../../../src/lib/git/clone'
+import { push } from '../../../src/lib/git/push'
+import type { IRemote } from '../../../src/models/remote'
 
 import {
   getBranchCheckouts,
@@ -27,6 +30,41 @@ async function setupSHA256Repository(t: TestContext): Promise<Repository> {
 }
 
 describe('SHA-256 Git repositories', () => {
+  it('clones and pushes SHA-256 repositories created outside Desktop', async t => {
+    const externalPath = await createTempDirectory(t)
+    const remotePath = await createTempDirectory(t)
+    const externalRepository = new Repository(externalPath, -1, null, false)
+    const remote: IRemote = { name: 'origin', url: remotePath }
+
+    await exec(
+      ['init', '--object-format=sha256', '--initial-branch=main'],
+      externalPath
+    )
+    await exec(['init', '--bare', '--object-format=sha256'], remotePath)
+    await exec(['symbolic-ref', 'HEAD', 'refs/heads/main'], remotePath)
+    await makeCommit(externalRepository, {
+      entries: [{ path: 'README.md', contents: 'created outside Desktop\n' }],
+      commitMessage: 'Create external SHA-256 repository',
+    })
+    await exec(['remote', 'add', remote.name, remotePath], externalPath)
+    await push(externalRepository, remote, 'main', null, null)
+
+    const clonedPath = await createTempDirectory(t)
+    await clone(remotePath, clonedPath, { defaultBranch: 'main' })
+    const clonedRepository = new Repository(clonedPath, -2, null, false)
+    const format = await getRepositoryObjectFormat(clonedPath)
+    const status = await getStatus(clonedRepository)
+
+    assert.strictEqual(format, 'sha256')
+    assert.strictEqual(status?.currentTip?.length, 64)
+    assert.strictEqual(
+      await exec(['show', 'HEAD:README.md'], clonedPath).then(result =>
+        result.stdout.trim()
+      ),
+      'created outside Desktop'
+    )
+  })
+
   it('reads staged changes before the first commit', async t => {
     const repository = await setupSHA256Repository(t)
     await writeFile(join(repository.path, 'file.txt'), 'hello\n')

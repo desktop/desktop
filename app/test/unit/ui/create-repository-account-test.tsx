@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { before, describe, it, mock, TestContext } from 'node:test'
+import { after, before, describe, it, mock, TestContext } from 'node:test'
 import { join } from 'node:path'
 import * as React from 'react'
 import { exec } from 'dugite'
@@ -12,6 +12,7 @@ import * as Licenses from '../../../src/ui/add-repository/licenses'
 import type { Dispatcher } from '../../../src/ui/dispatcher'
 import { pathExists } from '../../../src/lib/path-exists'
 import type { GitObjectFormat } from '../../../src/lib/git/rev-parse'
+import { getRepositoryObjectFormat } from '../../../src/lib/git'
 import { createTempDirectory } from '../../helpers/temp'
 import { fireEvent, render, screen, waitFor } from '../../helpers/ui/render'
 
@@ -36,12 +37,24 @@ const carol = new Account(
 
 let creation: typeof import('../../../src/ui/add-repository/create-repository')
 let configuredObjectFormat: GitObjectFormat = 'sha1'
+let initializedObjectFormat: GitObjectFormat | undefined
+let objectFormatDetection: () => Promise<GitObjectFormat> = async () =>
+  configuredObjectFormat
+const originalPreviewFeatures = process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
 
 before(async () => {
+  process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = '1'
   mock.module('../../../src/lib/git/init.ts', {
     namedExports: {
       ...GitInitialization,
-      getDefaultObjectFormat: async () => configuredObjectFormat,
+      getDefaultObjectFormat: () => objectFormatDetection(),
+      initGitRepository: async (
+        path: string,
+        objectFormat?: GitObjectFormat
+      ) => {
+        initializedObjectFormat = objectFormat
+        await GitInitialization.initGitRepository(path, objectFormat)
+      },
     },
   })
   mock.module('../../../src/ui/add-repository/gitignores.ts', {
@@ -51,6 +64,14 @@ before(async () => {
     namedExports: { ...Licenses, getLicenses: async () => [] },
   })
   creation = await import('../../../src/ui/add-repository/create-repository')
+})
+
+after(() => {
+  if (originalPreviewFeatures === undefined) {
+    delete process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+  } else {
+    process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = originalPreviewFeatures
+  }
 })
 
 /** Reports a fixed size so the virtualized account list renders its rows. */
@@ -268,11 +289,13 @@ describe('Create Repository account picker', () => {
       select.selectedOptions[0].textContent,
       'SHA-1 (Git default)'
     )
-    assert.ok(
-      screen.getByRole('link', {
-        name: 'Learn about repository hash algorithms and why the choice cannot be changed after creation.',
-        hidden: true,
-      })
+    const hashAlgorithmLink = screen.getByRole('link', {
+      name: 'Hash algorithms',
+      hidden: true,
+    })
+    assert.strictEqual(
+      hashAlgorithmLink.closest('#hash-algorithm-caption')?.textContent,
+      'Hash algorithms cannot be changed after creation.'
     )
     assert.strictEqual(
       screen.queryByRole('link', { name: /learn more/i, hidden: true }),
@@ -326,6 +349,45 @@ describe('Create Repository account picker', () => {
     assert.strictEqual(
       view.container.querySelector('#sha256-repository-warning'),
       null
+    )
+  })
+
+  it('creates with Git’s own default if hash detection fails', async t => {
+    const expectedDefaultObjectFormat =
+      await GitInitialization.getDefaultObjectFormat()
+    objectFormatDetection = async () => {
+      throw new Error('detection failed')
+    }
+    t.after(() => {
+      objectFormatDetection = async () => configuredObjectFormat
+    })
+    const h = await renderCreateRepository(t, [])
+    const select = screen.getByRole<HTMLSelectElement>('combobox', {
+      name: 'Hash algorithm',
+      hidden: true,
+    })
+    assert.strictEqual(select.value, 'git-default')
+    assert.strictEqual(
+      select.selectedOptions[0].textContent,
+      'Git default (not detected)'
+    )
+
+    await h.create()
+
+    assert.strictEqual(initializedObjectFormat, undefined)
+    assert.strictEqual(
+      await getRepositoryObjectFormat(h.added.path),
+      expectedDefaultObjectFormat
+    )
+    assert.strictEqual(
+      h.postError.mock.callCount(),
+      0,
+      h.postError.mock.calls
+        .map(call => {
+          const error = call.arguments[0]
+          return error instanceof Error ? error.message : String(error)
+        })
+        .join('; ')
     )
   })
 })

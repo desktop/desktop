@@ -51,6 +51,11 @@ export function enableReadmeOverwriteWarning(): boolean {
   return enableBetaFeatures()
 }
 
+/** Should users be able to choose SHA-256 when creating a repository? */
+export function enableSHA256RepositoryCreation(): boolean {
+  return enableBetaFeatures()
+}
+
 /** Should the app detect Windows Subsystem for Linux as a valid shell? */
 export function enableWSLDetection(): boolean {
   return enableBetaFeatures()
