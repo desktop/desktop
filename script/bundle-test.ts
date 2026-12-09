@@ -76,31 +76,20 @@ it('reloads stylesheets in watched development HTML only', async t => {
 
   await writeHTML(root, true)
   const html = await readFile(join(root, 'index.html'), 'utf8')
-  const script = parser
-    .parseFromString(html, 'text/html')
-    .querySelector(inlineScriptSelector)?.textContent
+  const document = parser.parseFromString(html, 'text/html')
+  const script = document.querySelector(inlineScriptSelector)?.textContent
   assert.ok(script)
 
   let onChange: (() => void) | undefined
   let watchedFile: string | undefined
-  let removed = false
-  let inserted: { href: string; onload?: () => void } | undefined
-  const current = {
-    cloneNode: () => ({ href: '' }),
-    after: (next: { href: string; onload?: () => void }) => {
-      inserted = next
-    },
-    remove: () => {
-      removed = true
-    },
-  }
+  let version = 0
   runInNewContext(script, {
     URL,
     location: { href: pathToFileURL(join(root, 'index.html')).href },
-    document: { querySelector: () => current },
+    document,
     clearTimeout,
     setTimeout: (callback: () => void) => callback(),
-    Date: { now: () => 123 },
+    Date: { now: () => ++version },
     require: (name: string) =>
       name === 'url'
         ? { fileURLToPath }
@@ -114,11 +103,31 @@ it('reloads stylesheets in watched development HTML only', async t => {
 
   assert.equal(watchedFile, join(root, 'renderer.css'))
   assert.ok(onChange)
+  const stylesheets = () =>
+    [...document.querySelectorAll('link[data-desktop-stylesheet]')].map(link =>
+      link.getAttribute('href')
+    )
+  const getReplacement = (version: number) => {
+    const link = document.querySelector(`link[href="renderer.css?${version}"]`)
+    assert.ok(link)
+    return link
+  }
+
   onChange()
-  assert.equal(inserted?.href, 'renderer.css?123')
-  assert.equal(removed, false)
-  inserted?.onload?.()
-  assert.equal(removed, true)
+  const first = getReplacement(1)
+  onChange()
+  const second = getReplacement(2)
+  first.dispatchEvent(new window.Event('load'))
+  assert.deepEqual(stylesheets(), ['renderer.css', 'renderer.css?2'])
+  second.dispatchEvent(new window.Event('load'))
+  assert.deepEqual(stylesheets(), ['renderer.css?2'])
+
+  onChange()
+  getReplacement(3).dispatchEvent(new window.Event('error'))
+  assert.deepEqual(stylesheets(), ['renderer.css?2'])
+  onChange()
+  getReplacement(4).dispatchEvent(new window.Event('load'))
+  assert.deepEqual(stylesheets(), ['renderer.css?4'])
 })
 
 it('scopes unminified renderer variables away from read-only window properties', async () => {

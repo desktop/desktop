@@ -209,14 +209,28 @@ function getStylesheetReloadScript(entry: string) {
   return `<script>
 (() => {
   const file = require('url').fileURLToPath(new URL('${entry}.css', location.href))
+  let current = document.querySelector('link[data-desktop-stylesheet]')
+  let pending
   let timer
   require('fs').watch(file, () => {
     clearTimeout(timer)
     timer = setTimeout(() => {
-      const current = document.querySelector('link[data-desktop-stylesheet]')
+      pending?.remove()
       const next = current.cloneNode()
+      pending = next
       next.href = '${entry}.css?' + Date.now()
-      next.onload = () => current.remove()
+      next.onload = () => {
+        if (pending !== next) return
+        current.remove()
+        current = next
+        pending = undefined
+      }
+      next.onerror = () => {
+        if (pending !== next) return
+        console.error('Could not reload stylesheet:', next.href)
+        next.remove()
+        pending = undefined
+      }
       current.after(next)
     }, 50)
   })
