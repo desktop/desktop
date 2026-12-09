@@ -1,5 +1,8 @@
 {
   "releases": {
+    "3.7.3-beta2": [
+      "[Improved] Allow Copilot assisted commits to split a single diff hunk across multiple commits when it contains unrelated changes, instead of forcing them into one commit - #23293"
+    ],
     "3.7.3-beta1": [
       "[Fixed] Copilot assisted commit mode now appears immediately after startup account refresh without requiring user interaction - #23286",
       "[Fixed] Copilot assisted commits no longer deadlock during recovery when external Git processes transiently lock `index.lock` or refresh index stat-cache metadata - #23280",
