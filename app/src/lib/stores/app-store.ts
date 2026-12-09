@@ -873,6 +873,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private retryingRepositoryIds = new Set<number>()
   private activeRetryAbortController: AbortController | null = null
   private activeRetryCleanupPromise: Promise<void> | null = null
+  private readonly pendingBulkCleanupPromises = new Set<Promise<void>>()
   private preserveBulkOperationStateOnDismiss = false
 
   public constructor(
@@ -3280,16 +3281,30 @@ export class AppStore extends TypedBaseStore<IAppState> {
     repository: Repository,
     clearPartialState: boolean = false,
     propagateErrors: boolean = false,
-    nonInteractive: boolean = false
+    optionsOrNonInteractive:
+      | boolean
+      | {
+          readonly nonInteractive?: boolean
+          readonly signal?: AbortSignal
+          readonly processCallback?: (process: ChildProcess) => void
+        } = false
   ): Promise<IStatusResult | null> {
+    const executionOptions =
+      typeof optionsOrNonInteractive === 'boolean'
+        ? { nonInteractive: optionsOrNonInteractive }
+        : optionsOrNonInteractive
+    const nonInteractive = executionOptions.nonInteractive === true
     return this.assistedCommits.readers.loadStatus(
       repository,
       clearPartialState,
       propagateErrors,
       async () => {
-        const status = await this.gitStoreCache
-          .get(repository)
-          .loadStatus({ propagateErrors })
+        const status = await this.gitStoreCache.get(repository).loadStatus({
+          propagateErrors,
+          nonInteractive,
+          signal: executionOptions.signal,
+          processCallback: executionOptions.processCallback,
+        })
         this.updateSidebarIndicator(repository, status)
         if (status === null) {
           this.emitUpdate()
@@ -4469,7 +4484,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /** This shouldn't be called directly. See `Dispatcher`. */
   public async _refreshRepository(
     repository: Repository,
-    options?: { readonly nonInteractive?: boolean }
+    options?: {
+      readonly nonInteractive?: boolean
+      readonly signal?: AbortSignal
+      readonly processCallback?: (process: ChildProcess) => void
+    }
   ): Promise<void> {
     return this.assistedCommits.readers.refresh(repository, () =>
       this.refreshRepositoryCore(repository, options)
@@ -4478,7 +4497,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   private async refreshRepositoryCore(
     repository: Repository,
-    options?: { readonly nonInteractive?: boolean }
+    options?: {
+      readonly nonInteractive?: boolean
+      readonly signal?: AbortSignal
+      readonly processCallback?: (process: ChildProcess) => void
+    }
   ): Promise<void> {
     if (repository.missing) {
       return
@@ -4525,12 +4548,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // if we cannot get a valid status it's a good indicator that the repository
     // is in a bad state - let's mark it as missing here and give up on the
     // further work
-    const status = await this._loadStatus(
-      repository,
-      false,
-      false,
-      options?.nonInteractive === true
-    )
+    const status = await this._loadStatus(repository, false, false, {
+      nonInteractive: options?.nonInteractive === true,
+      signal: options?.signal,
+      processCallback: options?.processCallback,
+    })
 
     if (status === null) {
       await this._updateRepositoryMissing(repository, true)
@@ -6692,6 +6714,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
           await this._refreshRepository(repository, {
             nonInteractive: options?.nonInteractive,
+            signal: options?.signal,
+            processCallback: options?.processCallback,
           })
         } finally {
           this.updatePushPullFetchProgress(repository, null)
@@ -7233,6 +7257,27 @@ export class AppStore extends TypedBaseStore<IAppState> {
     })
   }
 
+  private trackBulkCleanup(promise: Promise<void>): void {
+    const tracked = promise
+      .catch(() => {})
+      .finally(() => {
+        this.pendingBulkCleanupPromises.delete(tracked)
+      })
+    this.pendingBulkCleanupPromises.add(tracked)
+  }
+
+  private async awaitPendingBulkCleanup(): Promise<void> {
+    if (
+      this.activeBulkOperationRunner !== null &&
+      !this.isBulkOperationActive()
+    ) {
+      await this.activeBulkOperationRunner.waitForCleanup()
+    }
+    while (this.pendingBulkCleanupPromises.size > 0) {
+      await Promise.allSettled([...this.pendingBulkCleanupPromises])
+    }
+  }
+
   private isBulkOperationActive(): boolean {
     return (
       this.bulkOperationState?.isRunning === true ||
@@ -7282,6 +7327,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     this.preserveBulkOperationStateOnDismiss = false
+    await this.awaitPendingBulkCleanup()
 
     const runner = new BulkRepositoryOperationRunner(
       'fetch',
@@ -7307,7 +7353,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.activeBulkOperationRunner = runner
     const operationPromise = runner.start()
     this.openBulkOperationPopup()
-    return operationPromise
+    try {
+      return await operationPromise
+    } finally {
+      this.trackBulkCleanup(runner.waitForCleanup())
+    }
   }
 
   /**
@@ -7329,6 +7379,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     this.preserveBulkOperationStateOnDismiss = false
+    await this.awaitPendingBulkCleanup()
 
     const runner = new BulkRepositoryOperationRunner(
       'pull',
@@ -7354,7 +7405,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.activeBulkOperationRunner = runner
     const operationPromise = runner.start()
     this.openBulkOperationPopup()
-    return operationPromise
+    try {
+      return await operationPromise
+    } finally {
+      this.trackBulkCleanup(runner.waitForCleanup())
+    }
   }
 
   /** Retry a single repository item from the current bulk operation results. */
@@ -7403,6 +7458,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     })
 
     try {
+      await this.awaitPendingBulkCleanup()
       const outcome = await executeBulkRowWithGuard({
         timeoutMs: BULK_ROW_INACTIVITY_TIMEOUT_MS,
         externalSignal: retryController.signal,
@@ -7539,6 +7595,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const runner = this.activeBulkOperationRunner
     this.activeBulkOperationRunner = null
     runner?.stop()
+    if (runner !== null) {
+      this.trackBulkCleanup(runner.waitForCleanup())
+    }
+    if (this.activeRetryCleanupPromise !== null) {
+      this.trackBulkCleanup(this.activeRetryCleanupPromise)
+    }
 
     this.activeRetryAbortController?.abort(new BulkRowStoppedError())
     this.activeRetryAbortController = null
@@ -7655,7 +7717,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     if (needsInitialRefresh) {
       await withRepositoryGitErrorPropagationScope(() =>
-        this._refreshRepository(targetRepo, { nonInteractive: true })
+        this._refreshRepository(targetRepo, {
+          nonInteractive: true,
+          signal: context?.signal,
+          processCallback: context?.registerChildProcess,
+        })
       )
       throwIfBulkContextAborted(context)
       targetRepo = this.gitStoreCache.getRepository(targetRepo)
@@ -7773,7 +7839,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // external fixes to branches, upstream tracking, or conflicts rather than
     // rejecting based on stale cached state.
     await withRepositoryGitErrorPropagationScope(() =>
-      this._refreshRepository(targetRepo, { nonInteractive: true })
+      this._refreshRepository(targetRepo, {
+        nonInteractive: true,
+        signal: context?.signal,
+        processCallback: context?.registerChildProcess,
+      })
     )
     throwIfBulkContextAborted(context)
     targetRepo = this.gitStoreCache.getRepository(targetRepo)
@@ -7857,7 +7927,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     const liveStatus = await withRepositoryGitErrorPropagationScope(() =>
-      getStatus(targetRepo, true, true)
+      getStatus(targetRepo, true, true, {
+        nonInteractive: true,
+        signal: context?.signal,
+        processCallback: context?.registerChildProcess,
+      })
     )
     throwIfBulkContextAborted(context)
     if (liveStatus !== null) {
@@ -8086,6 +8160,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
         await this._refreshRepository(repository, {
           nonInteractive: executionOptions?.nonInteractive,
+          signal: executionOptions?.signal,
+          processCallback: executionOptions?.processCallback,
         })
       } finally {
         this.updatePushPullFetchProgress(repository, null)

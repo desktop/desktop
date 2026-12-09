@@ -1267,6 +1267,9 @@ export class GitStore extends BaseStore {
 
   public async loadStatus(options?: {
     readonly propagateErrors: boolean
+    readonly signal?: AbortSignal
+    readonly processCallback?: (process: ChildProcess) => void
+    readonly nonInteractive?: boolean
   }): Promise<IStatusResult | null> {
     return withRepositoryGitOperation(this.repository.path, 'read', () =>
       this.loadStatusCore(options)
@@ -1275,14 +1278,24 @@ export class GitStore extends BaseStore {
 
   private async loadStatusCore(options?: {
     readonly propagateErrors: boolean
+    readonly signal?: AbortSignal
+    readonly processCallback?: (process: ChildProcess) => void
+    readonly nonInteractive?: boolean
   }): Promise<IStatusResult | null> {
     const strict =
       options?.propagateErrors === true ||
       getRepositoryGitErrorPropagation() ||
       isRepositoryGitErrorPropagationRequested()
+    const executionOptions = {
+      signal: options?.signal,
+      processCallback: options?.processCallback,
+      nonInteractive: options?.nonInteractive,
+    }
     const status = strict
-      ? await getStatus(this.repository, true, true)
-      : await this.performFailableOperation(() => getStatus(this.repository))
+      ? await getStatus(this.repository, true, true, executionOptions)
+      : await this.performFailableOperation(() =>
+          getStatus(this.repository, true, false, executionOptions)
+        )
 
     if (!status) {
       if (strict) {

@@ -186,6 +186,7 @@ export async function updateRemoteHEAD(
   const options: IGitStringExecutionOptions = {
     successExitCodes: new Set([0, 1, 128]),
     env: await envForRemoteOperation(remote.url),
+    signal: executionOptions?.signal,
     processCallback: executionOptions?.processCallback,
     isBackgroundTask:
       isBackgroundTask || executionOptions?.nonInteractive === true,

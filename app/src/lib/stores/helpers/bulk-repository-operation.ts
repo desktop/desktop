@@ -86,14 +86,30 @@ function unwrapError(error: unknown): unknown {
 }
 
 function getConciseGitErrorMessage(gitError: GitError): string {
+  const description = gitError.result.gitErrorDescription?.trim()
+  if (description) {
+    return description
+  }
+
   const stderr = coerceToString(gitError.result.stderr).trim()
   if (stderr.length > 0) {
-    const firstNonEmptyLine = stderr
+    const lines = stderr
       .split(/\r?\n/)
       .map(line => line.trim())
-      .find(line => line.length > 0)
-    if (firstNonEmptyLine !== undefined) {
-      return firstNonEmptyLine
+      .filter(line => line.length > 0)
+
+    // Bulk fetch enables --progress, so stderr often starts with
+    // "remote: Enumerating objects...". Prefer actionable fatal/error lines.
+    const actionableLine = [...lines]
+      .reverse()
+      .find(line => /^(fatal|error):/i.test(line))
+    if (actionableLine !== undefined) {
+      return actionableLine
+    }
+
+    const lastLine = lines.at(-1)
+    if (lastLine !== undefined) {
+      return lastLine
     }
   }
   return gitError.message
@@ -399,15 +415,24 @@ export async function killProcessTree(
   }
 
   if (process.platform === 'win32') {
-    try {
-      const killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {
-        windowsHide: true,
-        stdio: 'ignore',
-      })
-      killer.unref()
-    } catch {
-      // Ignore if taskkill cannot spawn
-    }
+    await new Promise<void>(resolve => {
+      try {
+        const killer = spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {
+          windowsHide: true,
+          stdio: 'ignore',
+        })
+        killer.once('error', () => {
+          resolve()
+        })
+        killer.once('close', () => {
+          resolve()
+        })
+        killer.unref()
+      } catch {
+        // Ignore if taskkill cannot spawn
+        resolve()
+      }
+    })
     return
   }
 
@@ -425,50 +450,65 @@ export async function killProcessTree(
     })
   )
 
-  for (const targetPid of targets) {
+  const validTargets = new Set<number>()
+  for (const [targetPid, expectedIdentity] of capturedIdentities) {
+    if (expectedIdentity !== null) {
+      const currentIdentity = await getProcessIdentity(targetPid)
+      if (currentIdentity !== expectedIdentity) {
+        capturedIdentities.delete(targetPid)
+        continue
+      }
+    }
+    validTargets.add(targetPid)
+  }
+
+  if (validTargets.size === 0) {
+    return
+  }
+
+  for (const targetPid of validTargets) {
     sendSignal(targetPid, 'SIGTERM')
   }
 
-  const graceTimer = setTimeout(async () => {
-    const rootExpectedIdentity = capturedIdentities.get(pid) ?? null
-    let rootMatchesExpected = false
-    if (rootExpectedIdentity !== null) {
-      const currentRootIdentity = await getProcessIdentity(pid)
-      rootMatchesExpected = currentRootIdentity === rootExpectedIdentity
-    }
-
-    const liveDescendants = rootMatchesExpected
-      ? await getDescendantPids(pid)
-      : []
-    const liveSet = new Set<number>(
-      rootMatchesExpected ? [...liveDescendants, pid] : liveDescendants
-    )
-    if (rootMatchesExpected) {
-      for (const livePid of liveDescendants) {
-        if (!capturedIdentities.has(livePid)) {
-          capturedIdentities.set(livePid, await getProcessIdentity(livePid))
+  await new Promise<void>(resolve => {
+    setTimeout(async () => {
+      try {
+        const rootExpectedIdentity = capturedIdentities.get(pid) ?? null
+        let rootMatchesExpected = false
+        if (rootExpectedIdentity !== null) {
+          const currentRootIdentity = await getProcessIdentity(pid)
+          rootMatchesExpected = currentRootIdentity === rootExpectedIdentity
         }
-      }
-    }
 
-    for (const [targetPid, expectedIdentity] of capturedIdentities) {
-      if (expectedIdentity !== null) {
-        const currentIdentity = await getProcessIdentity(targetPid)
-        if (currentIdentity === expectedIdentity) {
-          sendSignal(targetPid, 'SIGKILL')
+        const liveDescendants = rootMatchesExpected
+          ? await getDescendantPids(pid)
+          : []
+        const liveSet = new Set<number>(
+          rootMatchesExpected ? [...liveDescendants, pid] : liveDescendants
+        )
+        if (rootMatchesExpected) {
+          for (const livePid of liveDescendants) {
+            if (!capturedIdentities.has(livePid)) {
+              capturedIdentities.set(livePid, await getProcessIdentity(livePid))
+            }
+          }
         }
-      } else if (liveSet.has(targetPid)) {
-        sendSignal(targetPid, 'SIGKILL')
+
+        for (const [targetPid, expectedIdentity] of capturedIdentities) {
+          if (expectedIdentity !== null) {
+            const currentIdentity = await getProcessIdentity(targetPid)
+            if (currentIdentity === expectedIdentity) {
+              sendSignal(targetPid, 'SIGKILL')
+            }
+          } else if (liveSet.has(targetPid)) {
+            sendSignal(targetPid, 'SIGKILL')
+          }
+        }
+      } finally {
+        resolve()
       }
-    }
-  }, graceMs)
-  if (
-    typeof graceTimer === 'object' &&
-    graceTimer !== null &&
-    'unref' in graceTimer
-  ) {
-    graceTimer.unref()
-  }
+    }, graceMs)
+  })
 }
 
 /**
@@ -483,7 +523,16 @@ export async function executeBulkRowWithGuard<T>(options: {
   const { timeoutMs, externalSignal, run } = options
   const controller = new AbortController()
   const children = new Set<ChildProcess>()
+  const teardownPromises = new Set<Promise<void>>()
   let inactivityTimer: ReturnType<typeof setTimeout> | undefined
+
+  const trackTeardown = (pid: number | undefined) => {
+    const teardown = killProcessTree(pid)
+    teardownPromises.add(teardown)
+    void teardown.finally(() => {
+      teardownPromises.delete(teardown)
+    })
+  }
 
   const clearInactivityTimer = () => {
     if (inactivityTimer !== undefined) {
@@ -512,7 +561,7 @@ export async function executeBulkRowWithGuard<T>(options: {
   const onAbort = () => {
     clearInactivityTimer()
     for (const child of children) {
-      void killProcessTree(child.pid)
+      trackTeardown(child.pid)
     }
   }
 
@@ -529,13 +578,13 @@ export async function executeBulkRowWithGuard<T>(options: {
 
   const registerChildProcess = (child: ChildProcess) => {
     if (controller.signal.aborted) {
-      void killProcessTree(child.pid)
+      trackTeardown(child.pid)
       return
     }
     children.add(child)
     child.stdout?.on('data', resetInactivityTimer)
     child.stderr?.on('data', resetInactivityTimer)
-    child.once('exit', () => {
+    child.once('close', () => {
       children.delete(child)
     })
   }
@@ -569,6 +618,9 @@ export async function executeBulkRowWithGuard<T>(options: {
     clearInactivityTimer()
     controller.signal.removeEventListener('abort', onAbort)
     externalSignal?.removeEventListener('abort', onExternalAbort)
+    if (teardownPromises.size > 0) {
+      await Promise.allSettled([...teardownPromises])
+    }
   }
 }
 

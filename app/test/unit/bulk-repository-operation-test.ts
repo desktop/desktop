@@ -395,4 +395,50 @@ describe('bulk-repository-operation', () => {
       [{ pid: 1001, signal: 'SIGKILL' }]
     )
   })
+
+  it('killProcessTree revalidates identities before sending SIGTERM', async t => {
+    if (process.platform === 'win32') {
+      t.skip('POSIX-specific PID identity check')
+      return
+    }
+
+    const signals: Array<{ pid: number; signal: NodeJS.Signals }> = []
+    const lookupCounts = new Map<number, number>()
+    let descendantCalls = 0
+
+    await killProcessTree(1000, {
+      graceMs: 20,
+      getDescendantPids: async () => {
+        descendantCalls++
+        return descendantCalls === 1 ? [1001] : []
+      },
+      getProcessIdentity: async targetPid => {
+        const count = (lookupCounts.get(targetPid) ?? 0) + 1
+        lookupCounts.set(targetPid, count)
+        if (targetPid === 1001) {
+          // Child 1001 was replaced between initial capture and pre-SIGTERM revalidation
+          return count === 1 ? 'start-1001-old' : 'start-1001-reused'
+        }
+        return 'start-1000-old'
+      },
+      sendSignal: (targetPid, signal) => {
+        signals.push({ pid: targetPid, signal })
+      },
+    })
+
+    assert.deepEqual(signals, [
+      { pid: 1000, signal: 'SIGTERM' },
+      { pid: 1000, signal: 'SIGKILL' },
+    ])
+  })
+
+  it('prefers actionable fatal/error Git lines over --progress output in error messages', () => {
+    const progressFirstError = makeGitError(
+      null,
+      'remote: Enumerating objects: 5, done.\nremote: Counting objects: 100% (5/5), done.\nfatal: early EOF\n'
+    )
+    const outcome = classifyBulkOperationError(progressFirstError, 'fetch')
+    assert.equal(outcome.status, BulkRepositoryOperationStatus.Failed)
+    assert.equal(outcome.errorMessage, 'fatal: early EOF')
+  })
 })

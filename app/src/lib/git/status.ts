@@ -1,3 +1,4 @@
+import { ChildProcess } from 'child_process'
 import { getFilesWithConflictMarkers } from './diff-check'
 import {
   WorkingDirectoryStatus,
@@ -197,17 +198,32 @@ export async function getStatus(
 export async function getStatus(
   repository: Repository,
   includeUntracked: boolean,
-  rejectOnError: true
+  rejectOnError: true,
+  executionOptions?: {
+    readonly signal?: AbortSignal
+    readonly processCallback?: (process: ChildProcess) => void
+    readonly nonInteractive?: boolean
+  }
 ): Promise<IStatusResult>
 export async function getStatus(
   repository: Repository,
   includeUntracked: boolean,
-  rejectOnError: false
+  rejectOnError: false,
+  executionOptions?: {
+    readonly signal?: AbortSignal
+    readonly processCallback?: (process: ChildProcess) => void
+    readonly nonInteractive?: boolean
+  }
 ): Promise<IStatusResult | null>
 export async function getStatus(
   repository: Repository,
   includeUntracked = true,
-  rejectOnError = false
+  rejectOnError = false,
+  executionOptions?: {
+    readonly signal?: AbortSignal
+    readonly processCallback?: (process: ChildProcess) => void
+    readonly nonInteractive?: boolean
+  }
 ): Promise<IStatusResult | null> {
   const args = [
     '--no-optional-locks',
@@ -221,6 +237,9 @@ export async function getStatus(
   const { stdout, exitCode } = await git(args, repository.path, 'getStatus', {
     successExitCodes: new Set(rejectOnError ? [0] : [0, 128]),
     encoding: 'buffer',
+    signal: executionOptions?.signal,
+    processCallback: executionOptions?.processCallback,
+    isBackgroundTask: executionOptions?.nonInteractive === true,
   })
 
   if (exitCode === 128) {

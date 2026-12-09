@@ -879,4 +879,70 @@ describe('AppStore bulk fetch', () => {
     )
     appStore._clearAndDismissBulkOperation()
   })
+
+  it('waits for stopped workers to release locks before starting a new run after standalone Stop', async t => {
+    const repoRaw = await setupEmptyRepository(t)
+    const repo = await repositoriesStore.addRepository(repoRaw.path, undefined)
+    await appStore._refreshRepository(repo)
+
+    let resolveStarted!: () => void
+    const firstWorkerStarted = new Promise<void>(resolve => {
+      resolveStarted = resolve
+    })
+    let releaseFirstWorker!: () => void
+    let callCount = 0
+
+    await new Promise<void>(resolve => {
+      resolve()
+      t.mock.method(
+        appStore as any,
+        'executeBulkFetchForRepository',
+        async () => {
+          callCount++
+          if (callCount === 1) {
+            repositoryStateCache.update(repo, () => ({
+              isPushPullFetchInProgress: true,
+            }))
+            resolveStarted()
+            await new Promise<void>(resolveInner => {
+              releaseFirstWorker = () => {
+                setTimeout(() => {
+                  repositoryStateCache.update(repo, () => ({
+                    isPushPullFetchInProgress: false,
+                  }))
+                  resolveInner()
+                }, 40)
+              }
+            })
+            return { status: BulkRepositoryOperationStatus.Completed }
+          }
+          if (repositoryStateCache.get(repo).isPushPullFetchInProgress) {
+            return {
+              status: BulkRepositoryOperationStatus.NeedsManualAttention,
+              errorMessage:
+                'Another Git operation is already in progress for this repository.',
+            }
+          }
+          return { status: BulkRepositoryOperationStatus.Completed }
+        }
+      )
+    })
+
+    const firstRunPromise = appStore._startBulkFetch([repo])
+    await firstWorkerStarted
+
+    // Standalone Stop (not Stop & Start New), then immediately start a new run
+    appStore._stopBulkRepositoryOperation()
+    releaseFirstWorker()
+
+    const secondState = await appStore._startBulkFetch([repo])
+    assert.equal(secondState.items.length, 1)
+    assert.equal(
+      secondState.items[0].status,
+      BulkRepositoryOperationStatus.Completed,
+      `Expected Completed, got ${secondState.items[0].status} (${secondState.items[0].errorMessage})`
+    )
+    await firstRunPromise
+    appStore._clearAndDismissBulkOperation()
+  })
 })
