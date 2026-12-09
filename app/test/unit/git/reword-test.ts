@@ -257,6 +257,58 @@ describe('git/reword', () => {
     )
   })
 
+  it('bypasses prepare-commit-msg hook on HEAD reword when noVerify is true', async t => {
+    if (process.platform === 'win32') {
+      return
+    }
+
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const head = await addCommit(repository, 'first', 'Original HEAD')
+
+    const hooksDir = Path.join(repository.path, '.git', 'hooks')
+    await mkdir(hooksDir, { recursive: true })
+    const hookPath = Path.join(hooksDir, 'prepare-commit-msg')
+
+    // Failing prepare-commit-msg hook must fail normally, but succeed with noVerify: true
+    await writeFile(
+      hookPath,
+      '#!/bin/sh\necho "prepare-commit-msg rejected" >&2\nexit 1\n'
+    )
+    await chmod(hookPath, 0o755)
+
+    await assert.rejects(reword(repository, head, null, 'Should fail\n'))
+
+    const resAfterFailHook = await reword(
+      repository,
+      head,
+      null,
+      'Bypassed failing hook\n',
+      { noVerify: true }
+    )
+    assert.equal(resAfterFailHook, RebaseResult.CompletedWithoutError)
+    const headAfterFailBypass = await getCommit(repository, 'HEAD')
+    assert.ok(headAfterFailBypass)
+    assert.equal(headAfterFailBypass.summary, 'Bypassed failing hook')
+
+    // Message-mutating prepare-commit-msg hook must not alter the message when noVerify: true
+    await writeFile(
+      hookPath,
+      '#!/bin/sh\necho "MUTATED_BY_HOOK" >> "$1"\nexit 0\n'
+    )
+    await chmod(hookPath, 0o755)
+
+    const resAfterMutateHook = await reword(
+      repository,
+      headAfterFailBypass,
+      null,
+      'Bypassed mutating hook\n',
+      { noVerify: true }
+    )
+    assert.equal(resAfterMutateHook, RebaseResult.CompletedWithoutError)
+    const rawAfter = await getRawCommitMessage(repository, 'HEAD')
+    assert.equal(rawAfter, 'Bypassed mutating hook\n')
+  })
+
   it('rolls back HEAD reword if a pre-commit hook mutates the commit tree', async t => {
     if (process.platform === 'win32') {
       return

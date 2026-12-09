@@ -373,40 +373,57 @@ export async function reword(
 
   if (currentHeadSha === targetCommit.sha) {
     const treeBefore = await getTreeSHA(repository, 'HEAD')
-    const args = ['commit', '--amend', '--only', '--allow-empty', '-F', '-']
-    if (options?.noVerify) {
-      args.push('--no-verify')
-    }
-    if (options?.signOff) {
-      args.push('--signoff')
-    }
+    let emptyHooksDir: string | undefined
+    try {
+      const args: string[] = []
+      if (options?.noVerify) {
+        // Git's `--no-verify` skips `pre-commit` and `commit-msg`, but still
+        // runs `prepare-commit-msg`. Override `core.hooksPath` with an empty
+        // directory to disable hooks consistently with the non-HEAD path.
+        emptyHooksDir = await mkdtemp(
+          Path.join(tmpdir(), 'github-desktop-reword-hooks-')
+        )
+        args.push('-c', `core.hooksPath=${emptyHooksDir}`)
+      }
+      args.push('commit', '--amend', '--only', '--allow-empty', '-F', '-')
+      if (options?.noVerify) {
+        args.push('--no-verify')
+      }
+      if (options?.signOff) {
+        args.push('--signoff')
+      }
 
-    await git(args, repository.path, 'reword', {
-      stdin: commitMessage,
-      interceptHooks: options?.noVerify
-        ? undefined
-        : [
-            'pre-commit',
-            'prepare-commit-msg',
-            'commit-msg',
-            'post-commit',
-            'post-rewrite',
-            'pre-auto-gc',
-          ],
-      onHookProgress: options?.onHookProgress,
-      onHookFailure: options?.onHookFailure,
-      onTerminalOutputAvailable: options?.onTerminalOutputAvailable,
-    })
+      await git(args, repository.path, 'reword', {
+        stdin: commitMessage,
+        interceptHooks: options?.noVerify
+          ? undefined
+          : [
+              'pre-commit',
+              'prepare-commit-msg',
+              'commit-msg',
+              'post-commit',
+              'post-rewrite',
+              'pre-auto-gc',
+            ],
+        onHookProgress: options?.onHookProgress,
+        onHookFailure: options?.onHookFailure,
+        onTerminalOutputAvailable: options?.onTerminalOutputAvailable,
+      })
 
-    const treeAfter = await getTreeSHA(repository, 'HEAD')
-    if (treeBefore !== null && treeAfter !== treeBefore) {
-      await reset(repository, GitResetMode.Soft, currentHeadSha)
-      throw new Error(
-        'Unable to edit commit message because a Git hook modified the commit contents. The edit was rolled back to avoid absorbing uncommitted changes.'
-      )
+      const treeAfter = await getTreeSHA(repository, 'HEAD')
+      if (treeBefore !== null && treeAfter !== treeBefore) {
+        await reset(repository, GitResetMode.Soft, currentHeadSha)
+        throw new Error(
+          'Unable to edit commit message because a Git hook modified the commit contents. The edit was rolled back to avoid absorbing uncommitted changes.'
+        )
+      }
+
+      return RebaseResult.CompletedWithoutError
+    } finally {
+      if (emptyHooksDir !== undefined) {
+        await rm(emptyHooksDir, { recursive: true, force: true })
+      }
     }
-
-    return RebaseResult.CompletedWithoutError
   }
 
   if (
