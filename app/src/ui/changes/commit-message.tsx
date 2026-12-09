@@ -103,7 +103,7 @@ const commitModeOptions: ReadonlyArray<
     id: 'copilot',
     label: 'Commit with Copilot',
     description:
-      'Copilot splits the selected changes into commits and writes their messages.',
+      'Copilot groups the selected changes into one or more commits and writes a message for each.',
   },
 ]
 

@@ -292,7 +292,8 @@ export class CopilotCommitPanel extends React.Component<
         <>
           <div className="title working">Copilot is on it…</div>
           <div className="description">
-            Splitting your changes into commits and writing their messages.
+            Grouping your changes into one or more commits and writing a message
+            for each.
           </div>
         </>
       )
@@ -373,7 +374,7 @@ export class CopilotCommitPanel extends React.Component<
                 this.props.runState.kind !== 'idle'
               ? getRunStatus(this.props.runState)
               : this.props.isWorking
-              ? 'Copilot is splitting your changes into commits'
+              ? 'Copilot is grouping your changes into one or more commits'
               : null
           }
         />
