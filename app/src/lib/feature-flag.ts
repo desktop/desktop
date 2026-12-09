@@ -94,13 +94,12 @@ export function enableImagePreviewsForDDSFiles(): boolean {
  * Should we offer the Copilot-assisted commit mode, where Copilot splits the
  * selected changes into commits and writes their messages?
  *
- * Enabled in beta and development builds, or through preview features.
- *
- * IMPORTANT: do not enable it in prod without checking the account's eligibility
- * via the remote feature flag `desktop_copilot_assisted_commits`
+ * Enabled in beta and development builds, through preview features, or for
+ * accounts in the `desktop_copilot_assisted_commits` rollout.
  */
 export const enableCopilotAssistedCommit = (account: Account) =>
-  enableBetaFeatures()
+  enableBetaFeatures() ||
+  (account.features ?? []).includes('desktop_copilot_assisted_commits')
 
 export function enableAccessibleListToolTips(): boolean {
   return enableBetaFeatures()
