@@ -1,5 +1,6 @@
 {
   "releases": {
+    "3.7.3-test1": ["Smaller bundle size"],
     "3.7.1": [
       "[Fixed] Improve protection against revoked certificate authorities - #23217",
       "[Fixed] Commit-range and branch-comparison diffs ignore configured `diff.external` tools - #23214",
