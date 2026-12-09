@@ -243,8 +243,9 @@ export async function getSymbolicHead(
 
 /**
  * Check whether `commitSha` is a shallow clone boundary (grafted root) in
- * `.git/shallow`. Rewriting a shallow boundary via `rebase -i --root` would
- * fabricate an orphan history without its truncated ancestors.
+ * `.git/shallow`. Rewriting a shallow boundary — either via `rebase -i --root`
+ * for non-HEAD commits or `git commit --amend` for a depth-1 HEAD commit —
+ * drops its truncated parent history and creates an orphan root commit.
  */
 export async function isShallowBoundaryCommit(
   repository: Repository,
