@@ -1,0 +1,233 @@
+import assert from 'node:assert'
+import { describe, it } from 'node:test'
+import {
+  determineBaselineAction,
+  formatBaselinePayload,
+  parseBaselinePayload,
+  selectLatestBaselineArtifact,
+} from '../baseline.mjs'
+import { extractJsonFromOutput, validateTestPlan } from '../plan.mjs'
+import { aggregateResults, renderMarkdownReport } from '../report.mjs'
+import {
+  classifyScenarioResult,
+  parseScenarioResult,
+} from '../run-verification.mjs'
+
+describe('regression-verification baseline', () => {
+  it('parses and formats valid baseline payloads', () => {
+    const formatted = formatBaselinePayload({
+      lastTestedSha: 'a1b2c3d4e5f60718293a',
+      previousSha: '0123456789abcdef0123',
+      runId: 42,
+      updatedAt: '2026-12-10T06:00:00.000Z',
+      initialized: false,
+    })
+
+    const parsed = parseBaselinePayload(JSON.stringify(formatted))
+    assert.strictEqual(parsed.lastTestedSha, 'a1b2c3d4e5f60718293a')
+    assert.strictEqual(parsed.previousSha, '0123456789abcdef0123')
+    assert.strictEqual(parsed.runId, '42')
+    assert.strictEqual(parsed.initialized, false)
+  })
+
+  it('rejects invalid baseline SHA payloads', () => {
+    assert.throws(() => parseBaselinePayload('{"lastTestedSha":"not-a-sha"}'))
+  })
+
+  it('selects newest successful run with an unexpired baseline artifact', () => {
+    const runs = [
+      { id: 1, conclusion: 'success', created_at: '2026-12-08T06:00:00Z' },
+      { id: 2, conclusion: 'failure', created_at: '2026-12-10T06:00:00Z' },
+      { id: 3, conclusion: 'success', created_at: '2026-12-09T06:00:00Z' },
+    ]
+    const artifacts = new Map([
+      [1, [{ name: 'regression-baseline', expired: false }]],
+      [2, [{ name: 'regression-baseline', expired: false }]],
+      [3, [{ name: 'regression-baseline', expired: true }]],
+    ])
+
+    const selected = selectLatestBaselineArtifact(runs, artifacts)
+    assert.strictEqual(selected?.run.id, 1)
+  })
+
+  it('chooses bootstrap on first run, noop on equal SHAs, verify otherwise', () => {
+    assert.strictEqual(
+      determineBaselineAction({ baseSha: null, headSha: 'aaaaaaa' }).action,
+      'bootstrap'
+    )
+    assert.strictEqual(
+      determineBaselineAction({ baseSha: 'aaaaaaa', headSha: 'aaaaaaa' })
+        .action,
+      'noop'
+    )
+    assert.strictEqual(
+      determineBaselineAction({ baseSha: 'aaaaaaa', headSha: 'bbbbbbb' })
+        .action,
+      'verify'
+    )
+  })
+})
+
+describe('regression-verification planner', () => {
+  it('extracts JSON wrapped in markdown code fences', () => {
+    const parsed = extractJsonFromOutput(
+      'Here is the plan:\n```json\n{"summary":"ok","scenarios":[]}\n```'
+    )
+    assert.deepStrictEqual(parsed, { summary: 'ok', scenarios: [] })
+  })
+
+  it('validates, deduplicates, and caps scenarios', () => {
+    const plan = validateTestPlan(
+      {
+        summary: 'Test commit flow',
+        scenarios: [
+          {
+            id: 'Commit Flow',
+            title: 'Basic commit',
+            commits: ['abc1234'],
+            platforms: ['macos', 'linux'],
+            steps: ['Open app', 'Commit file'],
+            expectedBehavior: 'Commit appears in history',
+          },
+          {
+            id: 'Commit Flow',
+            title: 'Duplicate ID gets suffixed',
+            steps: ['Step 1'],
+          },
+          {
+            id: 'empty-steps',
+            title: 'Should be skipped',
+            steps: [],
+          },
+          {
+            id: 'third-scenario',
+            title: 'Should be capped out',
+            steps: ['Step 1'],
+          },
+        ],
+      },
+      { maxScenarios: 2 }
+    )
+
+    assert.strictEqual(plan.scenarios.length, 2)
+    assert.strictEqual(plan.scenarios[0].id, 'commit-flow')
+    assert.deepStrictEqual(plan.scenarios[0].platforms, ['macos'])
+    assert.strictEqual(plan.scenarios[1].id, 'commit-flow-2')
+    assert.deepStrictEqual(plan.scenarios[1].platforms, ['macos', 'windows'])
+  })
+})
+
+describe('regression-verification A/B classification & report', () => {
+  it('classifies HEAD vs BASE outcomes accurately', () => {
+    assert.strictEqual(classifyScenarioResult({ status: 'pass' }), 'passed')
+    assert.strictEqual(
+      classifyScenarioResult({ status: 'fail' }, { status: 'pass' }),
+      'confirmed_regression'
+    )
+    assert.strictEqual(
+      classifyScenarioResult({ status: 'fail' }, { status: 'fail' }),
+      'pre_existing'
+    )
+    assert.strictEqual(
+      classifyScenarioResult({ status: 'fail' }, { status: 'inconclusive' }),
+      'needs_triage'
+    )
+    assert.strictEqual(
+      classifyScenarioResult({ status: 'inconclusive' }, null),
+      'inconclusive'
+    )
+  })
+
+  it('falls back to inconclusive when agent result JSON is malformed', () => {
+    const res = parseScenarioResult('not json at all', 'CLI timed out')
+    assert.strictEqual(res.status, 'inconclusive')
+    assert.strictEqual(res.summary, 'CLI timed out')
+  })
+
+  it('aggregates cross-OS results, renders summary, and guards baseline advance', () => {
+    const plan = {
+      summary: 'Diff touched commit button and branch picker.',
+      scenarios: [
+        { id: 'commit-flow', title: 'Commit flow', commits: ['111aaaa'] },
+        { id: 'branch-switch', title: 'Branch switch', commits: ['222bbbb'] },
+      ],
+    }
+
+    const macosResults = {
+      platform: 'macos',
+      infraError: null,
+      scenarios: [
+        {
+          id: 'commit-flow',
+          title: 'Commit flow',
+          commits: ['111aaaa'],
+          classification: 'confirmed_regression',
+          head: { status: 'fail', summary: 'Commit button disabled' },
+          base: { status: 'pass', summary: 'Commit succeeded' },
+        },
+        {
+          id: 'branch-switch',
+          title: 'Branch switch',
+          commits: ['222bbbb'],
+          classification: 'passed',
+          head: { status: 'pass', summary: 'Switched branch' },
+          base: null,
+        },
+      ],
+    }
+
+    const windowsResults = {
+      platform: 'windows',
+      infraError: null,
+      scenarios: [
+        {
+          id: 'commit-flow',
+          title: 'Commit flow',
+          commits: ['111aaaa'],
+          classification: 'passed',
+          head: { status: 'pass', summary: 'Commit succeeded' },
+          base: null,
+        },
+        {
+          id: 'branch-switch',
+          title: 'Branch switch',
+          commits: ['222bbbb'],
+          classification: 'passed',
+          head: { status: 'pass', summary: 'Switched branch' },
+          base: null,
+        },
+      ],
+    }
+
+    const report = aggregateResults({
+      plan,
+      macosResults,
+      windowsResults,
+      baseSha: '0000000000',
+      headSha: '1111111111',
+      action: 'verify',
+    })
+
+    assert.strictEqual(report.confirmedRegressions.length, 1)
+    assert.deepStrictEqual(report.confirmedRegressions[0].platforms, ['macos'])
+    assert.strictEqual(report.passed.length, 1)
+    assert.strictEqual(report.shouldAdvanceBaseline, true)
+
+    const md = renderMarkdownReport(report)
+    assert.ok(md.includes('Confirmed Regressions (1)'))
+    assert.ok(md.includes('commit-flow'))
+    assert.ok(md.includes('Commit button disabled'))
+
+    // Missing Windows results must block baseline advancement.
+    const partial = aggregateResults({
+      plan,
+      macosResults,
+      windowsResults: null,
+      baseSha: '0000000000',
+      headSha: '1111111111',
+      action: 'verify',
+    })
+    assert.strictEqual(partial.infraErrors.length, 1)
+    assert.strictEqual(partial.shouldAdvanceBaseline, false)
+  })
+})

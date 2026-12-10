@@ -1,0 +1,357 @@
+import { execFileSync } from 'child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { fileURLToPath } from 'url'
+
+const VALID_PLATFORMS = new Set(['macos', 'windows'])
+
+/**
+ * Extract the first valid JSON object from raw model output (handles optional
+ * markdown code fences or leading/trailing prose).
+ */
+export function extractJsonFromOutput(rawText) {
+  const trimmed = rawText.trim()
+  try {
+    return JSON.parse(trimmed)
+  } catch {
+    // Fall through to fenced or braced extraction.
+  }
+
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i)
+  if (fenceMatch) {
+    return JSON.parse(fenceMatch[1].trim())
+  }
+
+  const firstBrace = trimmed.indexOf('{')
+  const lastBrace = trimmed.lastIndexOf('}')
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1))
+  }
+
+  throw new Error('Could not extract JSON object from planner output')
+}
+
+/**
+ * Validate and normalize a test plan produced by the planner agent.
+ */
+export function validateTestPlan(rawPlan, { maxScenarios = 8 } = {}) {
+  if (typeof rawPlan !== 'object' || rawPlan === null) {
+    throw new Error('Test plan must be a JSON object')
+  }
+
+  const rawScenarios = Array.isArray(rawPlan.scenarios) ? rawPlan.scenarios : []
+  const seenIds = new Set()
+  const scenarios = []
+
+  for (const item of rawScenarios) {
+    if (scenarios.length >= maxScenarios) {
+      break
+    }
+    if (typeof item !== 'object' || item === null) {
+      continue
+    }
+
+    const rawId =
+      typeof item.id === 'string' && item.id.trim().length > 0
+        ? item.id
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9-_]+/g, '-')
+        : `scenario-${scenarios.length + 1}`
+
+    let id = rawId
+    let suffix = 2
+    while (seenIds.has(id)) {
+      id = `${rawId}-${suffix++}`
+    }
+    seenIds.add(id)
+
+    const title =
+      typeof item.title === 'string' && item.title.trim().length > 0
+        ? item.title.trim()
+        : id
+
+    const platforms = Array.isArray(item.platforms)
+      ? item.platforms
+          .map(p => String(p).toLowerCase())
+          .filter(p => VALID_PLATFORMS.has(p))
+      : ['macos', 'windows']
+
+    const normalizedPlatforms =
+      platforms.length > 0 ? [...new Set(platforms)] : ['macos', 'windows']
+
+    const steps = Array.isArray(item.steps)
+      ? item.steps.map(s => String(s).trim()).filter(Boolean)
+      : []
+
+    if (steps.length === 0) {
+      continue
+    }
+
+    scenarios.push({
+      id,
+      title,
+      rationale:
+        typeof item.rationale === 'string' ? item.rationale.trim() : '',
+      commits: Array.isArray(item.commits)
+        ? item.commits.map(c => String(c).trim()).filter(Boolean)
+        : [],
+      platforms: normalizedPlatforms,
+      fixture:
+        typeof item.fixture === 'string' && item.fixture.trim().length > 0
+          ? item.fixture.trim()
+          : 'basic',
+      launchFlags: Array.isArray(item.launchFlags)
+        ? item.launchFlags.map(f => String(f).trim()).filter(Boolean)
+        : [],
+      steps,
+      expectedBehavior:
+        typeof item.expectedBehavior === 'string'
+          ? item.expectedBehavior.trim()
+          : '',
+    })
+  }
+
+  return {
+    summary:
+      typeof rawPlan.summary === 'string'
+        ? rawPlan.summary.trim()
+        : `Generated ${scenarios.length} verification scenario(s).`,
+    skippedReason:
+      typeof rawPlan.skippedReason === 'string'
+        ? rawPlan.skippedReason.trim()
+        : null,
+    scenarios,
+  }
+}
+
+/**
+ * Build the planner prompt for Copilot CLI.
+ */
+export function buildPlannerPrompt({
+  baseSha,
+  headSha,
+  commitsSummary,
+  diffStat,
+  changedFiles,
+  skillOverview,
+  featureDocs,
+  maxScenarios,
+  outputPath,
+}) {
+  return [
+    `You are planning automated regression verification tests for GitHub Desktop.`,
+    `Compare changes in \`development\` from baseline \`${baseSha}\` to \`${headSha}\`.`,
+    ``,
+    `## Goal`,
+    `Create a focused, high-signal regression test plan targeting user-facing behavior affected by these changes, executable on both macOS and Windows using the \`verify-desktop\` skill.`,
+    ``,
+    `## Constraints`,
+    `- Return at most ${maxScenarios} scenarios, prioritized by regression risk and user impact.`,
+    `- Skip changes that have no user-facing runtime impact (docs-only, CI workflow tweaks, unit-test-only changes, comments, lint config). If nothing warrants E2E verification, return \`"scenarios": []\` with a clear \`"skippedReason"\`.`,
+    `- Every scenario must be executable headlessly via \`.github/skills/verify-desktop/scripts/control-desktop.mjs\` (the target commit will be merged with \`verify-desktop-skill-backup\`, so all E2E hooks like \`--seed-account\`, \`--mock-api\`, \`--mock-copilot\`, \`--preview-features\`, \`oauth-callback\`, \`git-delay\`, \`no-editors\`, and \`trigger-notification\` are available).`,
+    `- Only include scenarios whose expected behavior is clear and deterministic (avoid live external network dependencies).`,
+    `- Specify \`platforms\` as \`["macos", "windows"]\` unless a change is strictly OS-specific (e.g. macOS menu bar or Windows-only shell/path handling).`,
+    ``,
+    `## Commits (${baseSha.slice(0, 10)}..${headSha.slice(0, 10)})`,
+    '```',
+    commitsSummary || '(no non-merge commits)',
+    '```',
+    ``,
+    `## Diff stat`,
+    '```',
+    diffStat || '(empty)',
+    '```',
+    ``,
+    `## Changed files`,
+    '```',
+    changedFiles.slice(0, 200).join('\n') || '(none)',
+    '```',
+    ``,
+    `## verify-desktop skill reference`,
+    skillOverview,
+    ``,
+    `## verify-desktop feature map`,
+    featureDocs,
+    ``,
+    `## Output requirements`,
+    `Write ONLY a valid JSON file to \`${outputPath}\` with this exact schema:`,
+    '```json',
+    JSON.stringify(
+      {
+        summary: 'One-paragraph summary of what changed and what will be tested',
+        skippedReason: null,
+        scenarios: [
+          {
+            id: 'kebab-case-id',
+            title: 'Short scenario title',
+            rationale: 'Why this could regress based on the diff',
+            commits: ['abc1234'],
+            platforms: ['macos', 'windows'],
+            fixture: 'basic',
+            launchFlags: ['--auto-onboard'],
+            steps: [
+              'Launch with fixture and flags, verify doctor is healthy',
+              'Perform user-facing UI actions via control-desktop.mjs',
+              'Verify UI state and git/persisted side effects',
+            ],
+            expectedBehavior:
+              'Exact observable behavior expected when no regression exists',
+          },
+        ],
+      },
+      null,
+      2
+    ),
+    '```',
+    `You may inspect specific changed files in the repo using git or file reading tools if you need more detail before finalizing \`${outputPath}\`.`,
+  ].join('\n')
+}
+
+function git(args) {
+  return execFileSync('git', args, {
+    encoding: 'utf8',
+    maxBuffer: 10 * 1024 * 1024,
+  }).trim()
+}
+
+function readSkillDocsFromRef(skillRef) {
+  const skillOverview = git([
+    'show',
+    `${skillRef}:.github/skills/verify-desktop/SKILL.md`,
+  ])
+
+  const featureList = git([
+    'ls-tree',
+    '--name-only',
+    skillRef,
+    '.github/skills/verify-desktop/features/',
+  ])
+    .split('\n')
+    .filter(p => p.endsWith('.md'))
+
+  const featureDocs = featureList
+    .map(filePath => {
+      const content = git(['show', `${skillRef}:${filePath}`])
+      return `### ${filePath}\n${content}`
+    })
+    .join('\n\n')
+
+  return { skillOverview, featureDocs }
+}
+
+function parseArgs(argv) {
+  const opts = {}
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (!arg.startsWith('--')) {
+      continue
+    }
+    const key = arg.slice(2)
+    const next = argv[i + 1]
+    if (next == null || next.startsWith('--')) {
+      opts[key] = true
+    } else {
+      opts[key] = next
+      i++
+    }
+  }
+  return opts
+}
+
+function main() {
+  const opts = parseArgs(process.argv.slice(2))
+  const baseSha = opts['base-sha']
+  const headSha = opts['head-sha']
+  const skillRef = opts['skill-ref'] || 'origin/verify-desktop-skill-backup'
+  const outputPath = opts.output || 'test-plan.json'
+  const maxScenarios = Number(opts['max-scenarios'] || 8)
+  const model = opts.model || ''
+
+  if (!baseSha || !headSha) {
+    throw new Error('--base-sha and --head-sha are required')
+  }
+
+  const commitsSummary =
+    git(['log', '--no-merges', '--format=%h %s', `${baseSha}..${headSha}`]) ||
+    git(['log', '--format=%h %s', `${baseSha}..${headSha}`])
+
+  const diffStat = git(['diff', '--stat', `${baseSha}..${headSha}`])
+  const changedFiles = git(['diff', '--name-only', `${baseSha}..${headSha}`])
+    .split('\n')
+    .filter(Boolean)
+
+  const { skillOverview, featureDocs } = readSkillDocsFromRef(skillRef)
+
+  const prompt = buildPlannerPrompt({
+    baseSha,
+    headSha,
+    commitsSummary,
+    diffStat,
+    changedFiles,
+    skillOverview,
+    featureDocs,
+    maxScenarios,
+    outputPath,
+  })
+
+  const promptDir = mkdtempSync(join(tmpdir(), 'regression-plan-'))
+  const promptPath = join(promptDir, 'planner-prompt.md')
+  writeFileSync(promptPath, prompt)
+
+  const copilotArgs = [
+    '-p',
+    `Read and follow all instructions in ${promptPath}. Write the final JSON plan to ${outputPath}.`,
+    '--allow-all',
+    '--no-ask-user',
+    '--no-auto-update',
+  ]
+  if (model) {
+    copilotArgs.push('--model', model)
+  }
+
+  let stdout = ''
+  try {
+    stdout = execFileSync('copilot', copilotArgs, {
+      encoding: 'utf8',
+      maxBuffer: 20 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+  } finally {
+    rmSync(promptDir, { recursive: true, force: true })
+  }
+
+  const rawText = existsSync(outputPath)
+    ? readFileSync(outputPath, 'utf8')
+    : stdout
+
+  const rawPlan = extractJsonFromOutput(rawText)
+  const validated = validateTestPlan(rawPlan, { maxScenarios })
+
+  const finalPlan = {
+    baseSha,
+    headSha,
+    generatedAt: new Date().toISOString(),
+    ...validated,
+  }
+
+  writeFileSync(outputPath, `${JSON.stringify(finalPlan, null, 2)}\n`)
+
+  const githubOutput = opts['github-output'] || process.env.GITHUB_OUTPUT
+  if (githubOutput) {
+    writeFileSync(
+      githubOutput,
+      `scenario_count=${finalPlan.scenarios.length}\n`,
+      { flag: 'a' }
+    )
+  }
+
+  console.log(
+    `Generated test plan with ${finalPlan.scenarios.length} scenario(s) at ${outputPath}`
+  )
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main()
+}
