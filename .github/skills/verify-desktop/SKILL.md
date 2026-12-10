@@ -31,12 +31,14 @@ Then launch an isolated instance from an empty data directory with a seeded loca
 
 ```bash
 .github/skills/verify-desktop/scripts/control-desktop.mjs launch
+# On Windows (PowerShell/cmd):
+node .github\skills\verify-desktop\scripts\control-desktop.mjs launch
 ```
 
 Optional flags:
 
-- `--run-id <id>` sets a deterministic run identifier (otherwise a random hex ID is generated and stored in `/tmp/desktop-verify-current`).
-- `--evidence-dir <dir>` overrides where proof artifacts are written (default: `/tmp/desktop-verify-evidence-<run-id>`).
+- `--run-id <id>` sets a deterministic run identifier (otherwise a random hex ID is generated and stored in `<tmpdir>/desktop-verify-current`, where `<tmpdir>` is `os.tmpdir()` — `/tmp` on macOS/Linux, `%TEMP%` on Windows).
+- `--evidence-dir <dir>` overrides where proof artifacts are written (default: `<tmpdir>/desktop-verify-evidence-<run-id>`).
 - `--no-seed` skips creating/opening the disposable Git repository.
 - `--fixture <name>` chooses the seeded repository fixture (`basic` default, `conflict`, `branch-conflict`, `stashed`, `diff-edge-cases`, `history-multi`, `diverged`, `hook-failing`, `push-failing`, `github-repo`).
 - `--auto-onboard` / `--add-repos <p1,p2>` skips `#welcome` and registers repository path(s) via `--test-add-repositories`.
@@ -89,8 +91,8 @@ Drive the running app with `control-desktop.mjs` subcommands (prefer ARIA roles/
 .github/skills/verify-desktop/scripts/control-desktop.mjs fill --selector 'input[placeholder="Your Name"]' --value "GitHub Desktop Verify"
 .github/skills/verify-desktop/scripts/control-desktop.mjs fill --selector '#create-branch input' --first --value "verify-branch" --react
 
-# Press keyboard keys (dispatches matching NSMenu accelerators process-locally; brings window to front for DOM keys)
-.github/skills/verify-desktop/scripts/control-desktop.mjs press --key "Meta+,"
+# Press keyboard keys (dispatches matching application menu accelerators process-locally; brings window to front for DOM keys)
+.github/skills/verify-desktop/scripts/control-desktop.mjs press --key "CmdOrCtrl+,"
 .github/skills/verify-desktop/scripts/control-desktop.mjs press --key Escape
 
 # Hover (supports --force for disabled controls), select native <select>, or drag with pointer steps
@@ -100,7 +102,8 @@ Drive the running app with `control-desktop.mjs` subcommands (prefer ARIA roles/
 
 # Invoke native menus (menu-path or __desktopE2E menu events) and non-blocking native right-click context menus
 .github/skills/verify-desktop/scripts/control-desktop.mjs menu show-about
-.github/skills/verify-desktop/scripts/control-desktop.mjs menu-path "GitHub Desktop" "About GitHub Desktop"
+.github/skills/verify-desktop/scripts/control-desktop.mjs menu-path "GitHub Desktop" "About GitHub Desktop" # macOS
+.github/skills/verify-desktop/scripts/control-desktop.mjs menu-path "Help" "About GitHub Desktop" # Windows/Linux
 .github/skills/verify-desktop/scripts/control-desktop.mjs click --selector '#commit-list [role="option"]' --first --button right
 .github/skills/verify-desktop/scripts/control-desktop.mjs context-menu-click "Copy SHA"
 .github/skills/verify-desktop/scripts/control-desktop.mjs clipboard
@@ -163,7 +166,14 @@ Always tear down the instance you launched, even after a failed step:
 
 - Gracefully shuts down the daemon (flushing any `--record-video` `.webm` recording into `evidenceDir`, auto-transcoding to H.264 `.mp4` when `ffmpeg` is available, and honoring `--trim-welcome` / `--no-mp4`), then kills **only** the exact Electron `pid` tree and `daemonPid` recorded in `<tmpdir>/dv-<run-id>/state.json` (`pgrep -P` + `SIGTERM`/`SIGKILL` on POSIX; `taskkill /F /T /PID` on Windows). Never kills by process name (`pkill`/`killall`).
 - Removes `<tmpdir>/dv-<run-id>/` (user-data, fake home, isolated Documents, seeded repo, mock remotes, daemon log, state file).
-- **Preserves `evidenceDir`** (`/tmp/desktop-verify-evidence-<run-id>/` or custom `--evidence-dir`) so proof artifacts (snapshots, PNGs, MP4s, WebM recordings) survive teardown.
+- **Preserves `evidenceDir`** (`<tmpdir>/desktop-verify-evidence-<run-id>/` or custom `--evidence-dir`) so proof artifacts (snapshots, PNGs, MP4s, WebM recordings) survive teardown.
+
+## Windows Notes
+
+- Invoke the CLI with `node .github\skills\verify-desktop\scripts\control-desktop.mjs ...` (Windows does not execute `.mjs` shebangs directly).
+- In Windows PowerShell 5.1, escape inner double quotes (`\"`) inside single-quoted CSS selectors or JSON arguments passed to `node` (for example, `'#commit-list [role=\"option\"]'`).
+- Use `CmdOrCtrl+<key>` (or `Control+<key>`) for cross-platform menu accelerators, and use Windows/Linux top-level menu labels (`File > Options`, `Help > About GitHub Desktop`) instead of the macOS `GitHub Desktop` application menu.
+- `ffmpeg` is optional: if not installed, `--record-video` preserves the raw `.webm` recording in `evidenceDir` on `cleanup`.
 
 ## Helpers
 
