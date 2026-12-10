@@ -814,26 +814,29 @@ export interface IAPICreatePushProtectionBypassResponse {
   token_type: string
 }
 
-/** An Agent Merge enrollment as reported by GraphQL. */
+/** An enabled Agent Merge enrollment as returned by REST. */
 export interface IAPIAgentMergeEnrollment {
-  readonly enabled: boolean
-  readonly allowedActions: ReadonlyArray<string> | null
-  readonly createdAt: string
-  readonly updatedAt: string
-  readonly disabledReason: string | null
-  readonly enabledBy: {
-    readonly login: string
-    readonly databaseId: number | null
-  } | null
+  /** The full stored action selection, including actions GraphQL cannot represent. */
+  readonly allowed_actions: ReadonlyArray<string>
+  readonly created_at: string
+  readonly updated_at: string
+  readonly user: { readonly id: number }
 }
 
-/** A pull request's Agent Merge capabilities and settings. */
+/** A pull request's Agent Merge capabilities as reported by GraphQL. */
 export interface IAPIAgentMergeCapabilities {
   readonly viewerCanSeeAgentMerge: boolean | null
   readonly viewerCanEnableAgentMerge: boolean | null
   readonly viewerCanDisableAgentMerge: boolean | null
   readonly agentMerge: {
-    readonly enrollment: IAPIAgentMergeEnrollment | null
+    /**
+     * Enrollment state checked after a REST 404. Omitted if REST returned
+     * an enabled enrollment. Check field errors before interpreting null.
+     */
+    readonly enrollmentState?: {
+      readonly enabled: boolean
+      readonly disabledReason: string | null
+    } | null
     readonly availableActions: ReadonlyArray<string>
     readonly viewerEligibility: {
       readonly decision: 'ALLOWED' | 'DENIED' | 'UNAVAILABLE'
@@ -849,8 +852,10 @@ export interface IAPIAgentMergeGraphQLError {
   readonly type?: string
 }
 
-/** Agent Merge data and any errors affecting individual fields. */
+/** Agent Merge settings, capabilities, and any GraphQL field errors. */
 export interface IAPIAgentMergeCapabilitiesResult {
+  /** A REST 404 leaves this null; it does not prove there is no enrollment. */
+  readonly enabledEnrollment: IAPIAgentMergeEnrollment | null
   readonly capabilities: IAPIAgentMergeCapabilities | null
   readonly errors: ReadonlyArray<IAPIAgentMergeGraphQLError>
 }
@@ -1370,32 +1375,41 @@ export class API {
   /**
    * Read Agent Merge capabilities and settings for a pull request.
    *
-   * GraphQL may return field errors alongside partial data, such as when it
-   * cannot represent an enrollment's saved action selection.
+   * REST supplies the full saved action selection for enabled enrollments.
+   * A REST 404 can also mean inaccessible or unavailable, so query GraphQL
+   * for enrollment state in that case. GraphQL supplies viewer capabilities
+   * and available actions regardless of the REST result.
    */
   public async fetchAgentMergeCapabilities(
     owner: string,
     name: string,
     prNumber: number
   ): Promise<IAPIAgentMergeCapabilitiesResult> {
+    const enrollmentResponse = await this.ghRequest(
+      'GET',
+      `/agents/repos/${encodeURIComponent(owner)}/${encodeURIComponent(
+        name
+      )}/pulls/${prNumber}/agent-merge`
+    )
+    const lookupEnrollment =
+      enrollmentResponse.status === HttpStatusCode.NotFound
+    const enabledEnrollment = lookupEnrollment
+      ? null
+      : await parsedResponse<IAPIAgentMergeEnrollment>(enrollmentResponse)
+
     const query = `
-    query AgentMergeCapabilities($owner: String!, $name: String!, $number: Int!) {
+    query AgentMergeCapabilities(
+      $owner: String!, $name: String!, $number: Int!, $lookupEnrollment: Boolean!
+    ) {
       repository(owner: $owner, name: $name) {
         pullRequest(number: $number) {
           viewerCanSeeAgentMerge
           viewerCanEnableAgentMerge
           viewerCanDisableAgentMerge
           agentMerge {
-            enrollment {
+            enrollmentState: enrollment @include(if: $lookupEnrollment) {
               enabled
-              allowedActions
-              createdAt
-              updatedAt
               disabledReason
-              enabledBy {
-                login
-                databaseId
-              }
             }
             availableActions
             viewerEligibility {
@@ -1409,7 +1423,10 @@ export class API {
     `
 
     const response = await this.ghRequest('POST', '/graphql', {
-      body: { query, variables: { owner, name, number: prNumber } },
+      body: {
+        query,
+        variables: { owner, name, number: prNumber, lookupEnrollment },
+      },
     })
     const result = await parsedResponse<IAPIAgentMergeCapabilitiesResponse>(
       response
@@ -1436,6 +1453,7 @@ export class API {
     }
 
     return {
+      enabledEnrollment,
       capabilities: repository?.pullRequest ?? null,
       errors,
     }
