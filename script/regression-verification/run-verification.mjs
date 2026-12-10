@@ -1,11 +1,15 @@
-import { execFileSync, spawnSync } from 'child_process'
+import { execFileSync, spawn, spawnSync } from 'child_process'
 import {
+  closeSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   writeFileSync,
 } from 'fs'
+import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { fileURLToPath } from 'url'
 import { extractJsonFromOutput } from './plan.mjs'
@@ -167,17 +171,39 @@ function runCommand(command, args, options = {}) {
   })
 }
 
-function safeCleanupRun(runId) {
+function safeCleanupRun(runId, cwd = process.cwd()) {
   const scriptPath = resolve(
+    cwd,
     '.github/skills/verify-desktop/scripts/control-desktop.mjs'
   )
   if (!existsSync(scriptPath)) {
     return
   }
   spawnSync(process.execPath, [scriptPath, 'cleanup', '--run-id', runId], {
+    cwd,
+    env: { ...process.env, DESKTOP_REPO_ROOT: cwd },
     stdio: 'ignore',
     timeout: 60_000,
   })
+}
+
+function killProcessTree(pid) {
+  if (!pid) {
+    return
+  }
+  try {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], {
+        stdio: 'ignore',
+        timeout: 15_000,
+      })
+    } else {
+      // Negative PID kills the entire detached process group on POSIX.
+      process.kill(-pid, 'SIGKILL')
+    }
+  } catch {
+    // Process may have already exited.
+  }
 }
 
 function listEvidenceFiles(dir) {
@@ -196,6 +222,7 @@ function executeScenario({
   model,
   autoTier,
   timeoutMs,
+  cwd = process.cwd(),
 }) {
   const scenarioEvidenceDir = resolve(evidenceRoot, phase, scenario.id)
   mkdirSync(scenarioEvidenceDir, { recursive: true })
@@ -234,13 +261,15 @@ function executeScenario({
 
   const startedAt = Date.now()
   const proc = runCommand('copilot', copilotArgs, {
+    cwd,
+    env: { ...process.env, DESKTOP_REPO_ROOT: cwd },
     stdio: ['ignore', 'pipe', 'inherit'],
     timeout: timeoutMs,
   })
   const durationMs = Date.now() - startedAt
 
   // Always run cleanup as a safety net so no orphaned Electron processes linger.
-  safeCleanupRun(runId)
+  safeCleanupRun(runId, cwd)
 
   let fallbackError = null
   if (proc.error) {
@@ -266,71 +295,156 @@ function executeScenario({
   }
 }
 
-function checkoutAndMergeBase({ baseSha, headSha, skillRef }) {
-  execFileSync('git', ['checkout', '--detach', '--force', baseSha], {
-    stdio: 'inherit',
-  })
+function prepareBaseWorktree({
+  repoDir,
+  worktreeDir,
+  baseSha,
+  skillRef,
+  statusFile,
+}) {
+  const writeStatus = payload => {
+    writeFileSync(statusFile, `${JSON.stringify(payload, null, 2)}\n`)
+  }
 
-  const mergeProc = spawnSync(
-    'git',
-    ['merge', '--no-edit', '--no-ff', skillRef],
+  try {
+    console.log(`Creating baseline worktree at ${worktreeDir} (${baseSha})...`)
+    execFileSync(
+      'git',
+      ['-C', repoDir, 'worktree', 'add', '--detach', worktreeDir, baseSha],
+      { stdio: 'inherit' }
+    )
+
+    console.log(`Merging ${skillRef} into baseline ${baseSha}...`)
+    const mergeProc = spawnSync(
+      'git',
+      ['-C', worktreeDir, 'merge', '--no-edit', '--no-ff', skillRef],
+      {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    )
+
+    if (mergeProc.status !== 0) {
+      spawnSync('git', ['-C', worktreeDir, 'merge', '--abort'], {
+        stdio: 'ignore',
+      })
+      writeStatus({
+        ok: false,
+        worktreeDir,
+        error: `Failed to merge ${skillRef} into baseline ${baseSha}:\n${mergeProc.stdout || ''}\n${mergeProc.stderr || ''}`.trim(),
+      })
+      process.exitCode = 1
+      return
+    }
+
+    console.log(`Initializing submodules in baseline worktree...`)
+    execFileSync(
+      'git',
+      ['-C', worktreeDir, 'submodule', 'update', '--init', '--recursive'],
+      { stdio: 'inherit' }
+    )
+
+    console.log(`Installing dependencies in baseline worktree...`)
+    const ciProc = runCommand('npm', ['ci'], {
+      cwd: worktreeDir,
+      stdio: 'inherit',
+    })
+    if (ciProc.status !== 0) {
+      writeStatus({
+        ok: false,
+        worktreeDir,
+        error: `npm ci failed on baseline ${baseSha} (exit code ${ciProc.status})`,
+      })
+      process.exitCode = 1
+      return
+    }
+
+    console.log(`Building unpackaged app for baseline ${baseSha}...`)
+    const buildEnv = { ...process.env }
+    delete buildEnv.GITHUB_ACTIONS
+    const buildProc = runCommand('npm', ['run', 'test:e2e:build:unpackaged'], {
+      cwd: worktreeDir,
+      stdio: 'inherit',
+      env: buildEnv,
+    })
+    if (buildProc.status !== 0) {
+      writeStatus({
+        ok: false,
+        worktreeDir,
+        error: `Unpackaged build failed on baseline ${baseSha} (exit code ${buildProc.status})`,
+      })
+      process.exitCode = 1
+      return
+    }
+
+    writeStatus({ ok: true, worktreeDir, error: null })
+  } catch (error) {
+    writeStatus({
+      ok: false,
+      worktreeDir,
+      error: `Baseline worktree preparation failed: ${error.message}`,
+    })
+    process.exitCode = 1
+  }
+}
+
+function startParallelBaseBuild({ repoDir, baseSha, skillRef }) {
+  const scratchDir = mkdtempSync(join(tmpdir(), 'regression-base-'))
+  const worktreeDir = join(scratchDir, 'worktree')
+  const statusFile = join(scratchDir, 'status.json')
+  const logFile = join(scratchDir, 'build.log')
+  const logFd = openSync(logFile, 'w')
+
+  const child = spawn(
+    process.execPath,
+    [
+      fileURLToPath(import.meta.url),
+      '--prepare-base',
+      '--repo-dir',
+      repoDir,
+      '--worktree-dir',
+      worktreeDir,
+      '--base-sha',
+      baseSha,
+      '--skill-ref',
+      skillRef,
+      '--status-file',
+      statusFile,
+    ],
     {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', logFd, logFd],
+      detached: process.platform !== 'win32',
     }
   )
+  closeSync(logFd)
 
-  if (mergeProc.status !== 0) {
-    spawnSync('git', ['merge', '--abort'], { stdio: 'ignore' })
-    return {
-      ok: false,
-      error: `Failed to merge ${skillRef} into baseline ${baseSha}:\n${mergeProc.stdout || ''}\n${mergeProc.stderr || ''}`.trim(),
-    }
-  }
-
-  // Re-install dependencies only if lockfiles changed between HEAD and BASE.
-  const lockDiff = execFileSync(
-    'git',
-    [
-      'diff',
-      '--name-only',
-      headSha,
-      baseSha,
-      '--',
-      'package-lock.json',
-      'app/package-lock.json',
-    ],
-    { encoding: 'utf8' }
-  ).trim()
-
-  if (lockDiff.length > 0) {
-    console.log(
-      `Lockfiles changed between HEAD and BASE (${lockDiff}); running npm ci...`
-    )
-    const ciProc = runCommand('npm', ['ci'], { stdio: 'inherit' })
-    if (ciProc.status !== 0) {
-      return {
-        ok: false,
-        error: `npm ci failed on baseline ${baseSha} (exit code ${ciProc.status})`,
-      }
-    }
-  }
-
-  console.log(`Building unpackaged app for baseline ${baseSha}...`)
-  const buildEnv = { ...process.env }
-  delete buildEnv.GITHUB_ACTIONS
-  const buildProc = runCommand('npm', ['run', 'test:e2e:build:unpackaged'], {
-    stdio: 'inherit',
-    env: buildEnv,
+  let finished = false
+  const completion = new Promise(resolvePromise => {
+    child.once('close', code => {
+      finished = true
+      resolvePromise({ code })
+    })
+    child.once('error', error => {
+      finished = true
+      resolvePromise({ code: 1, error })
+    })
   })
-  if (buildProc.status !== 0) {
-    return {
-      ok: false,
-      error: `Unpackaged build failed on baseline ${baseSha} (exit code ${buildProc.status})`,
-    }
-  }
 
-  return { ok: true, error: null }
+  // Do not keep Node alive if HEAD scenarios succeed and we cancel/ignore the base build.
+  child.unref()
+
+  return {
+    worktreeDir,
+    statusFile,
+    logFile,
+    isFinished: () => finished,
+    wait: () => completion,
+    cancel: () => {
+      if (!finished) {
+        killProcessTree(child.pid)
+      }
+    },
+  }
 }
 
 function parseArgs(argv) {
@@ -352,8 +466,20 @@ function parseArgs(argv) {
   return opts
 }
 
-function main() {
+async function main() {
   const opts = parseArgs(process.argv.slice(2))
+
+  if (opts['prepare-base']) {
+    prepareBaseWorktree({
+      repoDir: opts['repo-dir'],
+      worktreeDir: opts['worktree-dir'],
+      baseSha: opts['base-sha'],
+      skillRef: opts['skill-ref'],
+      statusFile: opts['status-file'],
+    })
+    return
+  }
+
   const planPath = opts.plan
   const platform = opts.platform
   const baseSha = opts['base-sha']
@@ -378,6 +504,26 @@ function main() {
 
   mkdirSync(evidenceDir, { recursive: true })
 
+  // Start building BASE_SHA in a separate worktree in parallel with HEAD scenarios.
+  // Any failure is completely ignored unless at least one HEAD scenario actually fails.
+  let baseBuild = null
+  let baseBuildStartError = null
+  if (scenarios.length > 0 && baseSha !== headSha) {
+    try {
+      baseBuild = startParallelBaseBuild({
+        repoDir: process.cwd(),
+        baseSha,
+        skillRef,
+      })
+      console.log(
+        `[${platform}] Started parallel BASE ${baseSha} build in ${baseBuild.worktreeDir}`
+      )
+    } catch (error) {
+      baseBuildStartError = `Failed to start parallel BASE ${baseSha} build: ${error.message}`
+      console.warn(`[${platform}] ${baseBuildStartError}`)
+    }
+  }
+
   // Phase 1: Run all matching scenarios on HEAD_SHA.
   const headResults = new Map()
   for (const scenario of scenarios) {
@@ -398,18 +544,54 @@ function main() {
     )
   }
 
-  // Phase 2: Lazy A/B — only build and run BASE_SHA for scenarios that failed on HEAD.
+  // Phase 2: Lazy A/B — only await BASE_SHA build if any scenario failed on HEAD.
   const failedOnHead = scenarios.filter(
     s => headResults.get(s.id)?.status === 'fail'
   )
   const baseResults = new Map()
   let baseSetupError = null
 
-  if (failedOnHead.length > 0) {
+  if (failedOnHead.length === 0) {
+    if (baseBuild) {
+      if (baseBuild.isFinished()) {
+        console.log(
+          `[${platform}] No HEAD failures; ignoring completed parallel BASE build.`
+        )
+      } else {
+        console.log(
+          `[${platform}] No HEAD failures; cancelling in-progress parallel BASE build.`
+        )
+        baseBuild.cancel()
+      }
+    }
+  } else if (baseBuildStartError) {
+    baseSetupError = baseBuildStartError
+    console.error(`[${platform}] ${baseSetupError}`)
+  } else if (baseBuild) {
     console.log(
-      `[${platform}] ${failedOnHead.length} scenario(s) failed on HEAD; verifying on BASE ${baseSha}...`
+      `[${platform}] ${failedOnHead.length} scenario(s) failed on HEAD; awaiting parallel BASE ${baseSha} build...`
     )
-    const setup = checkoutAndMergeBase({ baseSha, headSha, skillRef })
+    const { code } = await baseBuild.wait()
+    let setup = null
+    if (existsSync(baseBuild.statusFile)) {
+      try {
+        setup = JSON.parse(readFileSync(baseBuild.statusFile, 'utf8'))
+      } catch (error) {
+        setup = {
+          ok: false,
+          error: `Parallel BASE build wrote invalid status JSON: ${error.message}`,
+        }
+      }
+    } else {
+      const logTail = existsSync(baseBuild.logFile)
+        ? readFileSync(baseBuild.logFile, 'utf8').slice(-2000)
+        : ''
+      setup = {
+        ok: false,
+        error: `Parallel BASE build exited with code ${code} without status file.\n${logTail}`.trim(),
+      }
+    }
+
     if (!setup.ok) {
       baseSetupError = setup.error
       console.error(`[${platform}] ${baseSetupError}`)
@@ -425,6 +607,7 @@ function main() {
           model,
           autoTier,
           timeoutMs,
+          cwd: baseBuild.worktreeDir,
         })
         baseResults.set(scenario.id, result)
         console.log(
@@ -462,5 +645,8 @@ function main() {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  main()
+  main().catch(error => {
+    console.error(error)
+    process.exitCode = 1
+  })
 }

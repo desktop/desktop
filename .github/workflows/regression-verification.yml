@@ -292,10 +292,12 @@ jobs:
           unset GITHUB_ACTIONS
           npm run test:e2e:build:unpackaged
 
-      - name: Run verification scenarios (with lazy A/B on BASE_SHA for failures)
+      - name: Run verification scenarios (with parallel BASE_SHA build for lazy A/B)
         shell: bash
         env:
           COPILOT_GITHUB_TOKEN: ${{ github.token }}
+          npm_config_arch: ${{ matrix.arch }}
+          TARGET_ARCH: ${{ matrix.arch }}
         run: |
           node "${RUNNER_TEMP}/regression-verification/run-verification.mjs" \
             --plan .regression-artifacts/test-plan.json \
