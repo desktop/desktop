@@ -158,6 +158,14 @@ describe('regression-verification A/B classification & report', () => {
       quoteWindowsCmdArg('say "hello" & bye'),
       '"say \\"hello\\" & bye"'
     )
+    assert.strictEqual(
+      quoteWindowsCmdArg('C:\\path with spaces\\'),
+      '"C:\\path with spaces\\\\"'
+    )
+    assert.strictEqual(
+      quoteWindowsCmdArg('escaped \\"quote\\" here'),
+      '"escaped \\\\\\"quote\\\\\\" here"'
+    )
   })
 
   it('aggregates cross-OS results, renders summary, and guards baseline advance', () => {

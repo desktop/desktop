@@ -146,7 +146,29 @@ export function quoteWindowsCmdArg(arg) {
   if (str.length === 0) {
     return '""'
   }
-  return /[\s"&|<>^()]/.test(str) ? `"${str.replace(/"/g, '\\"')}"` : str
+  if (!/[\s"&|<>^()]/.test(str)) {
+    return str
+  }
+  let result = ''
+  let backslashes = 0
+  for (const ch of str) {
+    if (ch === '\\') {
+      backslashes++
+    } else if (ch === '"') {
+      result += '\\'.repeat(backslashes * 2 + 1) + '"'
+      backslashes = 0
+    } else {
+      if (backslashes > 0) {
+        result += '\\'.repeat(backslashes)
+        backslashes = 0
+      }
+      result += ch
+    }
+  }
+  if (backslashes > 0) {
+    result += '\\'.repeat(backslashes * 2)
+  }
+  return `"${result}"`
 }
 
 function runCommand(command, args, options = {}) {
