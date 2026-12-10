@@ -310,7 +310,11 @@ function seedRepository(repoDir, env, fixture = 'basic') {
 
   if (fixture === 'diff-edge-cases') {
     runGit(['config', 'core.autocrlf', 'input'])
-    runGit(['config', 'core.fileMode', 'true'])
+    runGit([
+      'config',
+      'core.fileMode',
+      process.platform === 'win32' ? 'false' : 'true',
+    ])
     fs.writeFileSync(
       path.join(repoDir, 'crlf-file.txt'),
       'first line\nsecond line\nthird line\n'
@@ -357,7 +361,11 @@ function seedRepository(repoDir, env, fixture = 'basic') {
       path.join(repoDir, 'long-context.txt'),
       `${editedLong.join('\n')}\n`
     )
-    fs.chmodSync(modeFile, 0o755)
+    if (process.platform === 'win32') {
+      runGit(['update-index', '--chmod=+x', 'mode-only.sh'])
+    } else {
+      fs.chmodSync(modeFile, 0o755)
+    }
     fs.writeFileSync(path.join(repoDir, 'modified-image.png'), bluePng)
     return
   }
