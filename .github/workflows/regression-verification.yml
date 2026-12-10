@@ -197,8 +197,7 @@ jobs:
     name: Verify (${{ matrix.friendlyName }})
     needs: plan
     if: >-
-      needs.plan.outputs.action == 'verify' &&
-      inputs.dry_run != true
+      needs.plan.outputs.action == 'verify' && inputs.dry_run != true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     strategy:
@@ -286,7 +285,8 @@ jobs:
           unset GITHUB_ACTIONS
           npm run test:e2e:build:unpackaged
 
-      - name: Run verification scenarios (with parallel BASE_SHA build for lazy A/B)
+      - name:
+          Run verification scenarios (with parallel BASE_SHA build for lazy A/B)
         shell: bash
         env:
           COPILOT_GITHUB_TOKEN: ${{ github.token }}
@@ -319,10 +319,8 @@ jobs:
     name: Report & Update Baseline
     needs: [plan, verify]
     if: >-
-      always() &&
-      needs.plan.result == 'success' &&
-      needs.plan.outputs.action != 'bootstrap' &&
-      needs.plan.outputs.action != 'noop'
+      always() && needs.plan.result == 'success' && needs.plan.outputs.action !=
+      'bootstrap' && needs.plan.outputs.action != 'noop'
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
