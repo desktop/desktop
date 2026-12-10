@@ -793,7 +793,12 @@ async function cmdCleanup(flags) {
   await killPidTree(state.pid)
   await killPidTree(state.daemonPid)
 
-  fs.rmSync(state.runDir, { recursive: true, force: true })
+  fs.rmSync(state.runDir, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 150,
+  })
 
   if (fs.existsSync(CURRENT_RUN_FILE)) {
     const current = fs.readFileSync(CURRENT_RUN_FILE, 'utf8').trim()
