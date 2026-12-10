@@ -215,8 +215,10 @@ export abstract class BaseMultiCommitOperation extends React.Component<IMultiCom
     // result has landed in state.
     const stepKind =
       returnToStepKind ??
-      (state.useCopilotConflictResolution
+      (state.copilotConflictResolution.kind === 'completed'
         ? MultiCommitOperationStepKind.ShowCopilotConflicts
+        : state.copilotConflictResolution.kind === 'running'
+        ? MultiCommitOperationStepKind.ShowCopilotConflictsLoading
         : MultiCommitOperationStepKind.ShowConflicts)
     return dispatcher.setMultiCommitOperationStep(repository, {
       kind: stepKind,
@@ -320,21 +322,31 @@ export abstract class BaseMultiCommitOperation extends React.Component<IMultiCom
           this.props.workingDirectory,
           step.conflictState.manualResolutions
         )
+        const { copilotConflictResolution } = this.props.state
         return (
           <CopilotConflictsLoadingDialog
             repository={this.props.repository}
             dispatcher={this.props.dispatcher}
             conflictState={step.conflictState}
             conflictedFilePaths={conflictedFiles.map(f => f.path)}
-            progress={this.props.state.copilotResolutionProgress}
+            progress={
+              copilotConflictResolution.kind === 'running'
+                ? copilotConflictResolution.progress
+                : null
+            }
             operationKind={this.props.state.operationDetail.kind}
-            model={this.props.copilotConflictResolutionModel}
+            model={
+              copilotConflictResolution.kind === 'running'
+                ? copilotConflictResolution.model
+                : this.props.copilotConflictResolutionModel
+            }
             onAbort={this.onConfirmingAbort}
             onDismissed={this.onConflictsDialogDismissed}
           />
         )
       }
-      case MultiCommitOperationStepKind.ShowCopilotConflicts:
+      case MultiCommitOperationStepKind.ShowCopilotConflicts: {
+        const { copilotConflictResolution } = this.props.state
         return (
           <CopilotConflictsDialog
             repository={this.props.repository}
@@ -342,12 +354,25 @@ export abstract class BaseMultiCommitOperation extends React.Component<IMultiCom
             conflictState={step.conflictState}
             workingDirectory={this.props.workingDirectory}
             operationKind={this.props.state.operationDetail.kind}
-            copilotResolutions={this.props.state.copilotResolutions}
-            copilotResolutionSummary={this.props.state.copilotResolutionSummary}
-            copilotSkippedFiles={this.props.state.copilotSkippedFiles}
+            copilotResolutions={
+              copilotConflictResolution.kind === 'completed'
+                ? copilotConflictResolution.resolutions
+                : null
+            }
+            copilotResolutionSummary={
+              copilotConflictResolution.kind === 'completed'
+                ? copilotConflictResolution.summary
+                : null
+            }
+            copilotSkippedFiles={
+              copilotConflictResolution.kind === 'completed'
+                ? copilotConflictResolution.skippedFiles
+                : null
+            }
             model={
-              this.props.state.copilotResolutionModel ??
-              this.props.copilotConflictResolutionModel
+              copilotConflictResolution.kind === 'completed'
+                ? copilotConflictResolution.model
+                : this.props.copilotConflictResolutionModel
             }
             resolvedExternalEditor={this.props.resolvedExternalEditor}
             openFileInExternalEditor={this.props.openFileInExternalEditor}
@@ -357,6 +382,7 @@ export abstract class BaseMultiCommitOperation extends React.Component<IMultiCom
             emoji={this.props.emoji}
           />
         )
+      }
       default:
         return assertNever(
           step,
