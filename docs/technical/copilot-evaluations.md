@@ -116,8 +116,8 @@ the next variable). The adapter never reads Desktop secure storage or discovers
 a logged-in CLI account. The selected model is sent unchanged, with the
 production built-in reasoning default left unset.
 
-Live evaluation sessions use `github/desktop-evals:assisted-commit` feature
-attribution; application sessions retain `github/desktop:assisted-commit`. By
+Live evaluation sessions use `github/desktop-evals/assisted-commit` feature
+attribution; application sessions retain `github/desktop/assisted-commit`. By
 default both use the `copilot-desktop` integration ID, so `copilot-desktop`
 usage metrics must filter by feature attribution to separate evaluations from
 user activity. Evaluation callers authenticating with a token bound to another

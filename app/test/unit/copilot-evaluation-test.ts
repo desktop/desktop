@@ -460,7 +460,7 @@ describe('Copilot evaluation adapter', () => {
     for (const call of createSession.mock.calls) {
       assert.strictEqual(
         call.arguments[0].clientName,
-        'github/desktop-evals:assisted-commit'
+        'github/desktop-evals/assisted-commit'
       )
     }
   })

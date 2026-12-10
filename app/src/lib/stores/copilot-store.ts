@@ -146,9 +146,9 @@ export type CopilotFeature =
  * overrides, or abandonment.
  */
 const CopilotClientNames: Readonly<Record<CopilotFeature, string>> = {
-  'commit-message-generation': 'github/desktop:commit-message-generation',
-  'conflict-resolution': 'github/desktop:conflict-resolution',
-  'assisted-commit': 'github/desktop:assisted-commit',
+  'commit-message-generation': 'github/desktop/commit-message-generation',
+  'conflict-resolution': 'github/desktop/conflict-resolution',
+  'assisted-commit': 'github/desktop/assisted-commit',
 }
 
 /** Concrete session config produced by resolving a {@link CopilotModelRequest}. */
