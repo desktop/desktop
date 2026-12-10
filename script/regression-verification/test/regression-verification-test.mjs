@@ -1,4 +1,8 @@
 import assert from 'node:assert'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import {
   determineBaselineAction,
@@ -14,6 +18,7 @@ import {
 } from '../plan.mjs'
 import { aggregateResults, renderMarkdownReport } from '../report.mjs'
 import {
+  applySkillDelta,
   classifyScenarioResult,
   parseScenarioResult,
   quoteWindowsCmdArg,
@@ -340,5 +345,56 @@ describe('regression-verification A/B classification & report', () => {
     })
     assert.strictEqual(inconclusive.infraErrors.length, 2)
     assert.strictEqual(inconclusive.shouldAdvanceBaseline, false)
+  })
+
+  it('applies only the isolated skill delta without importing newer development commits into BASE', () => {
+    const repoDir = mkdtempSync(join(tmpdir(), 'regression-skill-delta-'))
+    const git = args =>
+      execFileSync('git', ['-C', repoDir, ...args], {
+        encoding: 'utf8',
+      }).trim()
+
+    try {
+      git(['init', '-b', 'development'])
+      git(['config', 'user.name', 'Test User'])
+      git(['config', 'user.email', 'test@example.com'])
+
+      // Commit 1 (BASE): app behavior is good.
+      writeFileSync(join(repoDir, 'app.txt'), 'base-good\n')
+      git(['add', 'app.txt'])
+      git(['commit', '-m', 'BASE commit'])
+      const baseSha = git(['rev-parse', 'HEAD'])
+
+      // Commit 2 (HEAD on development): introduces a regression in app.txt.
+      writeFileSync(join(repoDir, 'app.txt'), 'head-regressed\n')
+      git(['add', 'app.txt'])
+      git(['commit', '-m', 'HEAD regression commit'])
+
+      // Skill branch created from newer development tip, adding only skill files.
+      git(['checkout', '-b', 'verify-desktop-skill-backup'])
+      writeFileSync(join(repoDir, 'skill.txt'), 'verify-hook\n')
+      git(['add', 'skill.txt'])
+      git(['commit', '-m', 'Add verification skill'])
+
+      // Check out older BASE_SHA and apply isolated skill delta.
+      git(['checkout', '--detach', baseSha])
+      const result = applySkillDelta({
+        repoDir,
+        skillRef: 'verify-desktop-skill-backup',
+        baseBranchRef: 'development',
+      })
+
+      assert.strictEqual(result.ok, true)
+      assert.strictEqual(
+        readFileSync(join(repoDir, 'skill.txt'), 'utf8'),
+        'verify-hook\n'
+      )
+      assert.strictEqual(
+        readFileSync(join(repoDir, 'app.txt'), 'utf8'),
+        'base-good\n'
+      )
+    } finally {
+      rmSync(repoDir, { recursive: true, force: true })
+    }
   })
 })

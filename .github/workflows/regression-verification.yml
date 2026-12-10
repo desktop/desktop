@@ -238,16 +238,20 @@ jobs:
           name: test-plan
           path: .regression-artifacts
 
-      - name: Checkout HEAD_SHA and merge verification skill branch
+      - name: Checkout HEAD_SHA and apply verification skill delta
         id: merge-skill
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout --detach --force "${{ needs.plan.outputs.head_sha }}"
+          git fetch --no-tags origin development
           git fetch --no-tags origin "+refs/heads/${SKILL_REF}:refs/remotes/origin/${SKILL_REF}"
-          if ! git merge --no-edit --no-ff "origin/${SKILL_REF}"; then
-            git merge --abort || true
+          git checkout --detach --force "${{ needs.plan.outputs.head_sha }}"
+          if ! node "${RUNNER_TEMP}/regression-verification/run-verification.mjs" \
+            --apply-skill \
+            --repo-dir "." \
+            --skill-ref "origin/${SKILL_REF}" \
+            --base-branch-ref "origin/development"; then
             mkdir -p .regression-artifacts
             node -e '
               const fs = require("fs");
@@ -258,7 +262,7 @@ jobs:
                   baseSha: process.argv[3],
                   headSha: process.argv[4],
                   completedAt: new Date().toISOString(),
-                  infraError: `Merge conflict merging origin/${process.argv[5]} into HEAD ${process.argv[4]}`,
+                  infraError: `Failed to apply skill delta from origin/${process.argv[5]} onto HEAD ${process.argv[4]}`,
                   scenarios: [],
                 }, null, 2) + "\n"
               );

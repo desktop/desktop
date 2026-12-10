@@ -317,11 +317,93 @@ function executeScenario({
   }
 }
 
+/**
+ * Apply only the isolated skill/hook delta (`merge-base(baseBranchRef, skillRef)..skillRef`)
+ * onto the current checkout in `repoDir`, preserving the target application revision
+ * without pulling in newer development commits from `skillRef`'s ancestry.
+ */
+export function applySkillDelta({
+  repoDir,
+  skillRef,
+  baseBranchRef = 'origin/development',
+}) {
+  const skillBase = execFileSync(
+    'git',
+    ['-C', repoDir, 'merge-base', baseBranchRef, skillRef],
+    { encoding: 'utf8' }
+  ).trim()
+
+  const patch = execFileSync(
+    'git',
+    ['-C', repoDir, 'diff', '--binary', `${skillBase}..${skillRef}`],
+    { maxBuffer: 50 * 1024 * 1024 }
+  )
+
+  if (patch.length === 0) {
+    return { ok: true, skillBase, error: null }
+  }
+
+  const applyProc = spawnSync(
+    'git',
+    ['-C', repoDir, 'apply', '--3way', '--index'],
+    {
+      input: patch,
+      encoding: 'utf8',
+      maxBuffer: 50 * 1024 * 1024,
+    }
+  )
+
+  if (applyProc.status !== 0) {
+    spawnSync('git', ['-C', repoDir, 'reset', '--hard', 'HEAD'], {
+      stdio: 'ignore',
+    })
+    spawnSync('git', ['-C', repoDir, 'clean', '-fd'], {
+      stdio: 'ignore',
+    })
+    return {
+      ok: false,
+      skillBase,
+      error: `Failed to apply skill delta ${skillBase.slice(0, 10)}..${skillRef}:\n${applyProc.stdout || ''}\n${applyProc.stderr || ''}`.trim(),
+    }
+  }
+
+  const commitProc = spawnSync(
+    'git',
+    [
+      '-C',
+      repoDir,
+      '-c',
+      'user.name=github-actions[bot]',
+      '-c',
+      'user.email=41898282+github-actions[bot]@users.noreply.github.com',
+      'commit',
+      '--no-verify',
+      '-m',
+      `Apply verification skill delta from ${skillRef}`,
+    ],
+    {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }
+  )
+
+  if (commitProc.status !== 0) {
+    return {
+      ok: false,
+      skillBase,
+      error: `Failed to commit applied skill delta from ${skillRef}:\n${commitProc.stdout || ''}\n${commitProc.stderr || ''}`.trim(),
+    }
+  }
+
+  return { ok: true, skillBase, error: null }
+}
+
 function prepareBaseWorktree({
   repoDir,
   worktreeDir,
   baseSha,
   skillRef,
+  baseBranchRef = 'origin/development',
   statusFile,
 }) {
   const writeStatus = payload => {
@@ -336,24 +418,18 @@ function prepareBaseWorktree({
       { stdio: 'inherit' }
     )
 
-    console.log(`Merging ${skillRef} into baseline ${baseSha}...`)
-    const mergeProc = spawnSync(
-      'git',
-      ['-C', worktreeDir, 'merge', '--no-edit', '--no-ff', skillRef],
-      {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      }
-    )
+    console.log(`Applying isolated skill delta from ${skillRef} onto baseline ${baseSha}...`)
+    const applied = applySkillDelta({
+      repoDir: worktreeDir,
+      skillRef,
+      baseBranchRef,
+    })
 
-    if (mergeProc.status !== 0) {
-      spawnSync('git', ['-C', worktreeDir, 'merge', '--abort'], {
-        stdio: 'ignore',
-      })
+    if (!applied.ok) {
       writeStatus({
         ok: false,
         worktreeDir,
-        error: `Failed to merge ${skillRef} into baseline ${baseSha}:\n${mergeProc.stdout || ''}\n${mergeProc.stderr || ''}`.trim(),
+        error: applied.error,
       })
       process.exitCode = 1
       return
@@ -491,12 +567,30 @@ function parseArgs(argv) {
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
 
+  if (opts['apply-skill']) {
+    const result = applySkillDelta({
+      repoDir: opts['repo-dir'] || process.cwd(),
+      skillRef: opts['skill-ref'] || 'origin/verify-desktop-skill-backup',
+      baseBranchRef: opts['base-branch-ref'] || 'origin/development',
+    })
+    if (!result.ok) {
+      console.error(result.error)
+      process.exitCode = 1
+    } else {
+      console.log(
+        `Applied isolated skill delta (${result.skillBase.slice(0, 10)}..${opts['skill-ref'] || 'origin/verify-desktop-skill-backup'})`
+      )
+    }
+    return
+  }
+
   if (opts['prepare-base']) {
     prepareBaseWorktree({
       repoDir: opts['repo-dir'],
       worktreeDir: opts['worktree-dir'],
       baseSha: opts['base-sha'],
       skillRef: opts['skill-ref'],
+      baseBranchRef: opts['base-branch-ref'] || 'origin/development',
       statusFile: opts['status-file'],
     })
     return
