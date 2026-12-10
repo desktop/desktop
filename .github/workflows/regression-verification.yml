@@ -54,7 +54,8 @@ permissions:
 env:
   NODE_VERSION: 24.22.2
   SKILL_REF: ${{ inputs.skill_ref || 'verify-desktop-skill-backup' }}
-  MAX_SCENARIOS: ${{ inputs.max_scenarios || '8' }}
+  # Temporary: cap to 3 scenarios on feature-branch push test; restore '8' before merging.
+  MAX_SCENARIOS: ${{ inputs.max_scenarios || (github.event_name == 'push' && '3' || '8') }}
   COPILOT_MODEL: ${{ inputs.model || '' }}
 
 jobs:
@@ -94,11 +95,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Temporary: override base_sha on feature-branch push test; remove before merging.
+          BASE_OVERRIDE="${{ inputs.base_sha || (github.event_name == 'push' && '36f3b821f5' || '') }}"
           node script/regression-verification/baseline.mjs resolve \
             --repo "${{ github.repository }}" \
             --workflow "regression-verification.yml" \
             --head-sha "${{ steps.head.outputs.sha }}" \
-            --base-sha-override "${{ inputs.base_sha || '' }}"
+            --base-sha-override "${BASE_OVERRIDE}"
 
       - name: Initialize baseline on first run
         if: steps.baseline.outputs.action == 'bootstrap'
