@@ -835,7 +835,7 @@ export class CopilotStore extends BaseStore {
           : getManagedCommitEnvironment(repositoryPath)),
         GH_HOST: getCopilotGHHost(account),
         GITHUB_COPILOT_INTEGRATION_ID: `copilot-desktop${
-          __DEV__ ? '-dev' : ''
+          __DEV_SECRETS__ ? '-dev' : ''
         }`,
       },
       workingDirectory: repositoryPath,

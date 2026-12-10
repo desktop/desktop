@@ -301,19 +301,22 @@ describe('Copilot evaluation adapter', () => {
   })
 
   it('resolves evaluation integration ID only from DESKTOP_EVAL_COPILOT_INTEGRATION_ID', async () => {
-    assert.strictEqual(getCopilotEvaluationIntegrationId({}), 'copilot-desktop')
+    assert.strictEqual(
+      getCopilotEvaluationIntegrationId({}),
+      'copilot-desktop-dev'
+    )
     assert.strictEqual(
       getCopilotEvaluationIntegrationId({
         GITHUB_COPILOT_INTEGRATION_ID: 'agentic-workflows',
       }),
-      'copilot-desktop'
+      'copilot-desktop-dev'
     )
     assert.strictEqual(
       getCopilotEvaluationIntegrationId({
         DESKTOP_EVAL_COPILOT_INTEGRATION_ID: '   ',
         GITHUB_COPILOT_INTEGRATION_ID: 'agentic-workflows',
       }),
-      'copilot-desktop'
+      'copilot-desktop-dev'
     )
     assert.strictEqual(
       getCopilotEvaluationIntegrationId({
