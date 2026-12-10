@@ -46,13 +46,16 @@ try {
   // ignore
 }
 
-// Subclass BrowserWindow so every window opens at the exact recording viewport
-// from frame 0, stays completely invisible, and still composites frames cleanly
-// for screenshots and Playwright video recording on any branch (with or without
-// product-side DESKTOP_E2E_HEADLESS hooks).
+// Wrap BrowserWindow via a Proxy construct trap (rather than subclassing, which
+// breaks BrowserWindow.getAllWindows() in Electron 38+) so every window opens
+// at the exact recording viewport from frame 0, stays completely invisible, and
+// still composites frames cleanly for screenshots and Playwright video
+// recording on any branch (with or without product-side DESKTOP_E2E_HEADLESS
+// hooks).
 const OriginalBrowserWindow = electron.BrowserWindow
-class HeadlessBrowserWindow extends OriginalBrowserWindow {
-  constructor(options = {}) {
+const HeadlessBrowserWindow = new Proxy(OriginalBrowserWindow, {
+  construct(target, args) {
+    const options = args[0] || {}
     const nextOptions = {
       ...options,
       width: targetWidth,
@@ -67,20 +70,33 @@ class HeadlessBrowserWindow extends OriginalBrowserWindow {
         paintWhenInitiallyHidden: true,
       },
     }
-    super(nextOptions)
+    const win = Reflect.construct(target, [nextOptions, ...args.slice(1)])
     try {
-      this.webContents.setBackgroundThrottling(false)
+      win.webContents.setBackgroundThrottling(false)
     } catch {
       // ignore
     }
-  }
-
-  show() {}
-  showInactive() {}
-  focus() {}
-  moveTop() {}
-  setAlwaysOnTop() {}
-}
+    const noop = () => {}
+    for (const method of [
+      'show',
+      'showInactive',
+      'focus',
+      'moveTop',
+      'setAlwaysOnTop',
+    ]) {
+      try {
+        Object.defineProperty(win, method, {
+          value: noop,
+          configurable: true,
+          writable: true,
+        })
+      } catch {
+        // ignore
+      }
+    }
+    return win
+  },
+})
 
 // Isolate main-process clipboard in-memory per Electron process so parallel
 // runs never touch the host clipboard (even on branches without E2E IPC hooks).
