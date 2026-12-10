@@ -488,6 +488,16 @@ export enum RepositorySectionTab {
 }
 
 /**
+ * State of commit message generation for a repository.
+ *
+ * When generating, an AbortController is always present so the in-flight
+ * request can be cancelled.
+ */
+export type CommitMessageGenerationState =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'generating'; readonly abortController: AbortController }
+
+/**
  * Stores information about a merge conflict when it occurs
  */
 export type MergeConflictState = {
@@ -609,11 +619,8 @@ export interface IRepositoryState {
   /** Is a commit in progress? */
   readonly isCommitting: boolean
 
-  /** Is generating a commit message? */
-  readonly isGeneratingCommitMessage: boolean
-
-  /** Controller used to cancel an in-flight commit message generation. */
-  readonly commitMessageGenerationAbortController: AbortController | null
+  /** State of commit message generation for the repository. */
+  readonly commitMessageGeneration: CommitMessageGenerationState
 
   /** Commit being amended, or null if none. */
   readonly commitToAmend: Commit | null
