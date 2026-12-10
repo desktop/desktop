@@ -1,10 +1,6 @@
 name: Regression Verification
 
 on:
-  # Temporary trigger for testing this workflow on a feature branch; remove before merging.
-  push:
-    branches:
-      - sergiou87-regression-verification-workflow
   schedule:
     # Nightly at 06:00 UTC
     - cron: '0 6 * * *'
@@ -54,8 +50,7 @@ permissions:
 env:
   NODE_VERSION: 24.22.2
   SKILL_REF: ${{ inputs.skill_ref || 'verify-desktop-skill-backup' }}
-  # Temporary: cap to 3 scenarios on feature-branch push test; restore '8' before merging.
-  MAX_SCENARIOS: ${{ inputs.max_scenarios || (github.event_name == 'push' && '3' || '8') }}
+  MAX_SCENARIOS: ${{ inputs.max_scenarios || '8' }}
   COPILOT_MODEL: ${{ inputs.model || '' }}
 
 jobs:
@@ -95,13 +90,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Temporary: override base_sha on feature-branch push test; remove before merging.
-          BASE_OVERRIDE="${{ inputs.base_sha || (github.event_name == 'push' && '36f3b821f5' || '') }}"
           node script/regression-verification/baseline.mjs resolve \
             --repo "${{ github.repository }}" \
             --workflow "regression-verification.yml" \
             --head-sha "${{ steps.head.outputs.sha }}" \
-            --base-sha-override "${BASE_OVERRIDE}"
+            --base-sha-override "${{ inputs.base_sha }}"
 
       - name: Initialize baseline on first run
         if: steps.baseline.outputs.action == 'bootstrap'
