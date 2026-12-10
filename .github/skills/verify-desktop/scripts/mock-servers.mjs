@@ -162,7 +162,7 @@ function getSelfSignedLocalhostCert() {
         '-addext',
         'subjectAltName=IP:127.0.0.1,DNS:localhost',
       ],
-      { encoding: 'utf8' }
+      { encoding: 'utf8', windowsHide: true }
     )
     if (res.status === 0 && fs.existsSync(keyPath) && fs.existsSync(certPath)) {
       cachedCert = {
@@ -270,56 +270,27 @@ export class MockGitHubApiServer {
     const barePath = path.join(this.bareRemotesDir, `${safeSlug}.git`)
     if (!fs.existsSync(barePath)) {
       fs.mkdirSync(barePath, { recursive: true })
-      spawnSync('git', ['init', '--bare', '-b', 'main'], {
-        cwd: barePath,
-        env: this.bareRemotesEnv,
-        stdio: 'ignore',
-      })
+      const runBareGit = (args, cwd) =>
+        spawnSync('git', args, {
+          cwd,
+          env: this.bareRemotesEnv,
+          stdio: 'ignore',
+          windowsHide: true,
+        })
+      runBareGit(['init', '--bare', '-b', 'main'], barePath)
       const seedDir = path.join(this.bareRemotesDir, `${safeSlug}-seed`)
       fs.rmSync(seedDir, { recursive: true, force: true })
       fs.mkdirSync(seedDir, { recursive: true })
-      spawnSync('git', ['init', '-b', 'main'], {
-        cwd: seedDir,
-        env: this.bareRemotesEnv,
-        stdio: 'ignore',
-      })
-      spawnSync('git', ['config', 'user.name', 'GitHub Desktop Verify'], {
-        cwd: seedDir,
-        env: this.bareRemotesEnv,
-        stdio: 'ignore',
-      })
-      spawnSync('git', ['config', 'user.email', 'desktop-verify@example.com'], {
-        cwd: seedDir,
-        env: this.bareRemotesEnv,
-        stdio: 'ignore',
-      })
+      runBareGit(['init', '-b', 'main'], seedDir)
+      runBareGit(['config', 'user.name', 'GitHub Desktop Verify'], seedDir)
+      runBareGit(['config', 'user.email', 'desktop-verify@example.com'], seedDir)
       fs.writeFileSync(path.join(seedDir, 'README.md'), `# ${name}\n`)
-      spawnSync('git', ['add', '.'], {
-        cwd: seedDir,
-        env: this.bareRemotesEnv,
-        stdio: 'ignore',
-      })
-      spawnSync('git', ['commit', '-m', 'Initial commit'], {
-        cwd: seedDir,
-        env: this.bareRemotesEnv,
-        stdio: 'ignore',
-      })
-      spawnSync('git', ['remote', 'add', 'origin', barePath], {
-        cwd: seedDir,
-        env: this.bareRemotesEnv,
-        stdio: 'ignore',
-      })
-      spawnSync('git', ['push', '-u', 'origin', 'main'], {
-        cwd: seedDir,
-        env: this.bareRemotesEnv,
-        stdio: 'ignore',
-      })
+      runBareGit(['add', '.'], seedDir)
+      runBareGit(['commit', '-m', 'Initial commit'], seedDir)
+      runBareGit(['remote', 'add', 'origin', barePath], seedDir)
+      runBareGit(['push', '-u', 'origin', 'main'], seedDir)
       fs.rmSync(seedDir, { recursive: true, force: true })
-      spawnSync('git', ['update-server-info'], {
-        cwd: barePath,
-        env: this.bareRemotesEnv,
-        stdio: 'ignore',
-      })
+      runBareGit(['update-server-info'], barePath)
     }
     const prefix = `/${owner}/${name}.git`
     this.bareRepoHttpMap.set(prefix, barePath)

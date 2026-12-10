@@ -515,7 +515,10 @@ async function main() {
       const shouldTranscode = opts.transcode !== false
       const hasFfmpeg =
         shouldTranscode &&
-        spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' }).status === 0
+        spawnSync('ffmpeg', ['-version'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        }).status === 0
 
       if (hasFfmpeg) {
         const shouldTrim = Boolean(cfg.trimWelcome || opts.trimWelcome)
@@ -537,7 +540,11 @@ async function main() {
               'default=noprint_wrappers=1:nokey=1',
               savedVideoPath,
             ],
-            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+            {
+              encoding: 'utf8',
+              stdio: ['ignore', 'pipe', 'ignore'],
+              windowsHide: true,
+            }
           )
           if (probe.status === 0) {
             const parsed = Number.parseFloat((probe.stdout || '').trim())
@@ -575,7 +582,7 @@ async function main() {
             'pad=ceil(iw/2)*2:ceil(ih/2)*2',
             targetMp4,
           ],
-          { stdio: 'ignore' }
+          { stdio: 'ignore', windowsHide: true }
         )
         if (conv.status === 0 && fs.existsSync(targetMp4)) {
           mp4Path = targetMp4
@@ -1576,7 +1583,7 @@ async function main() {
               'pad=ceil(iw/2)*2:ceil(ih/2)*2',
               outPath,
             ],
-            { stdio: 'pipe' }
+            { stdio: 'pipe', windowsHide: true }
           )
           return { ok: true, path: outPath, frames: frameCount, fps }
         } finally {

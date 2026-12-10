@@ -228,7 +228,12 @@ function seedRepository(repoDir, env, fixture = 'basic') {
 
   fs.mkdirSync(repoDir, { recursive: true })
   const runGit = (args, cwd = repoDir, allowFail = false) => {
-    const res = spawnSync('git', args, { cwd, env, encoding: 'utf8' })
+    const res = spawnSync('git', args, {
+      cwd,
+      env,
+      encoding: 'utf8',
+      windowsHide: true,
+    })
     if (!allowFail && res.status !== 0) {
       fail(`git ${args.join(' ')} failed: ${(res.stderr || '').trim()}`)
     }
@@ -682,6 +687,7 @@ async function cmdLaunch(flags) {
   const child = spawn(process.execPath, [daemonScript, configFile], {
     cwd: repoRoot,
     detached: true,
+    windowsHide: true,
     stdio: ['ignore', logFd, logFd],
   })
   child.unref()
@@ -744,6 +750,7 @@ async function cmdGit(flags, positional) {
       cwd: state.repoDir,
       env,
       encoding: 'utf8',
+      windowsHide: true,
     })
     process.stdout.write(output)
     if (flags.refresh === true) {
