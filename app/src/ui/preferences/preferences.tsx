@@ -14,6 +14,10 @@ import {
 } from '../../lib/git/config'
 import { lookupPreferredEmail } from '../../lib/email'
 import { Shell, getAvailableShells } from '../../lib/shells'
+import {
+  ExternalEditorConfiguration,
+  ShellConfiguration,
+} from '../../lib/app-state'
 import { getAvailableEditors } from '../../lib/editors/lookup'
 import {
   gitAuthorNameIsValid,
@@ -110,15 +114,11 @@ interface IPreferencesProps {
   readonly confirmCommitMessageOverride: boolean
   readonly confirmWorktreeRemoval: boolean
   readonly uncommittedChangesStrategy: UncommittedChangesStrategy
-  readonly selectedExternalEditor: string | null
-  readonly selectedShell: Shell
+  readonly externalEditor: ExternalEditorConfiguration
+  readonly shell: ShellConfiguration
   readonly selectedTheme: ApplicationTheme
   readonly selectedTabSize: number
   readonly alwaysShowWorktreeList: boolean
-  readonly useCustomEditor: boolean
-  readonly customEditor: ICustomIntegration | null
-  readonly useCustomShell: boolean
-  readonly customShell: ICustomIntegration | null
   readonly copilotAppPath: string | null
   readonly repositoryIndicatorsEnabled: boolean
   readonly onEditGlobalGitConfig: () => void
@@ -237,10 +237,17 @@ export class Preferences extends React.Component<
       initialDefaultBranch: null,
       disallowedCharactersMessage: null,
       availableEditors: [],
-      useCustomEditor: this.props.useCustomEditor,
-      customEditor: this.props.customEditor ?? DefaultCustomIntegration,
-      useCustomShell: this.props.useCustomShell,
-      customShell: this.props.customShell ?? DefaultCustomIntegration,
+      useCustomEditor: this.props.externalEditor.kind === 'custom',
+      customEditor:
+        (this.props.externalEditor.kind === 'custom'
+          ? this.props.externalEditor.customEditor
+          : this.props.externalEditor.savedCustomEditor) ??
+        DefaultCustomIntegration,
+      useCustomShell: this.props.shell.kind === 'custom',
+      customShell:
+        (this.props.shell.kind === 'custom'
+          ? this.props.shell.customShell
+          : this.props.shell.savedCustomShell) ?? DefaultCustomIntegration,
       copilotAppPath: this.props.copilotAppPath ?? '',
       useWindowsOpenSSH: false,
       showCommitLengthWarning: false,
@@ -258,9 +265,15 @@ export class Preferences extends React.Component<
       confirmCommitMessageOverride: true,
       confirmWorktreeRemoval: true,
       uncommittedChangesStrategy: defaultUncommittedChangesStrategy,
-      selectedExternalEditor: this.props.selectedExternalEditor,
+      selectedExternalEditor:
+        this.props.externalEditor.kind === 'standard'
+          ? this.props.externalEditor.editor
+          : this.props.externalEditor.savedStandardEditor,
       availableShells: [],
-      selectedShell: this.props.selectedShell,
+      selectedShell:
+        this.props.shell.kind === 'standard'
+          ? this.props.shell.shell
+          : this.props.shell.savedStandardShell,
       repositoryIndicatorsEnabled: this.props.repositoryIndicatorsEnabled,
       initiallySelectedTheme: this.props.selectedTheme,
       initiallySelectedTabSize: this.props.selectedTabSize,
@@ -347,10 +360,17 @@ export class Preferences extends React.Component<
       uncommittedChangesStrategy: this.props.uncommittedChangesStrategy,
       availableShells,
       availableEditors,
-      useCustomEditor: this.props.useCustomEditor,
-      customEditor: this.props.customEditor ?? DefaultCustomIntegration,
-      useCustomShell: this.props.useCustomShell,
-      customShell: this.props.customShell ?? DefaultCustomIntegration,
+      useCustomEditor: this.props.externalEditor.kind === 'custom',
+      customEditor:
+        (this.props.externalEditor.kind === 'custom'
+          ? this.props.externalEditor.customEditor
+          : this.props.externalEditor.savedCustomEditor) ??
+        DefaultCustomIntegration,
+      useCustomShell: this.props.shell.kind === 'custom',
+      customShell:
+        (this.props.shell.kind === 'custom'
+          ? this.props.shell.customShell
+          : this.props.shell.savedCustomShell) ?? DefaultCustomIntegration,
       copilotAppPath: this.props.copilotAppPath ?? '',
       isLoadingGitConfig: false,
     })
@@ -1182,22 +1202,61 @@ export class Preferences extends React.Component<
 
     await dispatcher.setStatsOptOut(this.state.optOutOfUsageTracking, false)
 
-    const { useCustomEditor, customEditor, useCustomShell, customShell } =
-      this.state
+    const {
+      useCustomEditor,
+      customEditor,
+      selectedExternalEditor,
+      useCustomShell,
+      customShell,
+      selectedShell,
+    } = this.state
 
-    const isValidCustomEditor =
+    const isValidCustomEditor = Boolean(
       customEditor && (await isValidCustomIntegration(customEditor))
-    dispatcher.setUseCustomEditor(useCustomEditor && isValidCustomEditor)
-    if (isValidCustomEditor) {
-      dispatcher.setCustomEditor(customEditor)
-    }
+    )
+    const previousSavedCustomEditor =
+      this.props.externalEditor.kind === 'custom'
+        ? this.props.externalEditor.customEditor
+        : this.props.externalEditor.savedCustomEditor
+    const externalEditorConfiguration: ExternalEditorConfiguration =
+      useCustomEditor && isValidCustomEditor
+        ? {
+            kind: 'custom',
+            customEditor,
+            savedStandardEditor: selectedExternalEditor,
+          }
+        : {
+            kind: 'standard',
+            editor: selectedExternalEditor,
+            savedCustomEditor: isValidCustomEditor
+              ? customEditor
+              : previousSavedCustomEditor,
+          }
 
-    const isValidCustomShell =
+    const isValidCustomShell = Boolean(
       customShell && (await isValidCustomIntegration(customShell))
-    dispatcher.setUseCustomShell(useCustomShell && isValidCustomShell)
-    if (isValidCustomShell) {
-      dispatcher.setCustomShell(customShell)
-    }
+    )
+    const previousSavedCustomShell =
+      this.props.shell.kind === 'custom'
+        ? this.props.shell.customShell
+        : this.props.shell.savedCustomShell
+    const shellConfiguration: ShellConfiguration =
+      useCustomShell && isValidCustomShell
+        ? {
+            kind: 'custom',
+            customShell,
+            savedStandardShell: selectedShell,
+          }
+        : {
+            kind: 'standard',
+            shell: selectedShell,
+            savedCustomShell: isValidCustomShell
+              ? customShell
+              : previousSavedCustomShell,
+          }
+
+    await dispatcher.setExternalEditorConfiguration(externalEditorConfiguration)
+    await dispatcher.setShellConfiguration(shellConfiguration)
 
     if (copilotAppPathChanged) {
       await dispatcher.setCopilotAppPath(
@@ -1239,10 +1298,6 @@ export class Preferences extends React.Component<
       this.state.confirmWorktreeRemoval
     )
 
-    if (this.state.selectedExternalEditor) {
-      await dispatcher.setExternalEditor(this.state.selectedExternalEditor)
-    }
-    await dispatcher.setShell(this.state.selectedShell)
     await dispatcher.setConfirmDiscardChangesSetting(
       this.state.confirmDiscardChanges
     )
