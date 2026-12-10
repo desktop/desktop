@@ -302,5 +302,43 @@ describe('regression-verification A/B classification & report', () => {
     })
     assert.strictEqual(partial.infraErrors.length, 1)
     assert.strictEqual(partial.shouldAdvanceBaseline, false)
+
+    // Inconclusive HEAD or BASE results must also block baseline advancement.
+    const inconclusive = aggregateResults({
+      plan,
+      macosResults: {
+        platform: 'macos',
+        infraError: null,
+        scenarios: [
+          {
+            id: 'commit-flow',
+            title: 'Commit flow',
+            commits: ['111aaaa'],
+            classification: 'inconclusive',
+            head: { status: 'inconclusive', summary: 'CLI timed out' },
+            base: null,
+          },
+        ],
+      },
+      windowsResults: {
+        platform: 'windows',
+        infraError: null,
+        scenarios: [
+          {
+            id: 'commit-flow',
+            title: 'Commit flow',
+            commits: ['111aaaa'],
+            classification: 'needs_triage',
+            head: { status: 'fail', summary: 'Button missing' },
+            base: { status: 'inconclusive', summary: 'BASE CLI timed out' },
+          },
+        ],
+      },
+      baseSha: '0000000000',
+      headSha: '1111111111',
+      action: 'verify',
+    })
+    assert.strictEqual(inconclusive.infraErrors.length, 2)
+    assert.strictEqual(inconclusive.shouldAdvanceBaseline, false)
   })
 })

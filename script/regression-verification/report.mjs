@@ -26,6 +26,19 @@ export function aggregateResults({
         infraErrors.push(`Missing verification results for ${platform}.`)
       } else if (data.infraError) {
         infraErrors.push(`${platform}: ${data.infraError}`)
+      } else {
+        const inconclusiveIds = (data.scenarios ?? [])
+          .filter(
+            e =>
+              e.classification === 'inconclusive' ||
+              e.classification === 'needs_triage'
+          )
+          .map(e => e.id)
+        if (inconclusiveIds.length > 0) {
+          infraErrors.push(
+            `${platform}: inconclusive verification result(s) for ${inconclusiveIds.join(', ')}`
+          )
+        }
       }
     }
   }
