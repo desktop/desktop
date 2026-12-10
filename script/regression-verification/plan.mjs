@@ -268,6 +268,7 @@ function main() {
   const outputPath = opts.output || 'test-plan.json'
   const maxScenarios = Number(opts['max-scenarios'] || 8)
   const model = opts.model || ''
+  const autoTier = opts['auto-tier'] || ''
 
   if (!baseSha || !headSha) {
     throw new Error('--base-sha and --head-sha are required')
@@ -309,6 +310,9 @@ function main() {
   ]
   if (model) {
     copilotArgs.push('--model', model)
+  }
+  if (autoTier && (!model || model === 'auto')) {
+    copilotArgs.push('--auto-tier', autoTier)
   }
 
   let stdout = ''

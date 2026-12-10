@@ -194,6 +194,7 @@ function executeScenario({
   commitSha,
   evidenceRoot,
   model,
+  autoTier,
   timeoutMs,
 }) {
   const scenarioEvidenceDir = resolve(evidenceRoot, phase, scenario.id)
@@ -226,6 +227,9 @@ function executeScenario({
   ]
   if (model) {
     copilotArgs.push('--model', model)
+  }
+  if (autoTier && (!model || model === 'auto')) {
+    copilotArgs.push('--auto-tier', autoTier)
   }
 
   const startedAt = Date.now()
@@ -358,6 +362,7 @@ function main() {
   const outputPath = opts.output || `results-${platform}.json`
   const evidenceDir = opts['evidence-dir'] || join('evidence', platform)
   const model = opts.model || ''
+  const autoTier = opts['auto-tier'] || ''
   const timeoutMs = Number(opts['timeout-ms'] || DEFAULT_SCENARIO_TIMEOUT_MS)
 
   if (!planPath || !platform || !baseSha || !headSha) {
@@ -384,6 +389,7 @@ function main() {
       commitSha: headSha,
       evidenceRoot: evidenceDir,
       model,
+      autoTier,
       timeoutMs,
     })
     headResults.set(scenario.id, result)
@@ -417,6 +423,7 @@ function main() {
           commitSha: baseSha,
           evidenceRoot: evidenceDir,
           model,
+          autoTier,
           timeoutMs,
         })
         baseResults.set(scenario.id, result)

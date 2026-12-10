@@ -27,8 +27,16 @@ on:
         default: '8'
         type: string
       model:
-        description: 'Optional Copilot CLI model override'
+        description: 'Optional Copilot CLI model override (defaults to auto)'
         required: false
+        default: 'auto'
+        type: string
+      auto_tier:
+        description:
+          'Copilot CLI Auto routing tier when model is auto (e.g. intelligence,
+          balance, efficiency)'
+        required: false
+        default: 'intelligence'
         type: string
       dry_run:
         description:
@@ -51,7 +59,8 @@ env:
   NODE_VERSION: 24.22.2
   SKILL_REF: ${{ inputs.skill_ref || 'verify-desktop-skill-backup' }}
   MAX_SCENARIOS: ${{ inputs.max_scenarios || '8' }}
-  COPILOT_MODEL: ${{ inputs.model || '' }}
+  COPILOT_MODEL: ${{ inputs.model || 'auto' }}
+  COPILOT_AUTO_TIER: ${{ inputs.auto_tier || 'intelligence' }}
 
 jobs:
   plan:
@@ -159,6 +168,7 @@ jobs:
             --skill-ref "origin/${SKILL_REF}" \
             --max-scenarios "${MAX_SCENARIOS}" \
             --model "${COPILOT_MODEL}" \
+            --auto-tier "${COPILOT_AUTO_TIER}" \
             --output test-plan.json
 
       - name: Upload test plan artifact
@@ -286,6 +296,7 @@ jobs:
             --head-sha "${{ needs.plan.outputs.head_sha }}" \
             --skill-ref "origin/${SKILL_REF}" \
             --model "${COPILOT_MODEL}" \
+            --auto-tier "${COPILOT_AUTO_TIER}" \
             --evidence-dir ".regression-artifacts/evidence/${{ matrix.platform }}" \
             --output ".regression-artifacts/results-${{ matrix.platform }}.json"
 
