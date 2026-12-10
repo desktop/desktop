@@ -7,7 +7,11 @@ import {
   parseBaselinePayload,
   selectLatestBaselineArtifact,
 } from '../baseline.mjs'
-import { extractJsonFromOutput, validateTestPlan } from '../plan.mjs'
+import {
+  extractJsonFromOutput,
+  parseMaxScenarios,
+  validateTestPlan,
+} from '../plan.mjs'
 import { aggregateResults, renderMarkdownReport } from '../report.mjs'
 import {
   classifyScenarioResult,
@@ -151,6 +155,17 @@ describe('regression-verification planner', () => {
       /scenarios/i
     )
     assert.throws(() => validateTestPlan({ scenarios: null }), /scenarios/i)
+  })
+
+  it('validates max_scenarios as optional positive integer', () => {
+    assert.strictEqual(parseMaxScenarios(undefined), 0)
+    assert.strictEqual(parseMaxScenarios(''), 0)
+    assert.strictEqual(parseMaxScenarios('  '), 0)
+    assert.strictEqual(parseMaxScenarios('5'), 5)
+    assert.throws(() => parseMaxScenarios('0'), /positive integer/i)
+    assert.throws(() => parseMaxScenarios('-3'), /positive integer/i)
+    assert.throws(() => parseMaxScenarios('2.5'), /positive integer/i)
+    assert.throws(() => parseMaxScenarios('abc'), /positive integer/i)
   })
 })
 

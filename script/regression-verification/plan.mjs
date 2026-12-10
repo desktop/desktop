@@ -33,6 +33,26 @@ export function extractJsonFromOutput(rawText) {
 }
 
 /**
+ * Parse and validate an optional --max-scenarios value. Empty/omitted means
+ * unlimited (0); any non-empty value must be a positive integer.
+ */
+export function parseMaxScenarios(rawValue) {
+  if (rawValue == null) {
+    return 0
+  }
+  const trimmed = String(rawValue).trim()
+  if (trimmed === '') {
+    return 0
+  }
+  if (!/^[1-9]\d*$/.test(trimmed)) {
+    throw new Error(
+      `Invalid --max-scenarios value "${rawValue}": must be a positive integer`
+    )
+  }
+  return Number.parseInt(trimmed, 10)
+}
+
+/**
  * Validate and normalize a test plan produced by the planner agent.
  */
 export function validateTestPlan(rawPlan, { maxScenarios = 0 } = {}) {
@@ -273,9 +293,7 @@ function main() {
   const headSha = opts['head-sha']
   const skillRef = opts['skill-ref'] || 'origin/verify-desktop-skill-backup'
   const outputPath = opts.output || 'test-plan.json'
-  const parsedMax = Number(opts['max-scenarios'])
-  const maxScenarios =
-    Number.isFinite(parsedMax) && parsedMax > 0 ? Math.floor(parsedMax) : 0
+  const maxScenarios = parseMaxScenarios(opts['max-scenarios'])
   const model = opts.model || ''
   const autoTier = opts['auto-tier'] || ''
 
