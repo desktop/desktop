@@ -6,6 +6,9 @@ import { fileURLToPath } from 'url'
 
 export const DEFAULT_ARTIFACT_NAME = 'regression-baseline'
 export const DEFAULT_BASELINE_FILENAME = 'regression-baseline.json'
+const DEFAULT_MAX_RUN_PAGES = 10
+const DEFAULT_RUNS_PER_PAGE = 100
+const DEFAULT_BASELINE_RETENTION_DAYS = 90
 
 /**
  * Parse a JSON baseline payload and validate that it has a valid commit SHA.
@@ -151,6 +154,58 @@ function downloadBaselineFromRun({ repo, runId, artifactName }) {
   }
 }
 
+/**
+ * Paginate completed workflow runs until the newest successful run containing
+ * an unexpired baseline artifact is found, or history exceeds retention bounds.
+ */
+export function findLatestBaselineRun({
+  fetchRunsPage,
+  fetchRunArtifacts,
+  artifactName = DEFAULT_ARTIFACT_NAME,
+  currentRunId = null,
+  maxPages = DEFAULT_MAX_RUN_PAGES,
+  maxAgeDays = DEFAULT_BASELINE_RETENTION_DAYS,
+  nowMs = Date.now(),
+}) {
+  const cutoffMs = nowMs - maxAgeDays * 24 * 60 * 60 * 1000
+
+  for (let page = 1; page <= maxPages; page++) {
+    const runs = fetchRunsPage(page) ?? []
+    if (runs.length === 0) {
+      break
+    }
+
+    const candidateRuns = runs.filter(
+      run =>
+        run.conclusion === 'success' &&
+        (currentRunId == null || String(run.id) !== String(currentRunId))
+    )
+
+    const artifactsByRunId = new Map()
+    for (const run of candidateRuns) {
+      const artifacts = fetchRunArtifacts(run.id) ?? []
+      artifactsByRunId.set(run.id, artifacts)
+      const selected = selectLatestBaselineArtifact(
+        [run],
+        artifactsByRunId,
+        artifactName
+      )
+      if (selected) {
+        return selected
+      }
+    }
+
+    const oldestRunTime = Math.min(
+      ...runs.map(r => Date.parse(r.created_at ?? '') || nowMs)
+    )
+    if (oldestRunTime < cutoffMs) {
+      break
+    }
+  }
+
+  return null
+}
+
 function resolveBaselineFromGitHub({
   repo,
   workflow,
@@ -169,50 +224,44 @@ function resolveBaselineFromGitHub({
     })
   }
 
-  let runsResponse
-  try {
-    runsResponse = ghApiJson(
-      `repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs?status=completed&per_page=30`
-    )
-  } catch (error) {
-    const stderr = String(error.stderr ?? error.message ?? '')
-    if (stderr.includes('404')) {
-      runsResponse = { workflow_runs: [] }
-    } else {
-      throw error
-    }
-  }
-  const candidateRuns = (runsResponse.workflow_runs ?? []).filter(
-    run =>
-      run.conclusion === 'success' &&
-      (currentRunId == null || String(run.id) !== String(currentRunId))
-  )
-
-  const artifactsByRunId = new Map()
-  for (const run of candidateRuns) {
-    const artifactsResponse = ghApiJson(
-      `repos/${repo}/actions/runs/${run.id}/artifacts?per_page=50`
-    )
-    artifactsByRunId.set(run.id, artifactsResponse.artifacts ?? [])
-    const selected = selectLatestBaselineArtifact(
-      [run],
-      artifactsByRunId,
-      artifactName
-    )
-    if (selected) {
-      const payload = downloadBaselineFromRun({
-        repo,
-        runId: selected.run.id,
-        artifactName,
-      })
-      return {
-        ...determineBaselineAction({
-          baseSha: payload.lastTestedSha,
-          headSha,
-          isManualOverride,
-        }),
-        sourceRunId: String(selected.run.id),
+  const selected = findLatestBaselineRun({
+    artifactName,
+    currentRunId,
+    fetchRunsPage: page => {
+      try {
+        const runsResponse = ghApiJson(
+          `repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs?status=completed&per_page=${DEFAULT_RUNS_PER_PAGE}&page=${page}`
+        )
+        return runsResponse.workflow_runs ?? []
+      } catch (error) {
+        const stderr = String(error.stderr ?? error.message ?? '')
+        if (stderr.includes('404')) {
+          return []
+        }
+        throw error
       }
+    },
+    fetchRunArtifacts: runId => {
+      const artifactsResponse = ghApiJson(
+        `repos/${repo}/actions/runs/${runId}/artifacts?per_page=50`
+      )
+      return artifactsResponse.artifacts ?? []
+    },
+  })
+
+  if (selected) {
+    const payload = downloadBaselineFromRun({
+      repo,
+      runId: selected.run.id,
+      artifactName,
+    })
+    return {
+      ...determineBaselineAction({
+        baseSha: payload.lastTestedSha,
+        headSha,
+        isManualOverride,
+      }),
+      sourceRunId: String(selected.run.id),
     }
   }
 

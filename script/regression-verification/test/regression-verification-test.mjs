@@ -2,6 +2,7 @@ import assert from 'node:assert'
 import { describe, it } from 'node:test'
 import {
   determineBaselineAction,
+  findLatestBaselineRun,
   formatBaselinePayload,
   parseBaselinePayload,
   selectLatestBaselineArtifact,
@@ -49,6 +50,31 @@ describe('regression-verification baseline', () => {
 
     const selected = selectLatestBaselineArtifact(runs, artifacts)
     assert.strictEqual(selected?.run.id, 1)
+  })
+
+  it('paginates workflow run history before falling back to bootstrap', () => {
+    const nowMs = Date.parse('2026-12-10T06:00:00Z')
+    const pages = {
+      1: [
+        { id: 101, conclusion: 'failure', created_at: '2026-12-10T05:00:00Z' },
+        { id: 100, conclusion: 'success', created_at: '2026-12-09T06:00:00Z' },
+      ],
+      2: [
+        { id: 99, conclusion: 'success', created_at: '2026-12-08T06:00:00Z' },
+      ],
+    }
+    const artifactsByRun = {
+      100: [], // e.g., dry run without baseline artifact
+      99: [{ name: 'regression-baseline', expired: false }],
+    }
+
+    const selected = findLatestBaselineRun({
+      fetchRunsPage: page => pages[page] ?? [],
+      fetchRunArtifacts: runId => artifactsByRun[runId] ?? [],
+      nowMs,
+    })
+
+    assert.strictEqual(selected?.run.id, 99)
   })
 
   it('chooses bootstrap on first run, noop on equal SHAs, verify otherwise', () => {
