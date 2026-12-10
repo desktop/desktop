@@ -22,7 +22,9 @@ export async function inferLastPushForRepository(
   repository: Repository
 ): Promise<Date | null> {
   const account = getAccountForRepository(accounts, repository)
-  if (account == null) {
+  // An account assigned to a repository without a GitHub repository doesn't
+  // necessarily belong to its remote's host.
+  if (account == null || repository.gitHubRepository === null) {
     return null
   }
 

@@ -23,12 +23,6 @@ interface IChangesProps {
   readonly isCommitting: boolean
   readonly hideWhitespaceInDiff: boolean
 
-  /**
-   * Called when the user requests to open a binary file in an the
-   * system-assigned application for said file type.
-   */
-  readonly onOpenBinaryFile: (fullPath: string) => void
-
   /** Called when the user requests to open a submodule. */
   readonly onOpenSubmodule: (fullPath: string) => void
 
@@ -127,7 +121,6 @@ export class Changes extends React.Component<IChangesProps, {}> {
           askForConfirmationOnDiscardChanges={
             this.props.askForConfirmationOnDiscardChanges
           }
-          onOpenBinaryFile={this.props.onOpenBinaryFile}
           onOpenSubmodule={this.props.onOpenSubmodule}
           onChangeImageDiffType={this.props.onChangeImageDiffType}
           onHideWhitespaceInDiffChanged={this.onHideWhitespaceInDiffChanged}

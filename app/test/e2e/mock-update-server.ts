@@ -122,6 +122,17 @@ export function createMockUpdateServer(): Promise<IMockUpdateServer> {
         return
       }
 
+      // ── Changelog endpoint ────────────────────────────────────────
+      if (url === '/changelog.json' || url.startsWith('/changelog.json?')) {
+        const body = '[]'
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'content-length': Buffer.byteLength(body),
+        })
+        res.end(body)
+        return
+      }
+
       // ── Update plane ──────────────────────────────────────────────
       requests.push({ method: req.method ?? 'GET', url })
 

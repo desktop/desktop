@@ -5,6 +5,8 @@
 @import 'dialogs/push-needs-pull';
 @import 'dialogs/publish-repository';
 @import 'dialogs/repository-settings';
+@import 'dialogs/repository-account';
+@import 'dialogs/manage-account-repositories';
 @import 'dialogs/release-notes';
 @import 'dialogs/usage-reporting';
 @import 'dialogs/stash-changes';
@@ -28,6 +30,7 @@
 @import 'dialogs/hook-failed';
 @import 'dialogs/commit_progress';
 @import 'dialogs/copilot-conflicts-loading';
+@import 'dialogs/copilot-app-not-found';
 
 // The styles herein attempt to follow a flow where margins are only applied
 // to the bottom of elements (with the exception of the last child). This to
@@ -527,11 +530,29 @@ dialog {
   &#preferences {
     width: 600px;
 
+    @media (max-height: 650px) {
+      .dialog-content,
+      .tab-bar,
+      .tab-container {
+        overflow-y: auto;
+        max-height: calc(100vh - 150px) !important;
+      }
+
+      .dialog-content {
+        min-height: calc(100vh - 150px) !important;
+      }
+    }
+
     .dialog-content {
-      $default-tab-height: 440px;
+      $default-tab-height: 500px;
       min-height: $default-tab-height;
 
       &.accounts-tab {
+        max-height: $default-tab-height;
+        overflow: auto;
+      }
+
+      &.git-preferences {
         max-height: $default-tab-height;
         overflow: auto;
       }
@@ -554,6 +575,10 @@ dialog {
 
   &#create-repository {
     width: 400px;
+
+    .account-picker {
+      width: 100%;
+    }
 
     #create-repo-path-msg {
       margin-bottom: var(--spacing);
@@ -612,12 +637,6 @@ dialog {
 
       .button-component {
         width: 100%;
-      }
-    }
-
-    .existing-account-warning {
-      .ref-component {
-        word-break: break-word;
       }
     }
 

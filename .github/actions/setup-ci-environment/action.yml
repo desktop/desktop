@@ -24,7 +24,11 @@ runs:
       uses: actions/setup-node@v6
       with:
         node-version: ${{ inputs.node-version }}
-        cache: yarn
+        cache: npm
+        cache-dependency-path: |
+          package-lock.json
+          app/package-lock.json
+          vendor/*/package-lock.json
 
     - name: Install ffmpeg
       if: ${{ runner.os == 'Windows' && inputs.install-ffmpeg == 'true' }}
@@ -33,24 +37,7 @@ runs:
 
     - name: Install and build dependencies
       shell: bash
-      run: yarn
+      run: npm ci
       env:
         npm_config_arch: ${{ inputs.arch }}
         TARGET_ARCH: ${{ inputs.arch }}
-
-    - name: Install cross-compilation copilot package
-      shell: bash
-      run: |
-        # Map runner.os to Node's process.platform naming
-        case "$RUNNER_OS" in
-          macOS)   PLATFORM=darwin ;;
-          Windows) PLATFORM=win32 ;;
-          Linux)   PLATFORM=linux ;;
-        esac
-
-        PKG="@github/copilot-${PLATFORM}-${{ inputs.arch }}"
-
-        if [ ! -d "app/node_modules/@github/copilot-${PLATFORM}-${{ inputs.arch }}" ]; then
-          echo "Installing ${PKG} for cross-compilation…"
-          cd app && yarn add --optional --ignore-platform --ignore-scripts ${PKG}
-        fi

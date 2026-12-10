@@ -1,12 +1,15 @@
 import * as React from 'react'
 import {
   WorktreeEntry,
-  getWorktreeDescription,
+  getWorktreeAriaLabel,
   getWorktreeDisplayName,
 } from '../../models/worktree'
 import { IFilterListGroup, IFilterListItem } from '../lib/filter-list'
 import { SectionFilterList } from '../lib/section-filter-list'
-import { WorktreeListItem } from './worktree-list-item'
+import {
+  WorktreeListItem,
+  renderWorktreeListItemTooltip,
+} from './worktree-list-item'
 import { Button } from '../lib/button'
 import { IMatches } from '../../lib/fuzzy-find'
 import { ClickSource } from '../lib/list'
@@ -89,6 +92,9 @@ export class WorktreeList extends React.Component<IWorktreeListProps> {
     )
   }
 
+  private renderRowFocusTooltip = (item: IWorktreeListItem) =>
+    renderWorktreeListItemTooltip(item.worktree)
+
   private getGroupLabel(identifier: WorktreeGroupIdentifier) {
     const worktree = __DARWIN__ ? 'Worktree' : 'worktree'
     return identifier === 'main' ? `Main ${worktree}` : `Linked ${worktree}s`
@@ -99,12 +105,8 @@ export class WorktreeList extends React.Component<IWorktreeListProps> {
     return this.getGroupLabel(identifier)
   }
 
-  private getItemAriaLabel = (item: IWorktreeListItem) => {
-    const { worktree } = item
-    return `${getWorktreeDisplayName(worktree)}, ${getWorktreeDescription(
-      worktree
-    )}`
-  }
+  private getItemAriaLabel = (item: IWorktreeListItem) =>
+    getWorktreeAriaLabel(item.worktree)
 
   private renderGroupHeader = (identifier: WorktreeGroupIdentifier) => {
     return (
@@ -158,6 +160,7 @@ export class WorktreeList extends React.Component<IWorktreeListProps> {
         onFilterTextChanged={this.props.onFilterTextChanged}
         selectedItem={null}
         renderItem={this.renderItem}
+        renderRowFocusTooltip={this.renderRowFocusTooltip}
         renderGroupHeader={this.renderGroupHeader}
         getItemAriaLabel={this.getItemAriaLabel}
         getGroupAriaLabel={this.getGroupAriaLabel}

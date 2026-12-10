@@ -1,15 +1,26 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert'
 import * as Path from 'path'
+import { readFile, writeFile } from 'fs/promises'
 import { shell } from '../../helpers/test-app-shell'
 import {
   setupEmptyRepository,
   setupFixtureRepository,
+  PathspecMagicFileName,
+  setupConflictedRepoWithPathspecMagicFile,
+  setupRepositoryWithPathspecMagicFile,
   setupRepositoryWithUninitializedSubmodule,
 } from '../../helpers/repositories'
 
 import { Repository } from '../../../src/models/repository'
-import { checkoutBranch, getBranches, createBranch } from '../../../src/lib/git'
+import {
+  checkoutBranch,
+  checkoutConflictedFile,
+  checkoutPaths,
+  getBranches,
+  createBranch,
+  git,
+} from '../../../src/lib/git'
 import { TipState, IValidBranch } from '../../../src/models/tip'
 import { GitStore } from '../../../src/lib/stores'
 import { Branch, BranchType } from '../../../src/models/branch'
@@ -17,8 +28,91 @@ import { getStatusOrThrow } from '../../helpers/status'
 import { exec } from 'dugite'
 import { TestStatsStore } from '../../helpers/test-stats-store'
 import { pathExists } from '../../../src/lib/path-exists'
+import { removeConflictedFile } from '../../../src/lib/git/rm'
+import { ManualConflictResolution } from '../../../src/models/manual-conflict-resolution'
+import {
+  cloneRepository,
+  makeCommit,
+} from '../../helpers/repository-scaffolding'
+import { getBranchOrError, getTipOrError } from '../../helpers/git'
 
 describe('git/checkout', () => {
+  it(
+    'checks out only the requested path when its name contains pathspec magic',
+    { skip: process.platform === 'win32' },
+    async t => {
+      const repository = await setupRepositoryWithPathspecMagicFile(t)
+      const specialFilePath = Path.join(repository.path, PathspecMagicFileName)
+      const unrelatedFilePath = Path.join(repository.path, 'unrelated.txt')
+
+      await writeFile(specialFilePath, 'modified special content\n')
+      await writeFile(unrelatedFilePath, 'modified unrelated content\n')
+
+      await checkoutPaths(repository, [PathspecMagicFileName])
+
+      assert.equal(await readFile(specialFilePath, 'utf8'), 'base content\n')
+      assert.equal(
+        await readFile(unrelatedFilePath, 'utf8'),
+        'modified unrelated content\n'
+      )
+    }
+  )
+
+  it(
+    'checks out only the conflicted path when its name contains pathspec magic',
+    { skip: process.platform === 'win32' },
+    async t => {
+      const repository = await setupConflictedRepoWithPathspecMagicFile(t, true)
+      const file = (
+        await getStatusOrThrow(repository)
+      ).workingDirectory.files.find(file => file.path === PathspecMagicFileName)
+      if (file == null) {
+        throw new Error('Expected the pathspec-magic file to be conflicted')
+      }
+
+      await checkoutConflictedFile(
+        repository,
+        file,
+        ManualConflictResolution.ours
+      )
+
+      assert.equal(
+        await readFile(
+          Path.join(repository.path, PathspecMagicFileName),
+          'utf8'
+        ),
+        'other content\n'
+      )
+      assert.match(
+        await readFile(Path.join(repository.path, 'unrelated.txt'), 'utf8'),
+        /<<<<<<< HEAD/
+      )
+    }
+  )
+
+  it(
+    'removes only the conflicted path when its name contains pathspec magic',
+    { skip: process.platform === 'win32' },
+    async t => {
+      const repository = await setupConflictedRepoWithPathspecMagicFile(t)
+      const file = (
+        await getStatusOrThrow(repository)
+      ).workingDirectory.files.find(file => file.path === PathspecMagicFileName)
+      assert.ok(file, 'Expected the pathspec-magic file to be conflicted')
+
+      await removeConflictedFile(repository, file)
+
+      assert.equal(
+        await pathExists(Path.join(repository.path, PathspecMagicFileName)),
+        false
+      )
+      assert.equal(
+        await readFile(Path.join(repository.path, 'unrelated.txt'), 'utf8'),
+        'unrelated content\n'
+      )
+    }
+  )
+
   it('throws when invalid characters are used for branch name', async t => {
     const repository = await setupEmptyRepository(t)
 
@@ -65,6 +159,111 @@ describe('git/checkout', () => {
     const validBranch = tip as IValidBranch
     assert.equal(validBranch.branch.name, 'commit-with-long-description')
   })
+
+  for (const withProgress of [false, true]) {
+    for (const name of ['--force', '--orphan=unexpected', '--detach']) {
+      it(`checks out local branch ${name} literally with progress ${withProgress}`, async t => {
+        const source = await setupEmptyRepository(t)
+        await makeCommit(source, {
+          entries: [{ path: 'tracked.txt', contents: 'committed\n' }],
+        })
+        const ref = `refs/heads/${name}`
+        await git(['update-ref', ref, 'HEAD'], source.path, 'create test ref')
+        await git(
+          ['symbolic-ref', 'HEAD', ref],
+          source.path,
+          'set test default branch'
+        )
+
+        const repository = await cloneRepository(t, source)
+        const branch = await getBranchOrError(repository, name)
+        await git(
+          ['checkout', '-b', 'master', 'refs/remotes/origin/master', '--'],
+          repository.path,
+          'switch away from test default branch'
+        )
+        const filePath = Path.join(repository.path, 'tracked.txt')
+        await writeFile(filePath, 'uncommitted\n')
+
+        await checkoutBranch(
+          repository,
+          branch,
+          null,
+          withProgress
+            ? progress => assert.strictEqual(progress.kind, 'checkout')
+            : undefined
+        )
+
+        assert.strictEqual(await readFile(filePath, 'utf8'), 'uncommitted\n')
+        const head = await git(
+          ['symbolic-ref', 'HEAD'],
+          repository.path,
+          'read checked out branch'
+        )
+        assert.strictEqual(head.stdout.trim(), ref)
+        assert.strictEqual(
+          (await getTipOrError(repository)).sha,
+          branch.tip.sha
+        )
+      })
+    }
+
+    it(`preserves remote checkout and tracking with progress ${withProgress}`, async t => {
+      const source = await setupEmptyRepository(t)
+      await makeCommit(source, {
+        entries: [{ path: 'tracked.txt', contents: 'base\n' }],
+      })
+      const repository = await cloneRepository(t, source)
+      await git(
+        ['checkout', '-b', 'topic'],
+        source.path,
+        'create test remote branch'
+      )
+      await makeCommit(source, {
+        entries: [{ path: 'tracked.txt', contents: 'remote branch\n' }],
+      })
+      await git(
+        ['fetch', 'origin'],
+        repository.path,
+        'fetch test remote branch'
+      )
+      const [branch] = await getBranches(
+        repository,
+        'refs/remotes/origin/topic'
+      )
+      assert.ok(branch !== undefined)
+      assert.strictEqual(branch.type, BranchType.Remote)
+
+      await checkoutBranch(
+        repository,
+        branch,
+        null,
+        withProgress
+          ? progress => assert.strictEqual(progress.kind, 'checkout')
+          : undefined
+      )
+
+      const head = await git(
+        ['symbolic-ref', 'HEAD'],
+        repository.path,
+        'read checked out branch'
+      )
+      assert.strictEqual(head.stdout.trim(), 'refs/heads/topic')
+      assert.strictEqual((await getTipOrError(repository)).sha, branch.tip.sha)
+      const upstream = await git(
+        ['rev-parse', '--symbolic-full-name', '@{upstream}'],
+        repository.path,
+        'read checked out upstream'
+      )
+      assert.strictEqual(upstream.stdout.trim(), branch.ref)
+      assert.strictEqual(
+        (
+          await readFile(Path.join(repository.path, 'tracked.txt'), 'utf8')
+        ).replace(/\r\n/g, '\n'),
+        'remote branch\n'
+      )
+    })
+  }
 
   it('can checkout a branch when it exists on multiple remotes', async t => {
     const path = await setupFixtureRepository(t, 'checkout-test-cases')

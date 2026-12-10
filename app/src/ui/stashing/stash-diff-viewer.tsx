@@ -34,12 +34,6 @@ interface IStashDiffViewerProps {
   readonly showSideBySideDiff: boolean
 
   /**
-   * Called when the user requests to open a binary file in an the
-   * system-assigned application for said file type.
-   */
-  readonly onOpenBinaryFile: (fullPath: string) => void
-
-  /**
    * Called when the user is viewing an image diff and requests
    * to change the diff presentation mode.
    */
@@ -97,7 +91,6 @@ export class StashDiffViewer extends React.PureComponent<IStashDiffViewerProps> 
       dispatcher,
       imageDiffType,
       fileListWidth,
-      onOpenBinaryFile,
       onChangeImageDiffType,
       onOpenSubmodule,
     } = this.props
@@ -114,7 +107,6 @@ export class StashDiffViewer extends React.PureComponent<IStashDiffViewerProps> 
           hideWhitespaceInDiff={false}
           showDiffCheckMarks={false}
           showSideBySideDiff={this.props.showSideBySideDiff}
-          onOpenBinaryFile={onOpenBinaryFile}
           onChangeImageDiffType={onChangeImageDiffType}
           onHideWhitespaceInDiffChanged={
             this.props.onHideWhitespaceInDiffChanged

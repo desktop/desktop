@@ -1,6 +1,11 @@
 import * as React from 'react'
 import { PopoverDropdown } from './lib/popover-dropdown'
-import { Account, accountEquals } from '../models/account'
+import {
+  Account,
+  accountEquals,
+  isDotComAccount,
+  isEnterpriseAccount,
+} from '../models/account'
 import { SectionFilterList } from './lib/section-filter-list'
 import {
   IFilterListGroup,
@@ -12,11 +17,30 @@ import { Avatar } from './lib/avatar'
 import { lookupPreferredEmail } from '../lib/email'
 import { IAvatarUser } from '../models/avatar'
 import memoizeOne from 'memoize-one'
+import { groupAccountsByHost } from '../lib/group-accounts-by-host'
 
 interface IAccountPickerProps {
   readonly accounts: ReadonlyArray<Account>
-  readonly selectedAccount: Account
+
+  /**
+   * The selected account, or null when the user still has to choose one, in
+   * which case the picker shows a placeholder. When `onNoAccountSelected` is
+   * provided, null means that "No account" is selected instead.
+   */
+  readonly selectedAccount: Account | null
   readonly onSelectedAccountChanged: (account: Account) => void
+
+  /**
+   * Called when the user selects "No account". The option is only offered
+   * when this is provided.
+   */
+  readonly onNoAccountSelected?: () => void
+
+  /**
+   * Whether to list accounts under a heading per host, GitHub.com first and
+   * then each GitHub Enterprise host alphabetically.
+   */
+  readonly groupByHost?: boolean
 
   /**
    * The class name to apply to the open button. This is useful for
@@ -34,10 +58,53 @@ interface IAccountPickerState {
 interface IAccountListItem extends IFilterListItem {
   readonly id: string
   readonly text: ReadonlyArray<string>
-  readonly account: Account
+  /** The account, or null for the "No account" option. */
+  readonly account: Account | null
 }
 
 const getItemId = (account: Account) => `${account.login}@${account.endpoint}`
+
+const NoAccountLabel = 'No account'
+
+const noAccountItem: IAccountListItem = {
+  text: [NoAccountLabel],
+  id: 'no-account',
+  account: null,
+}
+
+const noAccountGroup: IFilterListGroup<IAccountListItem> = {
+  identifier: 'no-account',
+  showHeader: false,
+  items: [noAccountItem],
+}
+
+const toListItem = (account: Account): IAccountListItem => ({
+  text: [account.login, account.endpoint],
+  id: getItemId(account),
+  account,
+})
+
+/**
+ * Group accounts like the Accounts preferences: GitHub.com first, then a
+ * group per GitHub Enterprise host.
+ */
+function getHostGroups(
+  accounts: ReadonlyArray<Account>
+): ReadonlyArray<IFilterListGroup<IAccountListItem>> {
+  const dotComAccounts = accounts.filter(isDotComAccount)
+  const enterpriseGroups = groupAccountsByHost(
+    accounts.filter(isEnterpriseAccount)
+  )
+  return [
+    ...(dotComAccounts.length > 0
+      ? [{ identifier: 'GitHub.com', items: dotComAccounts.map(toListItem) }]
+      : []),
+    ...enterpriseGroups.map(([identifier, accounts]) => ({
+      identifier,
+      items: accounts.map(toListItem),
+    })),
+  ]
+}
 
 /**
  * A select-like element for filter and selecting an account.
@@ -48,33 +115,35 @@ export class AccountPicker extends React.Component<
 > {
   private getFilterListGroups = memoizeOne(
     (
-      accounts: ReadonlyArray<Account>
+      accounts: ReadonlyArray<Account>,
+      groupByHost: boolean,
+      allowNoAccount: boolean
     ): ReadonlyArray<IFilterListGroup<IAccountListItem>> => [
-      {
-        identifier: 'accounts',
-        items: accounts.map(account => ({
-          text: [account.login, account.endpoint],
-          id: getItemId(account),
-          account,
-        })),
-      },
+      ...(allowNoAccount ? [noAccountGroup] : []),
+      ...(groupByHost
+        ? getHostGroups(accounts)
+        : [{ identifier: 'accounts', items: accounts.map(toListItem) }]),
     ]
   )
 
   private getSelectedItem = memoizeOne(
     (
       accounts: ReadonlyArray<Account>,
+      groupByHost: boolean,
+      allowNoAccount: boolean,
       selectedItemId: string | undefined,
-      selectedAccount: Account
+      selectedAccount: Account | null
     ) =>
-      this.getFilterListGroups(accounts)
+      this.getFilterListGroups(accounts, groupByHost, allowNoAccount)
         .flatMap(x => x.items)
         .find(x =>
           // Prioritize selectedItemId (i.e. our own internal state) which
           // gets reset when the selectedAccount props changes.
           selectedItemId
             ? x.id === selectedItemId
-            : accountEquals(x.account, selectedAccount)
+            : selectedAccount === null
+            ? x.account === null
+            : x.account !== null && accountEquals(x.account, selectedAccount)
         ) ?? null
   )
 
@@ -111,6 +180,16 @@ export class AccountPicker extends React.Component<
   private renderAccount = (item: IAccountListItem, matches: IMatches) => {
     const account = item.account
 
+    if (account === null) {
+      return (
+        <div className="account-list-item no-account">
+          <div className="info">
+            <div className="title">{NoAccountLabel}</div>
+          </div>
+        </div>
+      )
+    }
+
     return (
       <div className="account-list-item">
         <Avatar
@@ -118,8 +197,8 @@ export class AccountPicker extends React.Component<
           user={this.getAvatarUser(account)}
         />
         <div className="info">
-          <div className="title">@{item.account.login}</div>
-          <div className="subtitle">{item.account.friendlyEndpoint}</div>
+          <div className="title">@{account.login}</div>
+          <div className="subtitle">{account.friendlyEndpoint}</div>
         </div>
       </div>
     )
@@ -130,40 +209,76 @@ export class AccountPicker extends React.Component<
     this.popoverRef.current?.closePopover()
 
     this.setState({ selectedItemId: item.id })
-    this.props.onSelectedAccountChanged(account)
+    if (account === null) {
+      this.props.onNoAccountSelected?.()
+    } else {
+      this.props.onSelectedAccountChanged(account)
+    }
   }
 
   private onSelectionChanged = (selectedItem: IAccountListItem | null) =>
     this.setState({ selectedItemId: selectedItem?.id })
 
   private getItemAriaLabel = (item: IAccountListItem) =>
-    `@${item.account.login} ${item.account.friendlyEndpoint}`
+    item.account === null
+      ? NoAccountLabel
+      : `@${item.account.login} ${item.account.friendlyEndpoint}`
+
+  private renderGroupHeader = (identifier: string) => (
+    <div className="filter-list-group-header">{identifier}</div>
+  )
+
+  private getRowHeight = (info: { readonly item: IAccountListItem | null }) =>
+    info.item === null ? 29 : 47
+
+  private renderButtonContent() {
+    const account = this.props.selectedAccount
+    if (account === null && this.props.onNoAccountSelected !== undefined) {
+      return <div className="account no-account">{NoAccountLabel}</div>
+    }
+
+    if (account === null) {
+      return (
+        <div className="account placeholder">
+          {__DARWIN__ ? 'Choose an Account…' : 'Choose an account…'}
+        </div>
+      )
+    }
+
+    return (
+      <div className="account">
+        <span className="login">@{account.login}</span> -{' '}
+        <span className="endpoint">{account.friendlyEndpoint}</span>
+      </div>
+    )
+  }
 
   public render() {
-    const account = this.props.selectedAccount
+    const groupByHost = this.props.groupByHost === true
+    const allowNoAccount = this.props.onNoAccountSelected !== undefined
 
     return (
       <PopoverDropdown
         className="account-picker"
         contentTitle="Choose an account"
-        buttonContent={
-          <div className="account">
-            <span className="login">@{account.login}</span> -{' '}
-            <span className="endpoint">
-              {this.props.selectedAccount.friendlyEndpoint}
-            </span>
-          </div>
-        }
+        buttonContent={this.renderButtonContent()}
         label="Account"
         ref={this.popoverRef}
         openButtonClassName={this.props.openButtonClassName}
       >
         <SectionFilterList<IAccountListItem>
           className="account-list"
-          rowHeight={47}
-          groups={this.getFilterListGroups(this.props.accounts)}
+          rowHeight={groupByHost ? this.getRowHeight : 47}
+          groups={this.getFilterListGroups(
+            this.props.accounts,
+            groupByHost,
+            allowNoAccount
+          )}
+          renderGroupHeader={groupByHost ? this.renderGroupHeader : undefined}
           selectedItem={this.getSelectedItem(
             this.props.accounts,
+            groupByHost,
+            allowNoAccount,
             this.state.selectedItemId,
             this.props.selectedAccount
           )}

@@ -1,6 +1,8 @@
 import { git } from './core'
 import { Repository } from '../../models/repository'
-import { normalize } from 'path'
+import { isAbsolute, normalize, resolve } from 'path'
+import { realpath } from 'fs/promises'
+import { isErrnoException } from '../errno-exception'
 
 /**
  * Look up a config value by name in the repository.
@@ -138,6 +140,39 @@ export const getGlobalConfigPath = (env?: { HOME: string }) =>
     env: { ...env, GIT_EDITOR: 'printf %s' },
   }).then(x => normalize(x.stdout))
 
+/**
+ * Get the logical global config path used to resolve relative includes.
+ *
+ * The editor resolves file symlinks, whereas Git resolves relative includes
+ * beside the logical path. Ask Git for its candidates and match the edit target,
+ * preferring the home config over XDG when both point to the same file.
+ */
+export async function getGlobalConfigPathForIncludes(): Promise<string> {
+  const target = await realpath(await getGlobalConfigPath())
+  const { stdout } = await git(
+    ['var', 'GIT_CONFIG_GLOBAL'],
+    __dirname,
+    'getGlobalConfigPathForIncludes'
+  )
+  const candidates = stdout
+    .replace(/\r?\n$/, '')
+    .split(/\r?\n/)
+    .reverse()
+  for (const value of candidates) {
+    const candidate = resolve(__dirname, value)
+    try {
+      if ((await realpath(candidate)) === target) {
+        return normalize(candidate)
+      }
+    } catch (error) {
+      if (!isErrnoException(error) || error.code !== 'ENOENT') {
+        throw error
+      }
+    }
+  }
+  throw new Error('Unable to locate the logical global Git configuration path.')
+}
+
 /** Set the local config value by name. */
 export async function setConfigValue(
   repository: Repository,
@@ -174,11 +209,23 @@ export async function addGlobalConfigValue(
 }
 
 /**
- * Adds a path to the `safe.directories` configuration variable if it's not
- * already present. Adding a path to `safe.directory` will cause Git to ignore
- * if the path is owner by a different user than the current.
+ * Adds an existing absolute directory to `safe.directory` if it's not already
+ * present, allowing Git to use that directory when it belongs to another user.
+ *
+ * Resolves the canonical path and rejects values that Git would interpret as
+ * an exception for multiple directories.
  */
 export async function addSafeDirectory(path: string) {
+  if (!isAbsolute(path)) {
+    throw new Error('A directory exception requires an absolute path.')
+  }
+
+  path = await realpath(path)
+  path = __WIN32__ ? path.replaceAll('\\', '/') : path
+  if (path.endsWith('/*')) {
+    throw new Error('A directory exception must refer to a single directory.')
+  }
+
   // UNC-paths on Windows need to be prefixed with `%(prefix)/`, see
   // https://github.com/git-for-windows/git/commit/e394a16023cbb62784e380f70ad8a833fb960d68
   if (__WIN32__ && path[0] === '/') {
@@ -194,7 +241,7 @@ export async function addGlobalConfigValueIfMissing(
   value: string
 ): Promise<void> {
   const { stdout, exitCode } = await git(
-    ['config', '--global', '-z', '--get-all', name, value],
+    ['config', '--global', '-z', '--fixed-value', '--get-all', name, value],
     __dirname,
     'addGlobalConfigValue',
     { successExitCodes: new Set([0, 1]) }
