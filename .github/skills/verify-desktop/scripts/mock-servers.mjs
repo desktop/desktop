@@ -134,6 +134,38 @@ export class MockUpdateServer {
   }
 }
 
+function resolveOpenSslBinary() {
+  if (process.platform !== 'win32') {
+    return 'openssl'
+  }
+  const probe = spawnSync('openssl', ['version'], {
+    stdio: 'ignore',
+    windowsHide: true,
+  })
+  if (probe.status === 0) {
+    return 'openssl'
+  }
+  const programFiles = [
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+    process.env.LOCALAPPDATA
+      ? path.join(process.env.LOCALAPPDATA, 'Programs')
+      : null,
+  ].filter(Boolean)
+  for (const base of programFiles) {
+    for (const rel of [
+      path.join('Git', 'mingw64', 'bin', 'openssl.exe'),
+      path.join('Git', 'usr', 'bin', 'openssl.exe'),
+    ]) {
+      const candidate = path.join(base, rel)
+      if (fs.existsSync(candidate)) {
+        return candidate
+      }
+    }
+  }
+  return 'openssl'
+}
+
 let cachedCert
 function getSelfSignedLocalhostCert() {
   if (cachedCert !== undefined) {
@@ -144,7 +176,7 @@ function getSelfSignedLocalhostCert() {
   const certPath = path.join(tmpDir, 'cert.pem')
   try {
     const res = spawnSync(
-      'openssl',
+      resolveOpenSslBinary(),
       [
         'req',
         '-x509',
