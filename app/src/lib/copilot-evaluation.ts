@@ -61,7 +61,7 @@ function assertEvaluationPath(path: string): void {
 /**
  * Resolve the Copilot integration ID for live evaluation sessions.
  *
- * Defaults to `copilot-desktop`, but allows evaluation harnesses (such as
+ * Defaults to `copilot-desktop-dev`, but allows evaluation harnesses (such as
  * GitHub Actions workflows authenticating with `github.token`) to opt into a
  * different integration ID via `DESKTOP_EVAL_COPILOT_INTEGRATION_ID` without
  * inheriting an ambient `GITHUB_COPILOT_INTEGRATION_ID`.
@@ -69,7 +69,9 @@ function assertEvaluationPath(path: string): void {
 export function getCopilotEvaluationIntegrationId(
   env: NodeJS.ProcessEnv = process.env
 ): string {
-  return env.DESKTOP_EVAL_COPILOT_INTEGRATION_ID?.trim() || 'copilot-desktop'
+  return (
+    env.DESKTOP_EVAL_COPILOT_INTEGRATION_ID?.trim() || 'copilot-desktop-dev'
+  )
 }
 
 function resolveExplicitToken(): string | undefined {
@@ -529,7 +531,7 @@ export async function runCopilotEvaluation(
                     return getCopilotPlanningClient(sdk, config =>
                       sdk.createSession({
                         ...config,
-                        clientName: 'github/desktop-evals:assisted-commit',
+                        clientName: 'github/desktop-evals/assisted-commit',
                         enableFileHooks: false,
                         enableConfigDiscovery: false,
                         enableSkills: false,

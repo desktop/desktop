@@ -445,10 +445,10 @@ describe('production structured output with the shipped SDK/runtime and a local 
         assert.strictEqual(
           createSession.mock.calls[0].arguments[0].clientName,
           feature === 'assisted'
-            ? 'github/desktop:assisted-commit'
+            ? 'github/desktop/assisted-commit'
             : feature === 'message'
-            ? 'github/desktop:commit-message-generation'
-            : 'github/desktop:conflict-resolution'
+            ? 'github/desktop/commit-message-generation'
+            : 'github/desktop/conflict-resolution'
         )
       })
     }

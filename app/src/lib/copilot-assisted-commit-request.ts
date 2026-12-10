@@ -194,7 +194,7 @@ export async function runAssistedCommitPlanningRequest(
             repositoryPath,
             buildAssistedCommitSystemPrompt(tags, mode)
           ),
-          clientName: 'github/desktop:assisted-commit',
+          clientName: 'github/desktop/assisted-commit',
           ...model,
           createSessionFsProvider: () => {
             const fs = createCopilotInMemorySessionFsProvider()
