@@ -167,9 +167,19 @@ function resolveBaselineFromGitHub({
     })
   }
 
-  const runsResponse = ghApiJson(
-    `repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs?status=completed&per_page=30`
-  )
+  let runsResponse
+  try {
+    runsResponse = ghApiJson(
+      `repos/${repo}/actions/workflows/${encodeURIComponent(workflow)}/runs?status=completed&per_page=30`
+    )
+  } catch (error) {
+    const stderr = String(error.stderr ?? error.message ?? '')
+    if (stderr.includes('404')) {
+      runsResponse = { workflow_runs: [] }
+    } else {
+      throw error
+    }
+  }
   const candidateRuns = (runsResponse.workflow_runs ?? []).filter(
     run =>
       run.conclusion === 'success' &&

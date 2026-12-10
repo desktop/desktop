@@ -1,6 +1,10 @@
 name: Regression Verification
 
 on:
+  # Temporary trigger for testing this workflow on a feature branch; remove before merging.
+  push:
+    branches:
+      - sergiou87-regression-verification-workflow
   schedule:
     # Nightly at 06:00 UTC
     - cron: '0 6 * * *'
