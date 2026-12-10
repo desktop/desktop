@@ -356,6 +356,7 @@ describe('regression-verification A/B classification & report', () => {
 
     try {
       git(['init', '-b', 'development'])
+      git(['config', 'core.autocrlf', 'false'])
       git(['config', 'user.name', 'Test User'])
       git(['config', 'user.email', 'test@example.com'])
 
@@ -386,12 +387,12 @@ describe('regression-verification A/B classification & report', () => {
 
       assert.strictEqual(result.ok, true)
       assert.strictEqual(
-        readFileSync(join(repoDir, 'skill.txt'), 'utf8'),
-        'verify-hook\n'
+        readFileSync(join(repoDir, 'skill.txt'), 'utf8').trim(),
+        'verify-hook'
       )
       assert.strictEqual(
-        readFileSync(join(repoDir, 'app.txt'), 'utf8'),
-        'base-good\n'
+        readFileSync(join(repoDir, 'app.txt'), 'utf8').trim(),
+        'base-good'
       )
     } finally {
       rmSync(repoDir, { recursive: true, force: true })
