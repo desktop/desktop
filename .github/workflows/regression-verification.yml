@@ -105,10 +105,13 @@ jobs:
             --repo "${{ github.repository }}" \
             --workflow "regression-verification.yml" \
             --head-sha "${{ steps.head.outputs.sha }}" \
-            --base-sha-override "${{ inputs.base_sha }}"
+            --base-sha-override "${{ inputs.base_sha }}" \
+            --head-sha-override "${{ inputs.head_sha }}"
 
       - name: Initialize baseline on first run
-        if: steps.baseline.outputs.action == 'bootstrap'
+        if: >-
+          steps.baseline.outputs.action == 'bootstrap' && inputs.dry_run != true
+          && steps.baseline.outputs.is_manual_override != 'true'
         shell: bash
         run: |
           node script/regression-verification/baseline.mjs write \
@@ -123,7 +126,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Refresh baseline on no-op run
-        if: steps.baseline.outputs.action == 'noop'
+        if: >-
+          steps.baseline.outputs.action == 'noop' && inputs.dry_run != true &&
+          steps.baseline.outputs.is_manual_override != 'true'
         shell: bash
         run: |
           node script/regression-verification/baseline.mjs write \
@@ -138,8 +143,9 @@ jobs:
 
       - name: Upload baseline artifact (bootstrap / no-op)
         if: >-
-          steps.baseline.outputs.action == 'bootstrap' ||
-          steps.baseline.outputs.action == 'noop'
+          (steps.baseline.outputs.action == 'bootstrap' ||
+          steps.baseline.outputs.action == 'noop') && inputs.dry_run != true &&
+          steps.baseline.outputs.is_manual_override != 'true'
         uses: actions/upload-artifact@v7
         with:
           name: regression-baseline

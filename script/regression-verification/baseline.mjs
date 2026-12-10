@@ -156,9 +156,11 @@ function resolveBaselineFromGitHub({
   workflow,
   headSha,
   baseShaOverride,
+  headShaOverride = '',
   artifactName,
   currentRunId,
 }) {
+  const isManualOverride = Boolean(baseShaOverride || headShaOverride)
   if (baseShaOverride) {
     return determineBaselineAction({
       baseSha: baseShaOverride,
@@ -207,7 +209,7 @@ function resolveBaselineFromGitHub({
         ...determineBaselineAction({
           baseSha: payload.lastTestedSha,
           headSha,
-          isManualOverride: false,
+          isManualOverride,
         }),
         sourceRunId: String(selected.run.id),
       }
@@ -217,7 +219,7 @@ function resolveBaselineFromGitHub({
   return determineBaselineAction({
     baseSha: null,
     headSha,
-    isManualOverride: false,
+    isManualOverride,
   })
 }
 
@@ -260,6 +262,7 @@ function main() {
       workflow: opts.workflow,
       headSha: opts['head-sha'],
       baseShaOverride: opts['base-sha-override'] || '',
+      headShaOverride: opts['head-sha-override'] || '',
       artifactName: opts['artifact-name'] || DEFAULT_ARTIFACT_NAME,
       currentRunId: opts['current-run-id'] || process.env.GITHUB_RUN_ID,
     })
