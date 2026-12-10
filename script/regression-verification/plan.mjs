@@ -40,7 +40,11 @@ export function validateTestPlan(rawPlan, { maxScenarios = 0 } = {}) {
     throw new Error('Test plan must be a JSON object')
   }
 
-  const rawScenarios = Array.isArray(rawPlan.scenarios) ? rawPlan.scenarios : []
+  if (!Array.isArray(rawPlan.scenarios)) {
+    throw new Error('Test plan must contain a "scenarios" array')
+  }
+
+  const rawScenarios = rawPlan.scenarios
   const seenIds = new Set()
   const scenarios = []
 

@@ -144,6 +144,14 @@ describe('regression-verification planner', () => {
     assert.strictEqual(capped.scenarios[1].id, 'commit-flow-2')
     assert.deepStrictEqual(capped.scenarios[1].platforms, ['macos', 'windows'])
   })
+
+  it('rejects planner responses without a scenarios array', () => {
+    assert.throws(
+      () => validateTestPlan({ error: 'could not inspect changes' }),
+      /scenarios/i
+    )
+    assert.throws(() => validateTestPlan({ scenarios: null }), /scenarios/i)
+  })
 })
 
 describe('regression-verification A/B classification & report', () => {
