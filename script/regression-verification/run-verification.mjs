@@ -313,12 +313,11 @@ function checkoutAndMergeBase({ baseSha, headSha, skillRef }) {
   }
 
   console.log(`Building unpackaged app for baseline ${baseSha}...`)
+  const buildEnv = { ...process.env }
+  delete buildEnv.GITHUB_ACTIONS
   const buildProc = runCommand('npm', ['run', 'test:e2e:build:unpackaged'], {
     stdio: 'inherit',
-    env: {
-      ...process.env,
-      GITHUB_ACTIONS: 'false',
-    },
+    env: buildEnv,
   })
   if (buildProc.status !== 0) {
     return {
