@@ -11,6 +11,7 @@ import { aggregateResults, renderMarkdownReport } from '../report.mjs'
 import {
   classifyScenarioResult,
   parseScenarioResult,
+  quoteWindowsCmdArg,
 } from '../run-verification.mjs'
 
 describe('regression-verification baseline', () => {
@@ -142,6 +143,19 @@ describe('regression-verification A/B classification & report', () => {
     const res = parseScenarioResult('not json at all', 'CLI timed out')
     assert.strictEqual(res.status, 'inconclusive')
     assert.strictEqual(res.summary, 'CLI timed out')
+  })
+
+  it('quotes Windows .cmd arguments with spaces or shell metacharacters', () => {
+    assert.strictEqual(quoteWindowsCmdArg('--no-ask-user'), '--no-ask-user')
+    assert.strictEqual(quoteWindowsCmdArg(''), '""')
+    assert.strictEqual(
+      quoteWindowsCmdArg('Read and follow all instructions in C:\\tmp\\p.md.'),
+      '"Read and follow all instructions in C:\\tmp\\p.md."'
+    )
+    assert.strictEqual(
+      quoteWindowsCmdArg('say "hello" & bye'),
+      '"say \\"hello\\" & bye"'
+    )
   })
 
   it('aggregates cross-OS results, renders summary, and guards baseline advance', () => {

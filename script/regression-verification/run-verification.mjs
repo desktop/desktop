@@ -137,16 +137,31 @@ export function buildScenarioPrompt({
   ].join('\n')
 }
 
+export function quoteWindowsCmdArg(arg) {
+  const str = String(arg)
+  if (str.length === 0) {
+    return '""'
+  }
+  return /[\s"&|<>^()]/.test(str) ? `"${str.replace(/"/g, '\\"')}"` : str
+}
+
 function runCommand(command, args, options = {}) {
   const isWindows = process.platform === 'win32'
-  const cmd =
-    isWindows && (command === 'npm' || command === 'copilot')
-      ? `${command}.cmd`
-      : command
+  if (isWindows && (command === 'npm' || command === 'copilot')) {
+    const commandLine = [
+      `${command}.cmd`,
+      ...args.map(quoteWindowsCmdArg),
+    ].join(' ')
+    return spawnSync(commandLine, {
+      encoding: 'utf8',
+      shell: true,
+      maxBuffer: 20 * 1024 * 1024,
+      ...options,
+    })
+  }
 
-  return spawnSync(cmd, args, {
+  return spawnSync(command, args, {
     encoding: 'utf8',
-    shell: isWindows && cmd.endsWith('.cmd'),
     maxBuffer: 20 * 1024 * 1024,
     ...options,
   })
@@ -300,6 +315,10 @@ function checkoutAndMergeBase({ baseSha, headSha, skillRef }) {
   console.log(`Building unpackaged app for baseline ${baseSha}...`)
   const buildProc = runCommand('npm', ['run', 'test:e2e:build:unpackaged'], {
     stdio: 'inherit',
+    env: {
+      ...process.env,
+      GITHUB_ACTIONS: 'false',
+    },
   })
   if (buildProc.status !== 0) {
     return {

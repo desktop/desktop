@@ -275,6 +275,9 @@ jobs:
 
       - name: Build unpackaged app for HEAD_SHA
         shell: bash
+        env:
+          # Skip macOS code-signing keychain setup in script/build.ts for unpackaged E2E builds.
+          GITHUB_ACTIONS: 'false'
         run: npm run test:e2e:build:unpackaged
 
       - name: Run verification scenarios (with lazy A/B on BASE_SHA for failures)
