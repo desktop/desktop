@@ -77,44 +77,46 @@ describe('regression-verification planner', () => {
     assert.deepStrictEqual(parsed, { summary: 'ok', scenarios: [] })
   })
 
-  it('validates, deduplicates, and caps scenarios', () => {
-    const plan = validateTestPlan(
-      {
-        summary: 'Test commit flow',
-        scenarios: [
-          {
-            id: 'Commit Flow',
-            title: 'Basic commit',
-            commits: ['abc1234'],
-            platforms: ['macos', 'linux'],
-            steps: ['Open app', 'Commit file'],
-            expectedBehavior: 'Commit appears in history',
-          },
-          {
-            id: 'Commit Flow',
-            title: 'Duplicate ID gets suffixed',
-            steps: ['Step 1'],
-          },
-          {
-            id: 'empty-steps',
-            title: 'Should be skipped',
-            steps: [],
-          },
-          {
-            id: 'third-scenario',
-            title: 'Should be capped out',
-            steps: ['Step 1'],
-          },
-        ],
-      },
-      { maxScenarios: 2 }
-    )
+  it('validates, deduplicates, and supports unlimited or capped scenarios', () => {
+    const rawPlan = {
+      summary: 'Test commit flow',
+      scenarios: [
+        {
+          id: 'Commit Flow',
+          title: 'Basic commit',
+          commits: ['abc1234'],
+          platforms: ['macos', 'linux'],
+          steps: ['Open app', 'Commit file'],
+          expectedBehavior: 'Commit appears in history',
+        },
+        {
+          id: 'Commit Flow',
+          title: 'Duplicate ID gets suffixed',
+          steps: ['Step 1'],
+        },
+        {
+          id: 'empty-steps',
+          title: 'Should be skipped',
+          steps: [],
+        },
+        {
+          id: 'third-scenario',
+          title: 'Kept when unlimited, capped when maxScenarios is 2',
+          steps: ['Step 1'],
+        },
+      ],
+    }
 
-    assert.strictEqual(plan.scenarios.length, 2)
-    assert.strictEqual(plan.scenarios[0].id, 'commit-flow')
-    assert.deepStrictEqual(plan.scenarios[0].platforms, ['macos'])
-    assert.strictEqual(plan.scenarios[1].id, 'commit-flow-2')
-    assert.deepStrictEqual(plan.scenarios[1].platforms, ['macos', 'windows'])
+    const unlimited = validateTestPlan(rawPlan)
+    assert.strictEqual(unlimited.scenarios.length, 3)
+    assert.strictEqual(unlimited.scenarios[2].id, 'third-scenario')
+
+    const capped = validateTestPlan(rawPlan, { maxScenarios: 2 })
+    assert.strictEqual(capped.scenarios.length, 2)
+    assert.strictEqual(capped.scenarios[0].id, 'commit-flow')
+    assert.deepStrictEqual(capped.scenarios[0].platforms, ['macos'])
+    assert.strictEqual(capped.scenarios[1].id, 'commit-flow-2')
+    assert.deepStrictEqual(capped.scenarios[1].platforms, ['macos', 'windows'])
   })
 })
 

@@ -35,7 +35,7 @@ export function extractJsonFromOutput(rawText) {
 /**
  * Validate and normalize a test plan produced by the planner agent.
  */
-export function validateTestPlan(rawPlan, { maxScenarios = 8 } = {}) {
+export function validateTestPlan(rawPlan, { maxScenarios = 0 } = {}) {
   if (typeof rawPlan !== 'object' || rawPlan === null) {
     throw new Error('Test plan must be a JSON object')
   }
@@ -45,7 +45,7 @@ export function validateTestPlan(rawPlan, { maxScenarios = 8 } = {}) {
   const scenarios = []
 
   for (const item of rawScenarios) {
-    if (scenarios.length >= maxScenarios) {
+    if (maxScenarios > 0 && scenarios.length >= maxScenarios) {
       break
     }
     if (typeof item !== 'object' || item === null) {
@@ -145,10 +145,13 @@ export function buildPlannerPrompt({
     `Compare changes in \`development\` from baseline \`${baseSha}\` to \`${headSha}\`.`,
     ``,
     `## Goal`,
-    `Create a focused, high-signal regression test plan targeting user-facing behavior affected by these changes, executable on both macOS and Windows using the \`verify-desktop\` skill.`,
+    `Create an exhaustive regression test plan that covers every potential user-facing code path affected by these changes, executable on both macOS and Windows using the \`verify-desktop\` skill.`,
+    `Inspect the actual git diff (\`git diff ${baseSha}..${headSha}\`) and affected source files before finalizing the plan. Trace every modified function, conditional branch, feature flag/entitlement gate, UI state transition, error/fallback path, persisted setting, and caller/interaction impacted by the changes. Plan dedicated scenarios for each distinct code path (happy paths, edge cases, boundary conditions, negative/disabled states, and platform-specific branches) rather than sampling only a few highlights.`,
     ``,
     `## Constraints`,
-    `- Return at most ${maxScenarios} scenarios, prioritized by regression risk and user impact.`,
+    maxScenarios > 0
+      ? `- Return at most ${maxScenarios} scenarios, prioritized by regression risk and code-path coverage.`
+      : `- Do NOT artificially cap the number of scenarios; include as many distinct scenarios as needed to exhaustively cover every affected user-facing code path (avoiding redundant duplicates that exercise the exact same path).`,
     `- Skip changes that have no user-facing runtime impact (docs-only, CI workflow tweaks, unit-test-only changes, comments, lint config). If nothing warrants E2E verification, return \`"scenarios": []\` with a clear \`"skippedReason"\`.`,
     `- Every scenario must be executable headlessly via \`.github/skills/verify-desktop/scripts/control-desktop.mjs\` (the target commit will be merged with \`verify-desktop-skill-backup\`, so all E2E hooks like \`--seed-account\`, \`--mock-api\`, \`--mock-copilot\`, \`--preview-features\`, \`oauth-callback\`, \`git-delay\`, \`no-editors\`, and \`trigger-notification\` are available).`,
     `- Only include scenarios whose expected behavior is clear and deterministic (avoid live external network dependencies).`,
@@ -266,7 +269,9 @@ function main() {
   const headSha = opts['head-sha']
   const skillRef = opts['skill-ref'] || 'origin/verify-desktop-skill-backup'
   const outputPath = opts.output || 'test-plan.json'
-  const maxScenarios = Number(opts['max-scenarios'] || 8)
+  const parsedMax = Number(opts['max-scenarios'])
+  const maxScenarios =
+    Number.isFinite(parsedMax) && parsedMax > 0 ? Math.floor(parsedMax) : 0
   const model = opts.model || ''
   const autoTier = opts['auto-tier'] || ''
 

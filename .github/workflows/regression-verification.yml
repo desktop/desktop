@@ -22,9 +22,11 @@ on:
         default: 'verify-desktop-skill-backup'
         type: string
       max_scenarios:
-        description: 'Maximum number of E2E scenarios to plan per run'
+        description:
+          'Optional maximum number of E2E scenarios to plan per run (leave empty
+          for exhaustive coverage)'
         required: false
-        default: '8'
+        default: ''
         type: string
       model:
         description: 'Optional Copilot CLI model override (defaults to auto)'
@@ -58,7 +60,7 @@ permissions:
 env:
   NODE_VERSION: 24.22.2
   SKILL_REF: ${{ inputs.skill_ref || 'verify-desktop-skill-backup' }}
-  MAX_SCENARIOS: ${{ inputs.max_scenarios || '8' }}
+  MAX_SCENARIOS: ${{ inputs.max_scenarios || '' }}
   COPILOT_MODEL: ${{ inputs.model || 'auto' }}
   COPILOT_AUTO_TIER: ${{ inputs.auto_tier || 'intelligence' }}
 
@@ -66,7 +68,7 @@ jobs:
   plan:
     name: Plan Verification
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     outputs:
       action: ${{ steps.final-action.outputs.action }}
       base_sha: ${{ steps.baseline.outputs.base_sha }}
@@ -198,7 +200,7 @@ jobs:
       needs.plan.outputs.action == 'verify' &&
       inputs.dry_run != true
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
