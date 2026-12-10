@@ -1,6 +1,10 @@
 name: Regression Verification
 
 on:
+  # Temporary trigger for testing this workflow on a feature branch; remove before merging.
+  push:
+    branches:
+      - sergiou87-regression-verification-workflow
   schedule:
     # Nightly at 06:00 UTC
     - cron: '0 6 * * *'
@@ -101,11 +105,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Temporary: override base_sha on feature-branch push test; remove before merging.
+          BASE_OVERRIDE="${{ inputs.base_sha || (github.event_name == 'push' && '36f3b821f5' || '') }}"
           node script/regression-verification/baseline.mjs resolve \
             --repo "${{ github.repository }}" \
             --workflow "regression-verification.yml" \
             --head-sha "${{ steps.head.outputs.sha }}" \
-            --base-sha-override "${{ inputs.base_sha }}"
+            --base-sha-override "${BASE_OVERRIDE}"
 
       - name: Initialize baseline on first run
         if: steps.baseline.outputs.action == 'bootstrap'
