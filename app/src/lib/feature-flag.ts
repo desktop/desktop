@@ -1,7 +1,5 @@
 import { Account } from '../models/account'
 
-const Disable = false
-
 /**
  * Opt in new OAuth authorizations for beta and development features.
  * Other builds use Central's rollout; existing credentials keep renewing.
@@ -14,10 +12,6 @@ export const enableShortLivedTokens = () => enableBetaFeatures()
  * variable, which is checked for non-development environments.
  */
 function enableDevelopmentFeatures(): boolean {
-  if (Disable) {
-    return false
-  }
-
   if (__DEV__) {
     return true
   }
@@ -30,8 +24,6 @@ function enableDevelopmentFeatures(): boolean {
 }
 
 /** Should the app enable beta features? */
-// eslint-disable-next-line @typescript-eslint/ban-ts-comment
-//@ts-ignore: this will be used again in the future
 function enableBetaFeatures(): boolean {
   return enableDevelopmentFeatures() || __RELEASE_CHANNEL__ === 'beta'
 }
