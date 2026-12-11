@@ -5,7 +5,11 @@ import { join, resolve } from 'path'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { createTempDirectory } from '../app/test/helpers/temp'
-import { getAppInstallCommands, getNpmCommand } from './npm'
+import {
+  getAppInstallCommands,
+  getNpmCommand,
+  getPostInstallOptions,
+} from './npm'
 
 const execFileP = promisify(execFile)
 
@@ -168,4 +172,27 @@ require(process.argv[1])`,
       ])
     })
   }
+
+  it('enables all optional postinstall steps by default', () => {
+    assert.deepEqual(getPostInstallOptions({}), {
+      installElectron: true,
+      updateSubmodules: true,
+      installPlaywrightFfmpeg: true,
+    })
+  })
+
+  it('allows skipping optional postinstall steps via environment variables', () => {
+    assert.deepEqual(
+      getPostInstallOptions({
+        DESKTOP_SKIP_ELECTRON_INSTALL: '1',
+        DESKTOP_SKIP_SUBMODULE_UPDATE: '1',
+        DESKTOP_SKIP_PLAYWRIGHT_INSTALL: '1',
+      }),
+      {
+        installElectron: false,
+        updateSubmodules: false,
+        installPlaywrightFfmpeg: false,
+      }
+    )
+  })
 })
