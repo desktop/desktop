@@ -45,11 +45,15 @@ export type TokenRefreshFailureKind =
 
 /** A sanitized request failure with no response body, URL, or original cause. */
 export class OAuthTokenRequestError extends Error {
-  public constructor(public readonly kind: TokenRefreshFailureKind) {
+  public constructor(
+    public readonly kind: TokenRefreshFailureKind,
+    message?: string
+  ) {
     super(
-      kind === 'timeout'
-        ? 'The OAuth token request timed out.'
-        : 'The OAuth token request failed.'
+      message ??
+        (kind === 'timeout'
+          ? 'The OAuth token request timed out.'
+          : 'The OAuth token request failed.')
     )
   }
 }
@@ -222,6 +226,12 @@ async function requestOAuthToken(
           value.error === 'rate_limit_exceeded'
         ) {
           throw new OAuthTokenRequestError('rateLimited')
+        }
+        if (value.error === 'unverified_user_email') {
+          throw new OAuthTokenRequestError(
+            'otherOAuth',
+            "The OAuth token request failed because the account's primary email address is not verified. Verify the primary email address and try again."
+          )
         }
         throw new OAuthTokenRequestError('otherOAuth')
       }
