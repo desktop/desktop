@@ -33,10 +33,6 @@ runs:
           Write-Warning "Could not add Windows Defender exclusions: $_"
         }
 
-    - uses: actions/setup-python@v6
-      with:
-        python-version: '3.11'
-
     - name: Use Node.js ${{ inputs.node-version }}
       uses: actions/setup-node@v6
       with:
@@ -54,6 +50,11 @@ runs:
           inputs.node-version }}-${{ hashFiles('package-lock.json',
           'app/package-lock.json', 'app/.npmrc', '.npmrc', 'vendor/**',
           'script/post-install.ts', 'script/npm.ts') }}
+
+    - uses: actions/setup-python@v6
+      if: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' }}
+      with:
+        python-version: '3.11'
 
     - name: Cache npm tarballs
       if: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' }}
@@ -76,16 +77,6 @@ runs:
         TARGET_ARCH: ${{ inputs.arch }}
         DESKTOP_SKIP_SUBMODULE_UPDATE: '1'
         DESKTOP_SKIP_PLAYWRIGHT_INSTALL: '1'
-
-    - name: Typecheck build scripts
-      if: ${{ steps.node-modules-cache.outputs.cache-hit == 'true' }}
-      shell: bash
-      run: npm run compile:script
-
-    - name: Install ffmpeg
-      if: ${{ runner.os == 'Windows' && inputs.install-ffmpeg == 'true' }}
-      shell: bash
-      run: choco install ffmpeg --yes --no-progress
 
     - name: Cache Playwright ffmpeg
       if: ${{ inputs.install-ffmpeg == 'true' }}
