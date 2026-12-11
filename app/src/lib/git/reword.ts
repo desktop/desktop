@@ -441,8 +441,10 @@ export async function undoReword(
  *   all preserved untouched. Verifies `HEAD^{tree}` is unchanged afterward so
  *   a `pre-commit` hook cannot silently absorb working-tree edits.
  * - Otherwise, runs an interactive rebase with a single `reword` instruction
- *   for `targetCommit` and `pick` for all subsequent commits, preserving `#`
- *   lines (`commit.cleanup=whitespace`) and empty commits (`--empty=keep`).
+ *   for `targetCommit` and `pick` for all subsequent commits, preserving
+ *   verbatim commit messages (`commit.cleanup=verbatim`, so `#` lines and
+ *   untouched descendant formatting remain intact) and empty commits
+ *   (`--empty=keep`).
  *
  * @param repository - repository containing the commit
  * @param targetCommit - commit whose message will be edited
@@ -604,7 +606,10 @@ export async function reword(
       encoding: 'utf8',
       mode: 0o600,
     })
-    await writeFile(messagePath, commitMessage, {
+    const normalizedMessage = commitMessage.endsWith('\n')
+      ? commitMessage
+      : `${commitMessage}\n`
+    await writeFile(messagePath, normalizedMessage, {
       encoding: 'utf8',
       mode: 0o600,
     })
@@ -630,7 +635,7 @@ export async function reword(
       {
         action: MultiCommitOperationKind.Reword,
         gitEditor,
-        cleanup: 'whitespace',
+        cleanup: 'verbatim',
         keepEmpty: true,
         noVerify: options?.noVerify,
         hooksPath: emptyHooksDir,

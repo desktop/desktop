@@ -560,9 +560,10 @@ export type RebaseInteractiveOptions = {
   noVerify?: boolean
   /**
    * Optional commit.cleanup mode passed via `-c commit.cleanup=<mode>`
-   * (e.g. 'whitespace' so reworded messages preserve `#` comment-style lines).
+   * (e.g. 'verbatim' so reworded and replayed descendant commit messages
+   * preserve `#` lines, trailing spaces, and consecutive blank lines untouched).
    */
-  cleanup?: 'whitespace'
+  cleanup?: 'whitespace' | 'verbatim'
   /**
    * When true, passes `--empty=keep` to `git rebase -i` so existing empty
    * commits in the replayed range are preserved instead of dropped.

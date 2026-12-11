@@ -588,4 +588,35 @@ describe('git/reword', () => {
     const rawAfter = await getRawCommitMessage(repository, 'HEAD')
     assert.equal(rawAfter, expectedMessage)
   })
+
+  it('preserves untouched descendant commit messages verbatim (trailing spaces, blank lines, # lines) during non-HEAD reword', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    await exec(['config', 'commit.cleanup', 'strip'], repository.path)
+    const first = await addCommit(repository, 'first', 'First')
+    const second = await addCommit(repository, 'second', 'Second original')
+
+    const descendantRaw =
+      'Third untouched\n\nLine with trailing spaces   \n\n\nParagraph after double blank\n#42 keep comment\n'
+    await writeFile(Path.join(repository.path, 'third.txt'), 'third\n')
+    await exec(['add', 'third.txt'], repository.path)
+    const commitRes = await exec(
+      ['commit', '--cleanup=verbatim', '-F', '-'],
+      repository.path,
+      { stdin: descendantRaw }
+    )
+    assert.equal(commitRes.exitCode, 0, commitRes.stderr)
+
+    const { result } = await reword(
+      repository,
+      second,
+      first.sha,
+      'Second reworded\n\n#99 target hash\n'
+    )
+    assert.equal(result, RebaseResult.CompletedWithoutError)
+
+    const descendantAfter = await getRawCommitMessage(repository, 'HEAD')
+    assert.equal(descendantAfter, descendantRaw)
+    const targetAfter = await getRawCommitMessage(repository, 'HEAD~1')
+    assert.equal(targetAfter, 'Second reworded\n\n#99 target hash\n')
+  })
 })
