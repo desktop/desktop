@@ -230,24 +230,16 @@ describe('AppStore multi-commit conflict cleanup', () => {
     await appStore._loadStatus(repository)
     assert.notEqual(cache.get(repository).multiCommitOperationState, null)
 
-    // ShowProgress with MultiCommitOperation popup in stack (even behind another popup) should be preserved
+    // ShowProgress without a MultiCommitOperation popup (e.g. startRebase from History comparison) should be preserved
+    appStore._closePopup(PopupType.MultiCommitOperation)
     await appStore._setMultiCommitOperationStep(repository, {
       kind: MultiCommitOperationStepKind.ShowProgress,
-    })
-    await appStore._showPopup({
-      type: PopupType.MultiCommitOperation,
-      repository,
-    })
-    await appStore._showPopup({
-      type: PopupType.About,
     })
 
     await appStore._loadStatus(repository)
     assert.notEqual(cache.get(repository).multiCommitOperationState, null)
 
     // CreateBranch step (e.g. cherry-picking to a new branch) should be preserved
-    appStore._closePopup(PopupType.About)
-    appStore._closePopup(PopupType.MultiCommitOperation)
     await appStore._setMultiCommitOperationStep(repository, {
       kind: MultiCommitOperationStepKind.CreateBranch,
       targetBranchName: 'feature',

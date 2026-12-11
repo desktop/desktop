@@ -3634,10 +3634,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     if (
       multiCommitOperationState !== null &&
-      isStaleMultiCommitOperationState(
-        multiCommitOperationState.step.kind,
-        this.popupManager.areTherePopupsOfType(PopupType.MultiCommitOperation)
-      )
+      isStaleMultiCommitOperationState(multiCommitOperationState.step.kind)
     ) {
       multiCommitOperationState.copilotResolutionAbortController?.abort()
       this.repositoryStateCache.clearMultiCommitOperationState(repository)
@@ -13155,8 +13152,7 @@ function getInitialAction(
 }
 
 function isStaleMultiCommitOperationState(
-  stepKind: MultiCommitOperationStepKind,
-  isMultiCommitPopupOpen: boolean
+  stepKind: MultiCommitOperationStepKind
 ): boolean {
   switch (stepKind) {
     case MultiCommitOperationStepKind.ShowConflicts:
@@ -13165,10 +13161,9 @@ function isStaleMultiCommitOperationState(
     case MultiCommitOperationStepKind.ShowCopilotConflictsLoading:
     case MultiCommitOperationStepKind.ShowCopilotConflicts:
       return true
-    case MultiCommitOperationStepKind.ShowProgress:
-      return !isMultiCommitPopupOpen
     case MultiCommitOperationStepKind.ChooseBranch:
     case MultiCommitOperationStepKind.WarnForcePush:
+    case MultiCommitOperationStepKind.ShowProgress:
     case MultiCommitOperationStepKind.CreateBranch:
       return false
     default:
