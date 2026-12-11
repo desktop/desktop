@@ -280,13 +280,12 @@ import {
   getFilesDiffText,
   getCommitterIdentity,
   getHeadOID,
-  getSymbolicHead,
-  getTreeSHA,
   mergeTrailers,
   parseTrailers,
   git,
   IRewordResult,
   reword,
+  undoReword,
 } from '../git'
 import {
   installGlobalLFSFilters,
@@ -11961,53 +11960,32 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     const gitStore = this.gitStoreCache.get(repository)
-    let resetMode = GitResetMode.Hard
-    if (kind === MultiCommitOperationKind.Reword) {
-      const [liveHead, liveSymbolicHead, currentTree, undoTree] =
-        await Promise.all([
-          getHeadOID(repository),
-          getSymbolicHead(repository),
-          getTreeSHA(repository, 'HEAD'),
-          getTreeSHA(repository, undoSha),
-        ])
-      const expectedRef = `refs/heads/${branchName}`
-      if (
-        liveSymbolicHead !== expectedRef ||
-        liveHead === null ||
-        expectedTipSha === undefined ||
-        liveHead !== expectedTipSha
-      ) {
-        log.error(
-          `[_undoMultiCommitOperation] - Could not undo ${kind}. Live HEAD (${liveSymbolicHead} @ ${liveHead}) no longer matches expected tip (${expectedRef} @ ${expectedTipSha}).`
-        )
-        this._pushError(
-          new Error(
-            'Unable to undo commit message edit because the branch has changed since the edit completed.'
+    const result =
+      kind === MultiCommitOperationKind.Reword
+        ? await gitStore.performFailableOperation(async () => {
+            if (expectedTipSha === undefined) {
+              return false
+            }
+            try {
+              await undoReword(repository, branchName, expectedTipSha, undoSha)
+              return true
+            } catch (err) {
+              log.error(
+                `[_undoMultiCommitOperation] - Could not undo ${kind}.`,
+                err
+              )
+              const message =
+                err instanceof Error &&
+                err.message.startsWith('Unable to undo commit message edit')
+                  ? err.message
+                  : 'Unable to undo commit message edit because the branch has changed since the edit completed.'
+              this._pushError(new Error(message))
+              return false
+            }
+          })
+        : await gitStore.performFailableOperation(() =>
+            reset(repository, GitResetMode.Hard, undoSha)
           )
-        )
-        return false
-      }
-      if (
-        currentTree === null ||
-        undoTree === null ||
-        currentTree !== undoTree
-      ) {
-        log.error(
-          `[_undoMultiCommitOperation] - Could not undo ${kind}. Current tree no longer matches pre-reword tree.`
-        )
-        this._pushError(
-          new Error(
-            'Unable to undo commit message edit because the branch contents no longer match the state before the edit.'
-          )
-        )
-        return false
-      }
-      resetMode = GitResetMode.Soft
-    }
-
-    const result = await gitStore.performFailableOperation(() =>
-      reset(repository, resetMode, undoSha)
-    )
 
     if (result !== true) {
       return false

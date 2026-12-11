@@ -23,6 +23,7 @@ import {
 } from './rebase'
 import { GitResetMode, reset } from './reset'
 import { doMergeCommitsExistAfterCommit, revRange } from './rev-list'
+import { updateRefWithVerification } from './update-ref'
 
 export interface IRewordOptions {
   /** Whether to bypass commit hooks via `--no-verify`. */
@@ -384,6 +385,51 @@ export async function isAncestorCommit(
     { successExitCodes: new Set([0, 1, 128]) }
   )
   return result.exitCode === 0
+}
+
+/**
+ * Atomically undo a completed commit-message edit by moving `refs/heads/<branchName>`
+ * back to `undoSha` only if the ref is still at `expectedTipSha`, `HEAD` still
+ * points symbolically to `refs/heads/<branchName>`, and the commit tree is
+ * unchanged. Uses a prepared `git update-ref --stdin` transaction so concurrent
+ * commits cannot be dropped in a TOCTOU window, while preserving the index and
+ * working tree (equivalent to `git reset --soft`).
+ */
+export async function undoReword(
+  repository: Repository,
+  branchName: string,
+  expectedTipSha: string,
+  undoSha: string
+): Promise<void> {
+  const expectedRef = `refs/heads/${branchName}`
+  await updateRefWithVerification(
+    repository,
+    expectedRef,
+    expectedTipSha,
+    undoSha,
+    'undo commit message edit',
+    async () => {
+      const [liveSymbolicHead, currentTree, undoTree] = await Promise.all([
+        getSymbolicHead(repository),
+        getTreeSHA(repository, expectedTipSha),
+        getTreeSHA(repository, undoSha),
+      ])
+      if (liveSymbolicHead !== expectedRef) {
+        throw new Error(
+          'Unable to undo commit message edit because the branch has changed since the edit completed.'
+        )
+      }
+      if (
+        currentTree === null ||
+        undoTree === null ||
+        currentTree !== undoTree
+      ) {
+        throw new Error(
+          'Unable to undo commit message edit because the branch contents no longer match the state before the edit.'
+        )
+      }
+    }
+  )
 }
 
 /**

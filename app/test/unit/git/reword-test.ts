@@ -13,6 +13,7 @@ import {
   RebaseResult,
   reword,
   splitRawCommitMessage,
+  undoReword,
 } from '../../../src/lib/git'
 import { Repository } from '../../../src/models/repository'
 import { setupEmptyRepositoryDefaultMain } from '../../helpers/repositories'
@@ -536,5 +537,42 @@ describe('git/reword', () => {
       editable.description,
       'Body text stays.\n\nSigned-off-by: Maintainer <m@example.com>'
     )
+  })
+
+  it('undoReword atomically compares expectedTipSha and preserves staged and unstaged changes', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    const original = await addCommit(repository, 'first', 'Original')
+
+    const { resultingTipSha } = await reword(
+      repository,
+      original,
+      null,
+      'Reworded\n'
+    )
+    assert.ok(resultingTipSha !== null && resultingTipSha !== original.sha)
+
+    // Dirty working tree + staged file
+    await writeFile(Path.join(repository.path, 'first.txt'), 'dirty edit\n')
+    await writeFile(Path.join(repository.path, 'staged.txt'), 'staged\n')
+    await exec(['add', 'staged.txt'], repository.path)
+
+    // Mismatched expectedTipSha must fail closed without altering HEAD
+    await assert.rejects(
+      undoReword(repository, 'main', original.sha, original.sha)
+    )
+    assert.equal((await getCommit(repository, 'HEAD'))?.sha, resultingTipSha)
+
+    // Exact expectedTipSha succeeds and preserves index + working tree
+    await undoReword(repository, 'main', resultingTipSha, original.sha)
+    assert.equal((await getCommit(repository, 'HEAD'))?.sha, original.sha)
+    assert.equal(
+      await readFile(Path.join(repository.path, 'first.txt'), 'utf8'),
+      'dirty edit\n'
+    )
+    const staged = await exec(
+      ['diff', '--cached', '--name-only'],
+      repository.path
+    )
+    assert.equal(staged.stdout.trim(), 'staged.txt')
   })
 })

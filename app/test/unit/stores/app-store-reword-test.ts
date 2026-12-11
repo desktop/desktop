@@ -858,4 +858,91 @@ describe('AppStore & Dispatcher reword flow', () => {
       'Concurrent empty after rebase'
     )
   })
+
+  it('prevents TOCTOU loss when a concurrent commit advances HEAD after pre-checks during Reword Undo', async t => {
+    const repository = await initRepo(t)
+    const headBefore = await getCommit(repository, 'HEAD')
+    assert.ok(headBefore)
+
+    await dispatcher.reword(
+      repository,
+      headBefore,
+      headBefore.parentSHAs[0],
+      { summary: 'Third renamed for TOCTOU test', description: null },
+      true
+    )
+
+    const tip =
+      appStore['repositoryStateCache'].get(repository).branchesState.tip
+    if (tip.kind !== TipState.Valid) {
+      assert.fail(`Expected valid tip, got ${tip.kind}`)
+    }
+
+    // Intercept gitStore.performFailableOperation so a concurrent external empty
+    // commit lands AFTER the cached/live pre-checks pass and RIGHT BEFORE the
+    // branch mutation executes.
+    const gitStore = appStore['gitStoreCache'].get(repository)
+    const origPerform = gitStore.performFailableOperation.bind(gitStore)
+    let concurrentSha: string | null = null
+    let injected = false
+    gitStore.performFailableOperation = (async fn => {
+      if (!injected) {
+        injected = true
+        await exec(
+          ['commit', '--allow-empty', '-m', 'Concurrent TOCTOU commit'],
+          repository.path
+        )
+        concurrentSha = (await getCommit(repository, 'HEAD'))?.sha ?? null
+      }
+      return origPerform(fn)
+    }) as typeof gitStore.performFailableOperation
+
+    const undoOk = await appStore._undoMultiCommitOperation(
+      {
+        step: { kind: MultiCommitOperationStepKind.ShowProgress },
+        operationDetail: {
+          kind: MultiCommitOperationKind.Reword,
+          targetCommit: headBefore,
+          lastRetainedCommitRef: headBefore.parentSHAs[0],
+          commitContext: {
+            summary: 'Third renamed for TOCTOU test',
+            description: null,
+          },
+          commits: [headBefore],
+          currentTip: headBefore.sha,
+        },
+        progress: {
+          kind: 'multiCommitOperation',
+          value: 1,
+          position: 1,
+          totalCommitCount: 1,
+          currentCommitSummary: '',
+        },
+        targetBranch: tip.branch,
+        originalBranchTip: headBefore.sha,
+        userHasResolvedConflicts: false,
+        useCopilotConflictResolution: false,
+        copilotResolutions: null,
+        copilotSkippedFiles: null,
+        copilotResolutionProgress: null,
+        copilotResolutionSummary: null,
+        copilotResolutionAbortController: null,
+        copilotResolutionModel: null,
+      },
+      repository,
+      1
+    )
+
+    assert.ok(concurrentSha !== null)
+    assert.equal(
+      undoOk,
+      false,
+      'Atomic CAS Undo must fail closed on concurrent commit'
+    )
+    assert.equal(
+      (await getCommit(repository, 'HEAD'))?.sha,
+      concurrentSha,
+      'Concurrent TOCTOU commit must NOT be dropped'
+    )
+  })
 })
