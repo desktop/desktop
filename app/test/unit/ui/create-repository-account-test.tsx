@@ -1,14 +1,18 @@
 import assert from 'node:assert'
-import { before, describe, it, mock, TestContext } from 'node:test'
+import { after, before, describe, it, mock, TestContext } from 'node:test'
 import { join } from 'node:path'
 import * as React from 'react'
+import { exec } from 'dugite'
 
 import { Account } from '../../../src/models/account'
 import { Repository } from '../../../src/models/repository'
+import * as GitInitialization from '../../../src/lib/git/init'
 import * as GitIgnores from '../../../src/ui/add-repository/gitignores'
 import * as Licenses from '../../../src/ui/add-repository/licenses'
 import type { Dispatcher } from '../../../src/ui/dispatcher'
 import { pathExists } from '../../../src/lib/path-exists'
+import type { GitObjectFormat } from '../../../src/lib/git/rev-parse'
+import { getRepositoryObjectFormat } from '../../../src/lib/git'
 import { createTempDirectory } from '../../helpers/temp'
 import { fireEvent, render, screen, waitFor } from '../../helpers/ui/render'
 
@@ -32,8 +36,27 @@ const carol = new Account(
 )
 
 let creation: typeof import('../../../src/ui/add-repository/create-repository')
+let configuredObjectFormat: GitObjectFormat = 'sha1'
+let initializedObjectFormat: GitObjectFormat | undefined
+let objectFormatDetection: () => Promise<GitObjectFormat> = async () =>
+  configuredObjectFormat
+const originalPreviewFeatures = process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
 
 before(async () => {
+  process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = '1'
+  mock.module('../../../src/lib/git/init.ts', {
+    namedExports: {
+      ...GitInitialization,
+      getDefaultObjectFormat: () => objectFormatDetection(),
+      initGitRepository: async (
+        path: string,
+        objectFormat?: GitObjectFormat
+      ) => {
+        initializedObjectFormat = objectFormat
+        await GitInitialization.initGitRepository(path, objectFormat)
+      },
+    },
+  })
   mock.module('../../../src/ui/add-repository/gitignores.ts', {
     namedExports: { ...GitIgnores, getGitIgnoreNames: async () => [] },
   })
@@ -41,6 +64,14 @@ before(async () => {
     namedExports: { ...Licenses, getLicenses: async () => [] },
   })
   creation = await import('../../../src/ui/add-repository/create-repository')
+})
+
+after(() => {
+  if (originalPreviewFeatures === undefined) {
+    delete process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+  } else {
+    process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = originalPreviewFeatures
+  }
 })
 
 /** Reports a fixed size so the virtualized account list renders its rows. */
@@ -245,5 +276,118 @@ describe('Create Repository account picker', () => {
     )
     await h.create()
     assert.strictEqual(h.updateRepositoryAccount.mock.callCount(), 0)
+  })
+
+  it('creates a SHA-256 repository when selected', async t => {
+    const h = await renderCreateRepository(t, [alice])
+    const select = screen.getByRole<HTMLSelectElement>('combobox', {
+      name: 'Hash algorithm',
+      hidden: true,
+    })
+    assert.strictEqual(select.value, 'sha1')
+    assert.strictEqual(
+      select.selectedOptions[0].textContent,
+      'SHA-1 (Git default)'
+    )
+    const hashAlgorithmLink = screen.getByRole('link', {
+      name: 'Hash algorithms',
+      hidden: true,
+    })
+    assert.strictEqual(
+      hashAlgorithmLink.closest('#hash-algorithm-caption')?.textContent,
+      'Hash algorithms cannot be changed after creation.'
+    )
+    assert.strictEqual(
+      screen.queryByRole('link', { name: /learn more/i, hidden: true }),
+      null
+    )
+
+    fireEvent.change(select, { target: { value: 'sha256' } })
+    assert.strictEqual(
+      h.view.container.querySelector('#sha256-repository-warning'),
+      null
+    )
+    assert.strictEqual(
+      select.getAttribute('aria-describedby'),
+      'hash-algorithm-caption'
+    )
+    await h.create()
+
+    const format = await exec(
+      ['rev-parse', '--show-object-format'],
+      h.added.path
+    )
+    assert.strictEqual(format.exitCode, 0)
+    assert.strictEqual(format.stdout.trim(), 'sha256')
+    const head = await exec(['rev-parse', 'HEAD'], h.added.path)
+    assert.strictEqual(head.exitCode, 0)
+    assert.strictEqual(head.stdout.trim().length, 64)
+    assert.strictEqual(h.postError.mock.callCount(), 0)
+  })
+
+  it('selects SHA-256 when it is Git’s configured default', async t => {
+    t.after(() => {
+      configuredObjectFormat = 'sha1'
+    })
+    configuredObjectFormat = 'sha256'
+    const { view } = await renderCreateRepository(t, [alice])
+    const select = screen.getByRole<HTMLSelectElement>('combobox', {
+      name: 'Hash algorithm',
+      hidden: true,
+    })
+
+    assert.strictEqual(select.value, 'sha256')
+    assert.strictEqual(
+      select.selectedOptions[0].textContent,
+      'SHA-256 (Git default)'
+    )
+    assert.strictEqual(
+      Array.from(select.options).find(option => option.value === 'sha1')
+        ?.textContent,
+      'SHA-1'
+    )
+    assert.strictEqual(
+      view.container.querySelector('#sha256-repository-warning'),
+      null
+    )
+  })
+
+  it('creates with Git’s own default if hash detection fails', async t => {
+    const expectedDefaultObjectFormat =
+      await GitInitialization.getDefaultObjectFormat()
+    objectFormatDetection = async () => {
+      throw new Error('detection failed')
+    }
+    t.after(() => {
+      objectFormatDetection = async () => configuredObjectFormat
+    })
+    const h = await renderCreateRepository(t, [])
+    const select = screen.getByRole<HTMLSelectElement>('combobox', {
+      name: 'Hash algorithm',
+      hidden: true,
+    })
+    assert.strictEqual(select.value, 'git-default')
+    assert.strictEqual(
+      select.selectedOptions[0].textContent,
+      'Git default (not detected)'
+    )
+
+    await h.create()
+
+    assert.strictEqual(initializedObjectFormat, undefined)
+    assert.strictEqual(
+      await getRepositoryObjectFormat(h.added.path),
+      expectedDefaultObjectFormat
+    )
+    assert.strictEqual(
+      h.postError.mock.callCount(),
+      0,
+      h.postError.mock.calls
+        .map(call => {
+          const error = call.arguments[0]
+          return error instanceof Error ? error.message : String(error)
+        })
+        .join('; ')
+    )
   })
 })

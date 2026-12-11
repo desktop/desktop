@@ -1,4 +1,6 @@
+import { createHash } from 'crypto'
 import { git } from './core'
+import { getRepositoryObjectFormat } from './rev-parse'
 import { Repository } from '../../models/repository'
 
 /**
@@ -67,8 +69,11 @@ function getNoRenameIndexStatus(status: string): NoRenameIndexStatus {
   return parsed
 }
 
-/** The SHA for the null tree. */
-export const NullTreeSHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+/** Get the empty tree's object ID in the repository's object format. */
+export async function getEmptyTreeSHA(repository: Repository): Promise<string> {
+  const objectFormat = await getRepositoryObjectFormat(repository.path)
+  return createHash(objectFormat).update('tree 0\0').digest('hex')
+}
 
 /**
  * Get a list of files which have recorded changes in the index as compared to
@@ -94,8 +99,9 @@ export async function getIndexChanges(
   // likely) that the repository HEAD is unborn. If HEAD is unborn we'll diff
   // the index against the null tree instead.
   if (result.exitCode === 128) {
+    const emptyTreeSHA = await getEmptyTreeSHA(repository)
     result = await git(
-      [...args, NullTreeSHA],
+      [...args, emptyTreeSHA, '--'],
       repository.path,
       'getIndexChanges'
     )

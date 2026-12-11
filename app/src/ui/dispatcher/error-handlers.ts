@@ -617,7 +617,7 @@ function extractSecretScanningResults(
   remoteMessage: string
 ): ReadonlyArray<ISecretScanResult> {
   const secretsRegex =
-    /—— (?<description>.*?) —+[\s\S]*?locations:(?<locationsGroup>(?:\s+- commit: [a-f0-9]{40}\s+path: [\s\S]*?)+).*?(?<bypassURL>https[\s\S]*?) /g
+    /—— (?<description>.*?) —+[\s\S]*?locations:(?<locationsGroup>(?:\s+- commit: [a-f0-9]{40}(?:[a-f0-9]{24})?\s+path: [\s\S]*?)+).*?(?<bypassURL>https[\s\S]*?) /g
 
   const matches = [...remoteMessage.matchAll(secretsRegex)]
 
@@ -634,7 +634,7 @@ function extractSecretScanningResults(
     const { bypassURL, description, locationsGroup } = match.groups
 
     const locationsRegex =
-      /- commit: (?<commitSha>[a-f0-9]{40})\s+path: (?<path>.*?):(?<lineNumber>\d+)/g
+      /- commit: (?<commitSha>[a-f0-9]{40}(?:[a-f0-9]{24})?)\s+path: (?<path>.*?):(?<lineNumber>\d+)/g
     const locationMatches = [...locationsGroup.matchAll(locationsRegex)]
 
     const locations: ISecretLocation[] = []

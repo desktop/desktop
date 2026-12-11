@@ -259,6 +259,7 @@ import {
   getCommit,
   appendIgnoreFile,
   getRepositoryType,
+  getRepositoryObjectFormat,
   RepositoryType,
   listWorktrees,
   addWorktree,
@@ -6683,12 +6684,20 @@ export class AppStore extends TypedBaseStore<IAppState> {
     account: Account,
     org: IAPIOrganization | null
   ): Promise<Repository> {
+    const objectFormat = await getRepositoryObjectFormat(repository.path)
+    if (objectFormat === 'sha256' && isGHES(account.endpoint)) {
+      throw new Error(
+        'GitHub Enterprise Server does not support SHA-256 repositories. Choose a GitHub.com or GitHub Enterprise Cloud account to publish this repository.'
+      )
+    }
+
     const api = API.fromAccount(account)
     const apiRepository = await api.createRepository(
       org,
       name,
       description,
-      private_
+      private_,
+      isGHES(account.endpoint) ? undefined : objectFormat
     )
 
     const gitStore = this.gitStoreCache.get(repository)

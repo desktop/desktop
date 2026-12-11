@@ -3,6 +3,24 @@ import { directoryExists } from '../directory-exists'
 import { dirname, resolve } from 'path'
 import { realpath } from 'fs/promises'
 
+export type GitObjectFormat = 'sha1' | 'sha256'
+
+/** Get the object format used by a local repository. */
+export async function getRepositoryObjectFormat(
+  path: string
+): Promise<GitObjectFormat> {
+  const result = await git(
+    ['rev-parse', '--show-object-format'],
+    path,
+    'getRepositoryObjectFormat'
+  )
+  const format = result.stdout.trim()
+  if (format === 'sha1' || format === 'sha256') {
+    return format
+  }
+  throw new Error(`Unsupported Git object format: ${format || '(empty)'}`)
+}
+
 export type RepositoryType =
   | { kind: 'bare' }
   | { kind: 'regular'; topLevelWorkingDirectory: string; gitDir: string }

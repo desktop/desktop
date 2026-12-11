@@ -172,7 +172,7 @@ export async function getCommitsInRange(
 
   const commits = new Array<CommitOneLine>()
 
-  const commitSummaryRe = /^([a-z0-9]{40}) (.*)$/
+  const commitSummaryRe = /^([a-f0-9]{40}|[a-f0-9]{64}) (.*)$/
 
   for (const line of lines) {
     const match = commitSummaryRe.exec(line)

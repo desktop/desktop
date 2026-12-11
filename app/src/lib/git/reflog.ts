@@ -83,7 +83,7 @@ export async function getBranchCheckouts(
 ): Promise<Map<string, Date>> {
   //regexr.com/46n1v
   const regex = new RegExp(
-    /^[a-z0-9]{40}\sHEAD@{(.*)}\scheckout: moving from\s.*\sto\s(.*)$/
+    /^(?:[a-f0-9]{40}|[a-f0-9]{64})\sHEAD@{(.*)}\scheckout: moving from\s.*\sto\s(.*)$/
   )
   const result = await git(
     [

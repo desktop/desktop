@@ -175,10 +175,10 @@ export async function listSubmodules(
   // first character:
   //   - " " if no change
   //   - "-" if the submodule is not initialized
-  //   - "+" if the currently checked out submodule commit does not match the SHA-1 found in the index of the containing repository
+  //   - "+" if the currently checked out submodule commit does not match the object ID in the index of the containing repository
   //   - "U" if the submodule has merge conflicts
   //
-  // then the 40-character SHA represents the current commit
+  // then the object ID represents the current commit
   //
   // then the path to the submodule
   //

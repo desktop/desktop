@@ -55,6 +55,67 @@ function assertNext(current: IPageInfo, expected: IPageInfo) {
 }
 
 describe('API', () => {
+  describe('createRepository', () => {
+    it('sends SHA-256 only for supported hosts', async t => {
+      const api = new API('https://api.github.com', 'token')
+      const request = t.mock.fn(
+        async (
+          _endpoint: string,
+          _method: string,
+          _path: string,
+          _options: { readonly body?: object }
+        ) => Response.json({})
+      )
+      Reflect.set(api, 'request', request)
+
+      const organization = {
+        id: 1,
+        login: 'example',
+        url: 'https://api.github.com/orgs/example',
+        avatar_url: '',
+      }
+      await api.createRepository(null, 'personal', '', true, 'sha1')
+      await api.createRepository(
+        organization,
+        'organization',
+        '',
+        true,
+        'sha256'
+      )
+      await api.createRepository(null, 'default', '', true)
+      const ghesApi = new API('https://ghe.example.com/api/v3', 'token')
+      Reflect.set(ghesApi, 'request', request)
+      await ghesApi.createRepository(null, 'enterprise', '', true, 'sha256')
+
+      assert.strictEqual(request.mock.calls[0].arguments[2], 'user/repos')
+      assert.deepStrictEqual(request.mock.calls[0].arguments[3].body, {
+        name: 'personal',
+        description: '',
+        private: true,
+      })
+      assert.strictEqual(
+        request.mock.calls[1].arguments[2],
+        'orgs/example/repos'
+      )
+      assert.deepStrictEqual(request.mock.calls[1].arguments[3].body, {
+        name: 'organization',
+        description: '',
+        private: true,
+        hash_algorithm: 'sha256',
+      })
+      assert.deepStrictEqual(request.mock.calls[2].arguments[3].body, {
+        name: 'default',
+        description: '',
+        private: true,
+      })
+      assert.deepStrictEqual(request.mock.calls[3].arguments[3].body, {
+        name: 'enterprise',
+        description: '',
+        private: true,
+      })
+    })
+  })
+
   describe('getOAuthAuthorizationURL', () => {
     it('asks which account to use when no login is expected', () => {
       const url = new globalThis.URL(
