@@ -16,6 +16,23 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Exclude CI directories from Windows Defender
+      if: ${{ runner.os == 'Windows' }}
+      shell: pwsh
+      run: |
+        $paths = @(
+          $env:GITHUB_WORKSPACE,
+          $env:RUNNER_TEMP,
+          $env:TEMP,
+          'C:\npm\cache',
+          (Join-Path $env:LOCALAPPDATA 'npm-cache')
+        ) | Where-Object { $_ } | Select-Object -Unique
+        try {
+          Add-MpPreference -ExclusionPath $paths -ErrorAction Stop
+        } catch {
+          Write-Warning "Could not add Windows Defender exclusions: $_"
+        }
+
     - uses: actions/setup-python@v6
       with:
         python-version: '3.11'
@@ -30,14 +47,44 @@ runs:
           app/package-lock.json
           vendor/*/package-lock.json
 
-    - name: Install ffmpeg
-      if: ${{ runner.os == 'Windows' && inputs.install-ffmpeg == 'true' }}
-      shell: bash
-      run: choco install ffmpeg --yes --no-progress
+    - name: Cache node_modules
+      id: node-modules-cache
+      uses: actions/cache@v6
+      with:
+        path: |
+          node_modules
+          app/node_modules
+        key: desktop-node-modules-v1-${{ runner.os }}-${{ inputs.arch }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json', 'app/package-lock.json', 'app/.npmrc', '.npmrc', 'vendor/**', 'script/post-install.ts', 'script/npm.ts') }}
 
     - name: Install and build dependencies
+      if: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' }}
       shell: bash
       run: npm ci
       env:
         npm_config_arch: ${{ inputs.arch }}
         TARGET_ARCH: ${{ inputs.arch }}
+        DESKTOP_SKIP_SUBMODULE_UPDATE: '1'
+        DESKTOP_SKIP_PLAYWRIGHT_INSTALL: '1'
+
+    - name: Typecheck build scripts
+      if: ${{ steps.node-modules-cache.outputs.cache-hit == 'true' }}
+      shell: bash
+      run: npm run compile:script
+
+    - name: Install ffmpeg
+      if: ${{ runner.os == 'Windows' && inputs.install-ffmpeg == 'true' }}
+      shell: bash
+      run: choco install ffmpeg --yes --no-progress
+
+    - name: Cache Playwright ffmpeg
+      if: ${{ inputs.install-ffmpeg == 'true' }}
+      id: playwright-ffmpeg-cache
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || '~/Library/Caches/ms-playwright' }}
+        key: desktop-playwright-ffmpeg-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+    - name: Install Playwright ffmpeg
+      if: ${{ inputs.install-ffmpeg == 'true' && steps.playwright-ffmpeg-cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: node -e "const p=require('path'); const cp=require('child_process'); const cli=p.join(p.dirname(require.resolve('playwright/package.json')), 'cli.js'); const r=cp.spawnSync(process.execPath, [cli, 'install', 'ffmpeg'], { stdio: 'inherit' }); process.exit(r.status ?? 1)"
