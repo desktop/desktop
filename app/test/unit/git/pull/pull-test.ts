@@ -2,7 +2,7 @@ import { describe, it, TestContext } from 'node:test'
 import assert from 'node:assert'
 import * as Path from 'path'
 import { setupEmptyRepository } from '../../../helpers/repositories'
-import { pull } from '../../../../src/lib/git'
+import { getPullArguments, pull } from '../../../../src/lib/git/pull'
 import { IRemote } from '../../../../src/models/remote'
 import { exec } from 'dugite'
 import { Repository } from '../../../../src/models/repository'
@@ -143,6 +143,65 @@ describe('git/pull', () => {
         beforeCount,
         'Submodule commits should remain unchanged'
       )
+    })
+  })
+
+  describe('getPullArguments', () => {
+    it('preserves exact default pull arguments when ffOnly is not passed', async t => {
+      const repo = await setupEmptyRepository(t)
+      const remote: IRemote = {
+        name: 'origin',
+        url: 'https://example.com/r.git',
+      }
+
+      const defaultArgs = await getPullArguments(repo, remote)
+      assert.deepEqual(defaultArgs, [
+        '-c',
+        'rebase.backend=merge',
+        'pull',
+        '--ff',
+        '--recurse-submodules',
+        '--',
+        'origin',
+      ])
+
+      await exec(['config', 'pull.ff', 'false'], repo.path)
+      const configuredArgs = await getPullArguments(repo, remote, {
+        noVerify: true,
+      })
+      assert.deepEqual(configuredArgs, [
+        '-c',
+        'rebase.backend=merge',
+        'pull',
+        '--recurse-submodules',
+        '--no-verify',
+        '--',
+        'origin',
+      ])
+    })
+
+    it('overrides pull.rebase and pull.ff with --ff-only when ffOnly is true', async t => {
+      const repo = await setupEmptyRepository(t)
+      await exec(['config', 'pull.rebase', 'true'], repo.path)
+      await exec(['config', 'pull.ff', 'false'], repo.path)
+      const remote: IRemote = {
+        name: 'origin',
+        url: 'https://example.com/r.git',
+      }
+
+      const args = await getPullArguments(repo, remote, { ffOnly: true })
+      assert.deepEqual(args, [
+        '-c',
+        'rebase.backend=merge',
+        '-c',
+        'pull.rebase=false',
+        'pull',
+        '--ff-only',
+        '--no-autostash',
+        '--recurse-submodules',
+        '--',
+        'origin',
+      ])
     })
   })
 })

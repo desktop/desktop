@@ -9,7 +9,7 @@ import {
   getGroupKey,
 } from './group-repositories'
 import { IFilterListGroup } from '../lib/filter-list'
-import { IMatches } from '../../lib/fuzzy-find'
+import { IMatches, match } from '../../lib/fuzzy-find'
 import { ILocalRepositoryState, Repository } from '../../models/repository'
 import { Account } from '../../models/account'
 import { Dispatcher } from '../dispatcher'
@@ -24,7 +24,7 @@ import { TooltippedContent } from '../lib/tooltipped-content'
 import memoizeOne from 'memoize-one'
 import { KeyboardShortcut } from '../keyboard-shortcut/keyboard-shortcut'
 import { generateRepositoryListContextMenu } from '../repositories-list/repository-list-item-context-menu'
-import { SectionFilterList } from '../lib/section-filter-list'
+import { SectionFilterList, getText } from '../lib/section-filter-list'
 import { assertNever } from '../../lib/fatal-error'
 import { IAheadBehind } from '../../models/branch'
 
@@ -65,6 +65,9 @@ interface IRepositoriesListProps {
   /** The current external editor selected by the user */
   readonly externalEditorLabel?: string
 
+  /** Whether finished bulk operation results are available to reopen */
+  readonly hasLastBulkResults?: boolean
+
   /** The label for the user's preferred shell. */
   readonly shellLabel?: string
 
@@ -92,6 +95,8 @@ interface IRepositoriesListProps {
 interface IRepositoriesListState {
   readonly newRepositoryMenuExpanded: boolean
   readonly selectedItem: IRepositoryListItem | null
+  readonly isMultiSelectMode: boolean
+  readonly selectedRepositoryIds: ReadonlySet<number>
 }
 
 const RowHeight = 29
@@ -163,11 +168,17 @@ export class RepositoriesList extends React.Component<
     this.state = {
       newRepositoryMenuExpanded: false,
       selectedItem: null,
+      isMultiSelectMode: false,
+      selectedRepositoryIds: new Set(),
     }
   }
 
   private renderItem = (item: IRepositoryListItem, matches: IMatches) => {
     const repository = item.repository
+    const isSelected =
+      repository instanceof Repository &&
+      this.state.selectedRepositoryIds.has(repository.id)
+
     return (
       <RepositoryListItem
         key={repository.id}
@@ -176,6 +187,9 @@ export class RepositoriesList extends React.Component<
         matches={matches}
         aheadBehind={item.aheadBehind}
         changedFilesCount={item.changedFilesCount}
+        isMultiSelectMode={this.state.isMultiSelectMode}
+        isSelected={isSelected}
+        onToggleSelection={this.toggleRepositorySelection}
       />
     )
   }
@@ -293,6 +307,13 @@ export class RepositoriesList extends React.Component<
   }
 
   private onItemClick = (item: IRepositoryListItem) => {
+    if (this.state.isMultiSelectMode) {
+      if (item.repository instanceof Repository) {
+        this.toggleRepositorySelection(item.repository)
+      }
+      return
+    }
+
     const hasIndicator =
       item.changedFilesCount > 0 ||
       (item.aheadBehind !== null
@@ -369,6 +390,9 @@ export class RepositoriesList extends React.Component<
           renderRowFocusTooltip={this.renderRowFocusTooltip}
           renderGroupHeader={this.renderGroupHeader}
           onItemClick={this.onItemClick}
+          renderPreList={
+            this.state.isMultiSelectMode ? this.renderMultiSelectBar : undefined
+          }
           renderPostFilter={this.renderPostFilter}
           renderNoItems={this.renderNoItems}
           groups={groups}
@@ -376,31 +400,244 @@ export class RepositoriesList extends React.Component<
             repositories: this.props.repositories,
             filterText: this.props.filterText,
             accounts: this.props.accounts,
+            isMultiSelectMode: this.state.isMultiSelectMode,
+            selectedRepositoryIds: this.state.selectedRepositoryIds,
           }}
           onItemContextMenu={this.onItemContextMenu}
           getGroupAriaLabel={this.getGroupAriaLabelGetter(groups)}
-          getItemAriaLabel={this.getItemAriaLabel}
+          getItemAriaLabel={
+            this.state.isMultiSelectMode ? undefined : this.getItemAriaLabel
+          }
           onSelectionChanged={this.onSelectionChanged}
         />
       </div>
     )
   }
 
+  public componentDidUpdate(prevProps: IRepositoriesListProps) {
+    if (prevProps.repositories !== this.props.repositories) {
+      const validIds = new Set(
+        this.props.repositories
+          .filter((r): r is Repository => r instanceof Repository)
+          .map(r => r.id)
+      )
+      const hasStaleId = Array.from(this.state.selectedRepositoryIds).some(
+        id => !validIds.has(id)
+      )
+      if (hasStaleId) {
+        this.setState(prevState => {
+          const next = new Set<number>()
+          for (const id of prevState.selectedRepositoryIds) {
+            if (validIds.has(id)) {
+              next.add(id)
+            }
+          }
+          return { selectedRepositoryIds: next }
+        })
+      }
+    }
+  }
+
   private onSelectionChanged = (selectedItem: IRepositoryListItem | null) => {
     this.setState({ selectedItem })
   }
 
+  private toggleRepositorySelection = (repository: Repository) => {
+    this.setState(prevState => {
+      const next = new Set(prevState.selectedRepositoryIds)
+      if (next.has(repository.id)) {
+        next.delete(repository.id)
+      } else {
+        next.add(repository.id)
+      }
+      return { selectedRepositoryIds: next }
+    })
+  }
+
+  private onToggleMultiSelectMode = () => {
+    this.setState(prevState => ({
+      isMultiSelectMode: !prevState.isMultiSelectMode,
+      selectedRepositoryIds: prevState.isMultiSelectMode
+        ? new Set()
+        : prevState.selectedRepositoryIds,
+    }))
+  }
+
+  private getFilteredSelectableRepositories(): ReadonlyArray<Repository> {
+    const groups = this.getRepositoryGroups(
+      this.props.repositories,
+      this.props.localRepositoryStateLookup,
+      this.props.recentRepositories,
+      this.props.accounts
+    )
+    const filter = this.props.filterText.toLowerCase()
+    const seenIds = new Set<number>()
+    const result: Repository[] = []
+
+    for (const group of groups) {
+      const items = filter
+        ? match(filter, group.items, getText).map(m => m.item)
+        : group.items
+      for (const item of items) {
+        if (
+          item.repository instanceof Repository &&
+          !seenIds.has(item.repository.id)
+        ) {
+          seenIds.add(item.repository.id)
+          result.push(item.repository)
+        }
+      }
+    }
+
+    return result
+  }
+
+  private getSelectedRepositories(): ReadonlyArray<Repository> {
+    const seenIds = new Set<number>()
+    const selected: Repository[] = []
+    for (const repo of this.props.repositories) {
+      if (
+        repo instanceof Repository &&
+        this.state.selectedRepositoryIds.has(repo.id) &&
+        !seenIds.has(repo.id)
+      ) {
+        seenIds.add(repo.id)
+        selected.push(repo)
+      }
+    }
+    return selected
+  }
+
+  private onSelectAll = () => {
+    const filteredRepos = this.getFilteredSelectableRepositories()
+    this.setState(prevState => {
+      const next = new Set(prevState.selectedRepositoryIds)
+      for (const repo of filteredRepos) {
+        next.add(repo.id)
+      }
+      return { selectedRepositoryIds: next }
+    })
+  }
+
+  private onDeselectAll = () => {
+    this.setState({ selectedRepositoryIds: new Set() })
+  }
+
+  private onFetchSelected = () => {
+    const selected = this.getSelectedRepositories()
+    if (selected.length === 0) {
+      return
+    }
+    this.props.dispatcher.startBulkFetch(selected).catch(error => {
+      log.error('Unexpected error during bulk fetch', error)
+    })
+  }
+
+  private onPullSelected = () => {
+    const selected = this.getSelectedRepositories()
+    if (selected.length === 0) {
+      return
+    }
+    this.props.dispatcher.startBulkPull(selected).catch(error => {
+      log.error('Unexpected error during bulk pull', error)
+    })
+  }
+
+  private onViewLastBulkResults = () => {
+    this.props.dispatcher.openBulkOperationDialog()
+  }
+
+  private renderMultiSelectBar = () => {
+    const selectedRepositories = this.getSelectedRepositories()
+    const selectedCount = selectedRepositories.length
+    const filteredRepositories = this.getFilteredSelectableRepositories()
+    const filteredCount = filteredRepositories.length
+    const filteredIds = new Set(filteredRepositories.map(r => r.id))
+    const hiddenSelectedCount = selectedRepositories.filter(
+      r => !filteredIds.has(r.id)
+    ).length
+    const selectedLabel =
+      hiddenSelectedCount > 0
+        ? `${selectedCount} selected (${hiddenSelectedCount} hidden by filter)`
+        : `${selectedCount} selected`
+
+    return (
+      <div className="repository-list-multi-select-bar">
+        <div className="multi-select-row">
+          <span className="multi-select-count">{selectedLabel}</span>
+          <div className="multi-select-controls">
+            <Button
+              size="small"
+              onClick={this.onSelectAll}
+              disabled={filteredCount === 0}
+            >
+              Select All
+            </Button>
+            <Button
+              size="small"
+              onClick={this.onDeselectAll}
+              disabled={selectedCount === 0}
+            >
+              Deselect All
+            </Button>
+          </div>
+        </div>
+        <div className="multi-select-actions">
+          <Button
+            size="small"
+            type="submit"
+            onClick={this.onFetchSelected}
+            disabled={selectedCount === 0}
+          >
+            Fetch Selected
+          </Button>
+          <Button
+            size="small"
+            onClick={this.onPullSelected}
+            disabled={selectedCount === 0}
+          >
+            Pull Selected
+          </Button>
+          {this.props.hasLastBulkResults && (
+            <Button size="small" onClick={this.onViewLastBulkResults}>
+              View last results
+            </Button>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   private renderPostFilter = () => {
     return (
-      <Button
-        className="new-repository-button"
-        onClick={this.onNewRepositoryButtonClick}
-        ariaExpanded={this.state.newRepositoryMenuExpanded}
-        onKeyDown={this.onNewRepositoryButtonKeyDown}
-      >
-        Add
-        <Octicon symbol={octicons.triangleDown} />
-      </Button>
+      <div className="repository-list-filter-actions">
+        <Button
+          className="multi-select-toggle-button"
+          onClick={this.onToggleMultiSelectMode}
+          ariaPressed={this.state.isMultiSelectMode}
+          ariaLabel={
+            this.state.isMultiSelectMode
+              ? 'Exit multi-select mode'
+              : 'Select multiple repositories'
+          }
+          tooltip={
+            this.state.isMultiSelectMode
+              ? 'Exit multi-select mode'
+              : 'Select multiple repositories'
+          }
+        >
+          <Octicon symbol={octicons.checklist} />
+        </Button>
+        <Button
+          className="new-repository-button"
+          onClick={this.onNewRepositoryButtonClick}
+          ariaExpanded={this.state.newRepositoryMenuExpanded}
+          onKeyDown={this.onNewRepositoryButtonKeyDown}
+        >
+          Add
+          <Octicon symbol={octicons.triangleDown} />
+        </Button>
+      </div>
     )
   }
 

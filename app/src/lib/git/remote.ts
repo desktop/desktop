@@ -1,3 +1,4 @@
+import { ChildProcess } from 'child_process'
 import { git, IGitStringExecutionOptions } from './core'
 import { GitError } from 'dugite'
 
@@ -171,12 +172,24 @@ export async function getRemoteURL(
 export async function updateRemoteHEAD(
   repository: Repository,
   remote: IRemote,
-  isBackgroundTask: boolean
+  isBackgroundTask: boolean,
+  executionOptions?: {
+    readonly signal?: AbortSignal
+    readonly processCallback?: (process: ChildProcess) => void
+    readonly nonInteractive?: boolean
+  }
 ): Promise<void> {
-  const options = {
+  if (executionOptions?.signal?.aborted) {
+    return
+  }
+
+  const options: IGitStringExecutionOptions = {
     successExitCodes: new Set([0, 1, 128]),
     env: await envForRemoteOperation(remote.url),
-    isBackgroundTask,
+    signal: executionOptions?.signal,
+    processCallback: executionOptions?.processCallback,
+    isBackgroundTask:
+      isBackgroundTask || executionOptions?.nonInteractive === true,
   }
 
   await git(

@@ -1,3 +1,4 @@
+import { ChildProcess } from 'child_process'
 import { storePushAfterCommit } from './helpers/commit-push-storage'
 import { verifyRepositoryGitSpawnFence } from '../git/repository-operation'
 import { AssistedCommitCoordinator } from '../assisted-commit/coordinator'
@@ -135,7 +136,22 @@ import {
   hasActiveAssistedCommitProtection,
   isRepositoryAffectedByAssistedCommit,
   isRepositoryOverlappingAssistedCommit,
+  withRepositoryGitErrorPropagationScope,
 } from '../git/repository-operation'
+import {
+  BulkRepositoryOperationReasonCode,
+  BulkRepositoryOperationStatus,
+  IBulkOperationState,
+} from '../../models/bulk-operation'
+import {
+  BULK_ROW_INACTIVITY_TIMEOUT_MS,
+  BulkRepositoryOperationRunner,
+  BulkRowStoppedError,
+  classifyBulkOperationError,
+  executeBulkRowWithGuard,
+  IBulkOperationOutcome,
+  IBulkRepositoryWorkerContext,
+} from './helpers/bulk-repository-operation'
 import { storeCommitMode } from './helpers/commit-mode-storage'
 import {
   Progress,
@@ -279,6 +295,7 @@ import {
   getGlobalConfigPath,
   getFilesDiffText,
   git,
+  TerminalOutput,
 } from '../git'
 import {
   installGlobalLFSFilters,
@@ -851,6 +868,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private copilotQuotaSnapshotsByAccount: CopilotQuotaSnapshotsByAccount =
     new Map()
   private byokProviders: ReadonlyArray<IBYOKProvider> = []
+  private bulkOperationState: IBulkOperationState | null = null
+  private activeBulkOperationRunner: BulkRepositoryOperationRunner | null = null
+  private retryingRepositoryIds = new Set<number>()
+  private activeRetryAbortController: AbortController | null = null
+  private activeRetryCleanupPromise: Promise<void> | null = null
+  private readonly pendingBulkCleanupPromises = new Set<Promise<void>>()
+  private preserveBulkOperationStateOnDismiss = false
 
   public constructor(
     private readonly gitHubUserStore: GitHubUserStore,
@@ -1520,6 +1544,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       copilotModelsByAccount: this.copilotModelsByAccount,
       copilotQuotaSnapshotsByAccount: this.copilotQuotaSnapshotsByAccount,
       byokProviders: this.byokProviders,
+      bulkOperationState: this.bulkOperationState,
     }
   }
 
@@ -3255,29 +3280,45 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public async _loadStatus(
     repository: Repository,
     clearPartialState: boolean = false,
-    propagateErrors: boolean = false
+    propagateErrors: boolean = false,
+    optionsOrNonInteractive:
+      | boolean
+      | {
+          readonly nonInteractive?: boolean
+          readonly signal?: AbortSignal
+          readonly processCallback?: (process: ChildProcess) => void
+        } = false
   ): Promise<IStatusResult | null> {
+    const executionOptions =
+      typeof optionsOrNonInteractive === 'boolean'
+        ? { nonInteractive: optionsOrNonInteractive }
+        : optionsOrNonInteractive
+    const nonInteractive = executionOptions.nonInteractive === true
     return this.assistedCommits.readers.loadStatus(
       repository,
       clearPartialState,
       propagateErrors,
       async () => {
-        const status = await this.gitStoreCache
-          .get(repository)
-          .loadStatus({ propagateErrors })
+        const status = await this.gitStoreCache.get(repository).loadStatus({
+          propagateErrors,
+          nonInteractive,
+          signal: executionOptions.signal,
+          processCallback: executionOptions.processCallback,
+        })
         this.updateSidebarIndicator(repository, status)
         if (status === null) {
           this.emitUpdate()
         }
         return status
       },
-      status => this.publishRepositoryStatus(repository, status)
+      status => this.publishRepositoryStatus(repository, status, nonInteractive)
     )
   }
 
   private async publishRepositoryStatus(
     repository: Repository,
-    status: IStatusResult
+    status: IStatusResult,
+    nonInteractive: boolean = false
   ): Promise<void> {
     this.repositoryStateCache.updateChangesState(repository, state => ({
       conflictState: updateConflictState(state, status, this.statsStore),
@@ -3289,7 +3330,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       status
     )
 
-    if (this.isSelectedRepository(repository)) {
+    if (!nonInteractive && this.isSelectedRepository(repository)) {
       this._triggerConflictsFlow(repository, status)
     }
 
@@ -4441,13 +4482,27 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
-  public async _refreshRepository(repository: Repository): Promise<void> {
+  public async _refreshRepository(
+    repository: Repository,
+    options?: {
+      readonly nonInteractive?: boolean
+      readonly signal?: AbortSignal
+      readonly processCallback?: (process: ChildProcess) => void
+    }
+  ): Promise<void> {
     return this.assistedCommits.readers.refresh(repository, () =>
-      this.refreshRepositoryCore(repository)
+      this.refreshRepositoryCore(repository, options)
     )
   }
 
-  private async refreshRepositoryCore(repository: Repository): Promise<void> {
+  private async refreshRepositoryCore(
+    repository: Repository,
+    options?: {
+      readonly nonInteractive?: boolean
+      readonly signal?: AbortSignal
+      readonly processCallback?: (process: ChildProcess) => void
+    }
+  ): Promise<void> {
     if (repository.missing) {
       return
     }
@@ -4465,7 +4520,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         ) {
           await this._selectRepository(recoveredWorktree)
         } else {
-          await this._refreshRepository(recoveredWorktree)
+          await this._refreshRepository(recoveredWorktree, options)
         }
 
         return
@@ -4493,7 +4548,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
     // if we cannot get a valid status it's a good indicator that the repository
     // is in a bad state - let's mark it as missing here and give up on the
     // further work
-    const status = await this._loadStatus(repository)
+    const status = await this._loadStatus(repository, false, false, {
+      nonInteractive: options?.nonInteractive === true,
+      signal: options?.signal,
+      processCallback: options?.processCallback,
+    })
 
     if (status === null) {
       await this._updateRepositoryMissing(repository, true)
@@ -6497,8 +6556,22 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
-  private async performPull(repository: Repository): Promise<void> {
+  private async performPull(
+    repository: Repository,
+    options?: {
+      readonly ffOnly?: boolean
+      readonly nonInteractive?: boolean
+      readonly onHookFailure?: (
+        hookName: string,
+        terminalOutput: TerminalOutput
+      ) => Promise<'abort' | 'ignore'>
+      readonly onStarted?: () => void
+      readonly signal?: AbortSignal
+      readonly processCallback?: (process: ChildProcess) => void
+    }
+  ): Promise<void> {
     return this.withPushPullFetch(repository, async () => {
+      options?.onStarted?.()
       const gitStore = this.gitStoreCache.get(repository)
       const remote = gitStore.currentRemote
 
@@ -6581,7 +6654,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
                       value: progress.value * pullWeight,
                     })
                   },
-                  onHookFailure: this.onHookFailure(() => (aborted = true)),
+                  onHookFailure:
+                    options?.onHookFailure ??
+                    this.onHookFailure(() => (aborted = true)),
+                  ffOnly: options?.ffOnly,
+                  nonInteractive: options?.nonInteractive,
+                  signal: options?.signal,
+                  processCallback: options?.processCallback,
                 })
                 return true
               },
@@ -6598,9 +6677,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
             // Updating the local HEAD symref isn't critical so we don't want
             // to show an error message to the user and have them retry the
             // entire pull operation if it fails.
-            await updateRemoteHEAD(repository, remote, false).catch(e =>
-              log.error('Failed updating remote HEAD', e)
-            )
+            await updateRemoteHEAD(repository, remote, false, {
+              nonInteractive: options?.nonInteractive,
+              signal: options?.signal,
+              processCallback: options?.processCallback,
+            }).catch(e => log.error('Failed updating remote HEAD', e))
           }
 
           const refreshStartProgress = pullWeight + fetchWeight
@@ -6631,7 +6712,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
           // any new branch will immediately report as protected
           await this.refreshBranchProtectionState(repository)
 
-          await this._refreshRepository(repository)
+          await this._refreshRepository(repository, {
+            nonInteractive: options?.nonInteractive,
+            signal: options?.signal,
+            processCallback: options?.processCallback,
+          })
         } finally {
           this.updatePushPullFetchProgress(repository, null)
         }
@@ -7172,6 +7257,819 @@ export class AppStore extends TypedBaseStore<IAppState> {
     })
   }
 
+  private trackBulkCleanup(promise: Promise<void>): void {
+    const tracked = promise
+      .catch(() => {})
+      .finally(() => {
+        this.pendingBulkCleanupPromises.delete(tracked)
+      })
+    this.pendingBulkCleanupPromises.add(tracked)
+  }
+
+  private async awaitPendingBulkCleanup(): Promise<void> {
+    if (
+      this.activeBulkOperationRunner !== null &&
+      !this.isBulkOperationActive()
+    ) {
+      await this.activeBulkOperationRunner.waitForCleanup()
+    }
+    while (this.pendingBulkCleanupPromises.size > 0) {
+      await Promise.allSettled([...this.pendingBulkCleanupPromises])
+    }
+  }
+
+  private isBulkOperationActive(): boolean {
+    return (
+      this.bulkOperationState?.isRunning === true ||
+      this.retryingRepositoryIds.size > 0
+    )
+  }
+
+  private openBulkOperationPopup(): void {
+    const isAlreadyOpen = this.popupManager.allPopups.some(
+      p => p.type === PopupType.BulkRepositoryOperation
+    )
+    if (!isAlreadyOpen) {
+      this.showPopupUntilRemoved(
+        { type: PopupType.BulkRepositoryOperation },
+        () => {
+          this._dismissBulkRepositoryOperation()
+        }
+      )
+    }
+  }
+
+  /**
+   * Fetch multiple repositories using a bounded-concurrency queue.
+   * All pre-refresh checks and fetch errors are isolated per repository and
+   * collected into `bulkOperationState` without emitting per-repository popups.
+   *
+   * Because `BulkRepositoryOperationRunner.start()` catches and classifies all
+   * per-repository errors into terminal item statuses, the returned promise
+   * always resolves to the final `IBulkOperationState` rather than rejecting.
+   *
+   * If a bulk operation is already running, this does not start a second
+   * concurrent run; instead it attaches an explicit notice to the active
+   * `bulkOperationState`, reopens the progress dialog if it was closed, and
+   * returns the active state.
+   */
+  public async _startBulkFetch(
+    repositories: ReadonlyArray<Repository>
+  ): Promise<IBulkOperationState> {
+    if (this.isBulkOperationActive() && this.bulkOperationState !== null) {
+      this.bulkOperationState = {
+        ...this.bulkOperationState,
+        pendingStartRequest: { kind: 'fetch', repositories },
+      }
+      this.openBulkOperationPopup()
+      this.emitUpdate()
+      return this.bulkOperationState
+    }
+
+    this.preserveBulkOperationStateOnDismiss = false
+    await this.awaitPendingBulkCleanup()
+
+    const runner = new BulkRepositoryOperationRunner(
+      'fetch',
+      repositories,
+      (repo, _updateStatus, context) =>
+        this.executeBulkFetchForRepository(repo, context),
+      state => {
+        if (this.activeBulkOperationRunner !== runner) {
+          return
+        }
+        const existingPending =
+          state.isRunning && this.bulkOperationState?.id === state.id
+            ? this.bulkOperationState.pendingStartRequest
+            : undefined
+        this.bulkOperationState =
+          existingPending !== undefined
+            ? { ...state, pendingStartRequest: existingPending }
+            : state
+        this.emitUpdate()
+      }
+    )
+
+    this.activeBulkOperationRunner = runner
+    const operationPromise = runner.start()
+    this.openBulkOperationPopup()
+    try {
+      return await operationPromise
+    } finally {
+      this.trackBulkCleanup(runner.waitForCleanup())
+    }
+  }
+
+  /**
+   * Pull multiple repositories using fast-forward-only (`--ff-only`) execution
+   * and a bounded-concurrency queue. Never creates merge commits or rebases,
+   * never stashes or discards changes, and never opens per-repo popups.
+   */
+  public async _startBulkPull(
+    repositories: ReadonlyArray<Repository>
+  ): Promise<IBulkOperationState> {
+    if (this.isBulkOperationActive() && this.bulkOperationState !== null) {
+      this.bulkOperationState = {
+        ...this.bulkOperationState,
+        pendingStartRequest: { kind: 'pull', repositories },
+      }
+      this.openBulkOperationPopup()
+      this.emitUpdate()
+      return this.bulkOperationState
+    }
+
+    this.preserveBulkOperationStateOnDismiss = false
+    await this.awaitPendingBulkCleanup()
+
+    const runner = new BulkRepositoryOperationRunner(
+      'pull',
+      repositories,
+      (repo, updateStatus, context) =>
+        this.executeBulkPullForRepository(repo, updateStatus, context),
+      state => {
+        if (this.activeBulkOperationRunner !== runner) {
+          return
+        }
+        const existingPending =
+          state.isRunning && this.bulkOperationState?.id === state.id
+            ? this.bulkOperationState.pendingStartRequest
+            : undefined
+        this.bulkOperationState =
+          existingPending !== undefined
+            ? { ...state, pendingStartRequest: existingPending }
+            : state
+        this.emitUpdate()
+      }
+    )
+
+    this.activeBulkOperationRunner = runner
+    const operationPromise = runner.start()
+    this.openBulkOperationPopup()
+    try {
+      return await operationPromise
+    } finally {
+      this.trackBulkCleanup(runner.waitForCleanup())
+    }
+  }
+
+  /** Retry a single repository item from the current bulk operation results. */
+  public async _retryBulkRepositoryOperationItem(
+    repositoryId: number
+  ): Promise<void> {
+    const state = this.bulkOperationState
+    if (
+      state === null ||
+      (this.activeBulkOperationRunner !== null && state.isRunning) ||
+      this.retryingRepositoryIds.has(repositoryId)
+    ) {
+      return
+    }
+
+    const index = state.items.findIndex(
+      item => item.repository.id === repositoryId
+    )
+    if (index === -1) {
+      return
+    }
+
+    const targetItem = state.items[index]
+    this.retryingRepositoryIds.add(repositoryId)
+    const retryController = new AbortController()
+    this.activeRetryAbortController = retryController
+
+    const updateTargetItem = (nextItem: typeof state.items[number]): void => {
+      if (this.bulkOperationState?.id !== state.id) {
+        return
+      }
+      const nextItems = this.bulkOperationState.items.slice()
+      nextItems[index] = nextItem
+      this.bulkOperationState = {
+        ...this.bulkOperationState,
+        isRunning: this.retryingRepositoryIds.size > 0,
+        retryingRepositoryIds: Array.from(this.retryingRepositoryIds),
+        items: nextItems,
+      }
+      this.emitUpdate()
+    }
+
+    updateTargetItem({
+      repository: targetItem.repository,
+      status: BulkRepositoryOperationStatus.Fetching,
+    })
+
+    try {
+      await this.awaitPendingBulkCleanup()
+      const outcome = await executeBulkRowWithGuard({
+        timeoutMs: BULK_ROW_INACTIVITY_TIMEOUT_MS,
+        externalSignal: retryController.signal,
+        run: context => {
+          const workerPromise =
+            state.kind === 'pull'
+              ? this.executeBulkPullForRepository(
+                  targetItem.repository,
+                  status => {
+                    if (
+                      retryController.signal.aborted ||
+                      context.signal.aborted
+                    ) {
+                      return
+                    }
+                    context.reportActivity()
+                    updateTargetItem({
+                      repository: targetItem.repository,
+                      status,
+                    })
+                  },
+                  context
+                )
+              : this.executeBulkFetchForRepository(
+                  targetItem.repository,
+                  context
+                )
+          const cleanupPromise = workerPromise.then(
+            () => undefined,
+            () => undefined
+          )
+          this.activeRetryCleanupPromise = cleanupPromise
+          cleanupPromise.finally(() => {
+            if (this.activeRetryCleanupPromise === cleanupPromise) {
+              this.activeRetryCleanupPromise = null
+            }
+          })
+          return workerPromise
+        },
+      })
+
+      if (!retryController.signal.aborted) {
+        updateTargetItem({
+          repository: targetItem.repository,
+          status: outcome.status,
+          errorMessage: outcome.errorMessage,
+          reasonCode: outcome.reasonCode,
+        })
+      }
+    } catch (error) {
+      if (
+        retryController.signal.aborted ||
+        error instanceof BulkRowStoppedError
+      ) {
+        updateTargetItem({
+          repository: targetItem.repository,
+          status: BulkRepositoryOperationStatus.Cancelled,
+          errorMessage: 'Stopped by user.',
+        })
+      } else {
+        const outcome = classifyBulkOperationError(error, state.kind)
+        if (outcome.status === BulkRepositoryOperationStatus.Failed) {
+          log.error(
+            `Bulk ${state.kind} retry failed for '${targetItem.repository.name}'`,
+            error
+          )
+        }
+        updateTargetItem({
+          repository: targetItem.repository,
+          status: outcome.status,
+          errorMessage: outcome.errorMessage,
+          reasonCode: outcome.reasonCode,
+        })
+      }
+    } finally {
+      this.retryingRepositoryIds.delete(repositoryId)
+      if (this.activeRetryAbortController === retryController) {
+        this.activeRetryAbortController = null
+      }
+      if (this.bulkOperationState?.id === state.id) {
+        this.bulkOperationState = {
+          ...this.bulkOperationState,
+          isRunning: this.retryingRepositoryIds.size > 0,
+          retryingRepositoryIds: Array.from(this.retryingRepositoryIds),
+          pendingStartRequest:
+            this.retryingRepositoryIds.size > 0
+              ? this.bulkOperationState.pendingStartRequest
+              : undefined,
+        }
+        this.emitUpdate()
+      }
+    }
+  }
+
+  /** Select a repository from the bulk operation dialog while preserving results. */
+  public async _openRepositoryFromBulkOperation(
+    repository: Repository
+  ): Promise<void> {
+    this.preserveBulkOperationStateOnDismiss = true
+    this._closePopup(PopupType.BulkRepositoryOperation)
+    await this._selectRepository(repository)
+  }
+
+  /** Reopen the bulk operation dialog to view the last results. */
+  public _openBulkOperationDialog(): void {
+    if (this.bulkOperationState === null) {
+      return
+    }
+    this.preserveBulkOperationStateOnDismiss = false
+    this.openBulkOperationPopup()
+  }
+
+  /** Clear finished bulk operation state and close the dialog (Done action). */
+  public _clearAndDismissBulkOperation(): void {
+    this.preserveBulkOperationStateOnDismiss = false
+    this._closePopup(PopupType.BulkRepositoryOperation)
+    if (!this.isBulkOperationActive()) {
+      this.bulkOperationState = null
+      this.activeBulkOperationRunner = null
+      this.emitUpdate()
+    }
+  }
+
+  /** Cancel any pending repositories in the active bulk operation. */
+  public _cancelBulkRepositoryOperation(): void {
+    this.activeBulkOperationRunner?.cancelPending()
+  }
+
+  /**
+   * Immediately abort all in-flight repositories (killing their Git process
+   * trees), mark them Cancelled, and release the bulk operation run/retry state.
+   */
+  public _stopBulkRepositoryOperation(): void {
+    const runner = this.activeBulkOperationRunner
+    this.activeBulkOperationRunner = null
+    runner?.stop()
+    if (runner !== null) {
+      this.trackBulkCleanup(runner.waitForCleanup())
+    }
+    if (this.activeRetryCleanupPromise !== null) {
+      this.trackBulkCleanup(this.activeRetryCleanupPromise)
+    }
+
+    this.activeRetryAbortController?.abort(new BulkRowStoppedError())
+    this.activeRetryAbortController = null
+    this.retryingRepositoryIds.clear()
+
+    if (this.bulkOperationState !== null) {
+      this.bulkOperationState = {
+        ...this.bulkOperationState,
+        isRunning: false,
+        isCancelling: false,
+        retryingRepositoryIds: [],
+        pendingStartRequest: undefined,
+        items: this.bulkOperationState.items.map(item =>
+          item.status === BulkRepositoryOperationStatus.Waiting ||
+          item.status === BulkRepositoryOperationStatus.Fetching ||
+          item.status === BulkRepositoryOperationStatus.Pulling
+            ? {
+                repository: item.repository,
+                status: BulkRepositoryOperationStatus.Cancelled,
+                errorMessage: 'Stopped by user.',
+              }
+            : item
+        ),
+      }
+      this.emitUpdate()
+    }
+  }
+
+  /** Stop the active bulk operation and start the pending selection instead. */
+  public async _stopAndStartPendingBulkOperation(): Promise<
+    IBulkOperationState | undefined
+  > {
+    const pending = this.bulkOperationState?.pendingStartRequest
+    const runnerToStop = this.activeBulkOperationRunner
+    const retryCleanupToStop = this.activeRetryCleanupPromise
+    this._stopBulkRepositoryOperation()
+    if (runnerToStop !== null) {
+      await runnerToStop.waitForCleanup()
+    }
+    if (retryCleanupToStop !== null) {
+      await retryCleanupToStop
+    }
+    if (pending === undefined) {
+      return undefined
+    }
+    return pending.kind === 'pull'
+      ? this._startBulkPull(pending.repositories)
+      : this._startBulkFetch(pending.repositories)
+  }
+
+  /** Dismiss the pending start prompt and keep waiting on the active run. */
+  public _keepWaitingBulkRepositoryOperation(): void {
+    if (this.bulkOperationState?.pendingStartRequest === undefined) {
+      return
+    }
+    this.bulkOperationState = {
+      ...this.bulkOperationState,
+      pendingStartRequest: undefined,
+    }
+    this.emitUpdate()
+  }
+
+  /** Dismiss the bulk operation state if not running, or cancel pending first. */
+  public _dismissBulkRepositoryOperation(): void {
+    if (this.isBulkOperationActive()) {
+      this.activeBulkOperationRunner?.cancelPending()
+      return
+    }
+    if (this.preserveBulkOperationStateOnDismiss) {
+      this.preserveBulkOperationStateOnDismiss = false
+      return
+    }
+    this.bulkOperationState = null
+    this.activeBulkOperationRunner = null
+    this.emitUpdate()
+  }
+
+  private async executeBulkFetchForRepository(
+    repository: Repository,
+    context?: IBulkRepositoryWorkerContext
+  ): Promise<IBulkOperationOutcome> {
+    let targetRepo = this.gitStoreCache.getRepository(repository)
+
+    if (this.isWorktreeMoving(targetRepo)) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        errorMessage:
+          'A worktree operation is currently in progress for this repository.',
+      }
+    }
+
+    if (this.repositoryStateCache.get(targetRepo).isPushPullFetchInProgress) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        errorMessage:
+          'Another Git operation is already in progress for this repository.',
+      }
+    }
+
+    if (targetRepo.missing || !(await pathExists(targetRepo.path))) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        errorMessage: 'The repository folder could not be found on disk.',
+      }
+    }
+
+    throwIfBulkContextAborted(context)
+
+    const needsInitialRefresh =
+      !this.gitStoreCache.has(targetRepo) ||
+      !this.repositoryStateCache.has(targetRepo) ||
+      this.repositoryStateCache.get(targetRepo).branchesState.tip.kind ===
+        TipState.Unknown
+
+    if (needsInitialRefresh) {
+      await withRepositoryGitErrorPropagationScope(() =>
+        this._refreshRepository(targetRepo, {
+          nonInteractive: true,
+          signal: context?.signal,
+          processCallback: context?.registerChildProcess,
+        })
+      )
+      throwIfBulkContextAborted(context)
+      targetRepo = this.gitStoreCache.getRepository(targetRepo)
+
+      if (targetRepo.missing) {
+        return {
+          status: BulkRepositoryOperationStatus.NeedsManualAttention,
+          errorMessage: 'The repository folder could not be found on disk.',
+        }
+      }
+
+      if (this.repositoryStateCache.get(targetRepo).isPushPullFetchInProgress) {
+        return {
+          status: BulkRepositoryOperationStatus.NeedsManualAttention,
+          errorMessage:
+            'Another Git operation is already in progress for this repository.',
+        }
+      }
+    }
+
+    const gitStore = this.gitStoreCache.get(targetRepo)
+    if (
+      gitStore.currentRemote === null &&
+      gitStore.defaultRemote === null &&
+      gitStore.upstreamRemote === null
+    ) {
+      await withRepositoryGitErrorPropagationScope(() => gitStore.loadRemotes())
+      throwIfBulkContextAborted(context)
+    }
+
+    if (
+      gitStore.currentRemote === null &&
+      gitStore.defaultRemote === null &&
+      gitStore.upstreamRemote === null
+    ) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        errorMessage: 'The repository has no remotes configured.',
+      }
+    }
+
+    throwIfBulkContextAborted(context)
+
+    const executed = await withRepositoryGitErrorPropagationScope(() =>
+      this.executeFetchCheckingExecution(
+        targetRepo,
+        FetchType.UserInitiatedTask,
+        {
+          nonInteractive: true,
+          processCallback: context?.registerChildProcess,
+        }
+      )
+    )
+
+    if (!executed) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.Busy,
+        errorMessage:
+          'Another Git operation is already in progress for this repository.',
+      }
+    }
+
+    if (
+      this.repositoryStateCache.get(targetRepo).changesState.conflictState !==
+      null
+    ) {
+      return {
+        status: BulkRepositoryOperationStatus.Conflict,
+        reasonCode: BulkRepositoryOperationReasonCode.Conflict,
+        errorMessage:
+          'Unresolved conflicts exist. Open the repository to resolve them.',
+      }
+    }
+
+    return { status: BulkRepositoryOperationStatus.Completed }
+  }
+
+  private async executeBulkPullForRepository(
+    repository: Repository,
+    updateStatus: (status: BulkRepositoryOperationStatus) => void,
+    context?: IBulkRepositoryWorkerContext
+  ): Promise<IBulkOperationOutcome> {
+    let targetRepo = this.gitStoreCache.getRepository(repository)
+
+    if (this.isWorktreeMoving(targetRepo)) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.Busy,
+        errorMessage:
+          'A worktree operation is currently in progress for this repository.',
+      }
+    }
+
+    if (this.repositoryStateCache.get(targetRepo).isPushPullFetchInProgress) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.Busy,
+        errorMessage:
+          'Another Git operation is already in progress for this repository.',
+      }
+    }
+
+    if (targetRepo.missing || !(await pathExists(targetRepo.path))) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.MissingFolder,
+        errorMessage: 'The repository folder could not be found on disk.',
+      }
+    }
+
+    throwIfBulkContextAborted(context)
+
+    // Always run a non-interactive preflight refresh so retries observe
+    // external fixes to branches, upstream tracking, or conflicts rather than
+    // rejecting based on stale cached state.
+    await withRepositoryGitErrorPropagationScope(() =>
+      this._refreshRepository(targetRepo, {
+        nonInteractive: true,
+        signal: context?.signal,
+        processCallback: context?.registerChildProcess,
+      })
+    )
+    throwIfBulkContextAborted(context)
+    targetRepo = this.gitStoreCache.getRepository(targetRepo)
+
+    if (targetRepo.missing) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.MissingFolder,
+        errorMessage: 'The repository folder could not be found on disk.',
+      }
+    }
+
+    if (this.repositoryStateCache.get(targetRepo).isPushPullFetchInProgress) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.Busy,
+        errorMessage:
+          'Another Git operation is already in progress for this repository.',
+      }
+    }
+
+    const gitStore = this.gitStoreCache.get(targetRepo)
+    if (
+      gitStore.currentRemote === null &&
+      gitStore.defaultRemote === null &&
+      gitStore.upstreamRemote === null
+    ) {
+      await withRepositoryGitErrorPropagationScope(() => gitStore.loadRemotes())
+    }
+
+    if (
+      gitStore.currentRemote === null &&
+      gitStore.defaultRemote === null &&
+      gitStore.upstreamRemote === null
+    ) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.NoUpstream,
+        errorMessage: 'The repository has no remotes configured.',
+      }
+    }
+
+    const state = this.repositoryStateCache.get(targetRepo)
+    const { tip } = state.branchesState
+    if (tip.kind === TipState.Unborn) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.NoUpstream,
+        errorMessage: 'The current branch is unborn.',
+      }
+    }
+    if (tip.kind === TipState.Detached) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.DetachedHead,
+        errorMessage: 'The repository is in a detached HEAD state.',
+      }
+    }
+    if (tip.kind === TipState.Valid && tip.branch.upstream === null) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.NoUpstream,
+        errorMessage: 'The current branch has no upstream tracking branch.',
+      }
+    }
+    if (state.changesState.conflictState !== null) {
+      return {
+        status: BulkRepositoryOperationStatus.Conflict,
+        reasonCode: BulkRepositoryOperationReasonCode.Conflict,
+        errorMessage:
+          'Unresolved conflicts exist. Open the repository to resolve them.',
+      }
+    }
+    if (state.multiCommitOperationState !== null) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.OperationInProgress,
+        errorMessage:
+          'Another Git operation (merge, rebase, or cherry-pick) is in progress.',
+      }
+    }
+
+    const liveStatus = await withRepositoryGitErrorPropagationScope(() =>
+      getStatus(targetRepo, true, true, {
+        nonInteractive: true,
+        signal: context?.signal,
+        processCallback: context?.registerChildProcess,
+      })
+    )
+    throwIfBulkContextAborted(context)
+    if (liveStatus !== null) {
+      if (
+        liveStatus.mergeHeadFound ||
+        liveStatus.rebaseInternalState !== null
+      ) {
+        return {
+          status: BulkRepositoryOperationStatus.Conflict,
+          reasonCode: BulkRepositoryOperationReasonCode.Conflict,
+          errorMessage:
+            'Unresolved conflicts or an unfinished merge/rebase exist. Open the repository to resolve them.',
+        }
+      }
+      if (liveStatus.isCherryPickingHeadFound) {
+        return {
+          status: BulkRepositoryOperationStatus.NeedsManualAttention,
+          reasonCode: BulkRepositoryOperationReasonCode.OperationInProgress,
+          errorMessage: 'A cherry-pick operation is currently in progress.',
+        }
+      }
+    }
+
+    // Phase 1: Fetch (status is already Fetching)
+    throwIfBulkContextAborted(context)
+    let fetchExecuted = false
+    try {
+      fetchExecuted = await withRepositoryGitErrorPropagationScope(() =>
+        this.executeFetchCheckingExecution(
+          targetRepo,
+          FetchType.UserInitiatedTask,
+          {
+            nonInteractive: true,
+            processCallback: context?.registerChildProcess,
+          }
+        )
+      )
+    } catch (error) {
+      if (error instanceof BulkRowStoppedError || context?.signal.aborted) {
+        throw error
+      }
+      return classifyBulkOperationError(error, 'fetch')
+    }
+
+    throwIfBulkContextAborted(context)
+
+    if (!fetchExecuted) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.Busy,
+        errorMessage:
+          'Another Git operation is already in progress for this repository.',
+      }
+    }
+
+    // Phase 2: Fast-forward-only Pull
+    updateStatus(BulkRepositoryOperationStatus.Pulling)
+    throwIfBulkContextAborted(context)
+
+    let pullExecuted = false
+    try {
+      pullExecuted = await withRepositoryGitErrorPropagationScope(() =>
+        this.executePullCheckingExecution(targetRepo, {
+          nonInteractive: true,
+          processCallback: context?.registerChildProcess,
+        })
+      )
+    } catch (error) {
+      if (error instanceof BulkRowStoppedError || context?.signal.aborted) {
+        throw error
+      }
+      const outcome = classifyBulkOperationError(error, 'pull')
+      return {
+        ...outcome,
+        errorMessage: formatPostFetchPullFailureMessage(outcome),
+      }
+    }
+
+    if (!pullExecuted) {
+      return {
+        status: BulkRepositoryOperationStatus.NeedsManualAttention,
+        reasonCode: BulkRepositoryOperationReasonCode.Busy,
+        errorMessage:
+          'Another Git operation is already in progress for this repository.',
+      }
+    }
+
+    return { status: BulkRepositoryOperationStatus.Completed }
+  }
+
+  private async executePullCheckingExecution(
+    repository: Repository,
+    executionOptions?: {
+      readonly signal?: AbortSignal
+      readonly processCallback?: (process: ChildProcess) => void
+      readonly nonInteractive?: boolean
+    }
+  ): Promise<boolean> {
+    let executed = false
+    await this.withRefreshedGitHubRepository(repository, refreshedRepo =>
+      this.performPull(refreshedRepo, {
+        ffOnly: true,
+        nonInteractive: executionOptions?.nonInteractive,
+        onHookFailure: async () => 'abort',
+        onStarted: () => {
+          executed = true
+        },
+        signal: executionOptions?.signal,
+        processCallback: executionOptions?.processCallback,
+      })
+    )
+    return executed
+  }
+
+  private async executeFetchCheckingExecution(
+    repository: Repository,
+    fetchType: FetchType,
+    executionOptions?: {
+      readonly signal?: AbortSignal
+      readonly processCallback?: (process: ChildProcess) => void
+      readonly nonInteractive?: boolean
+    }
+  ): Promise<boolean> {
+    let executed = false
+    await this.withRefreshedGitHubRepository(repository, refreshedRepo =>
+      this.performFetch(
+        refreshedRepo,
+        fetchType,
+        undefined,
+        () => {
+          executed = true
+        },
+        executionOptions
+      )
+    )
+    return executed
+  }
+
   /**
    * Fetch a particular remote in a repository.
    *
@@ -7198,9 +8096,16 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private async performFetch(
     repository: Repository,
     fetchType: FetchType,
-    remotes?: IRemote[]
+    remotes?: IRemote[],
+    onStarted?: () => void,
+    executionOptions?: {
+      readonly signal?: AbortSignal
+      readonly processCallback?: (process: ChildProcess) => void
+      readonly nonInteractive?: boolean
+    }
   ): Promise<void> {
     await this.withPushPullFetch(repository, async () => {
+      onStarted?.()
       const gitStore = this.gitStoreCache.get(repository)
 
       try {
@@ -7216,12 +8121,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
         }
 
         if (remotes === undefined) {
-          await gitStore.fetch(isBackgroundTask, progressCallback)
+          await gitStore.fetch(
+            isBackgroundTask,
+            progressCallback,
+            executionOptions
+          )
         } else {
           await gitStore.fetchRemotes(
             remotes,
             isBackgroundTask,
-            progressCallback
+            progressCallback,
+            executionOptions
           )
         }
 
@@ -7248,7 +8158,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
         // any new branch will immediately report as protected
         await this.refreshBranchProtectionState(repository)
 
-        await this._refreshRepository(repository)
+        await this._refreshRepository(repository, {
+          nonInteractive: executionOptions?.nonInteractive,
+          signal: executionOptions?.signal,
+          processCallback: executionOptions?.processCallback,
+        })
       } finally {
         this.updatePushPullFetchProgress(repository, null)
 
@@ -13225,4 +14139,27 @@ function getRepositoryAssociation(repository: Repository) {
     repository.login?.toLowerCase() ?? null,
     repository.gitHubRepository?.dbID ?? null,
   ])
+}
+
+function throwIfBulkContextAborted(
+  context: IBulkRepositoryWorkerContext | undefined
+): void {
+  if (context?.signal.aborted) {
+    throw context.signal.reason ?? new BulkRowStoppedError()
+  }
+}
+
+function formatPostFetchPullFailureMessage(
+  outcome: IBulkOperationOutcome
+): string {
+  switch (outcome.reasonCode) {
+    case BulkRepositoryOperationReasonCode.Diverged:
+      return 'Fetch succeeded, but the branch cannot be fast-forwarded. Merge or rebase manually.'
+    case BulkRepositoryOperationReasonCode.LocalChangesBlock:
+      return 'Fetch succeeded, but uncommitted changes conflict with incoming updates. Commit or stash them, then pull again.'
+    default:
+      return outcome.errorMessage
+        ? `Fetch succeeded, but pull failed: ${outcome.errorMessage}`
+        : 'Fetch succeeded, but pull could not be completed.'
+  }
 }

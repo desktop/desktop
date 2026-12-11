@@ -55,6 +55,7 @@ export interface IRepositoryGitResourceProtection {
 }
 
 const contexts = createRepositoryOperationContext<IRepositoryOperationContext>()
+const errorPropagationContexts = createRepositoryOperationContext<boolean>()
 const repositories = new Map<string, IRepositoryOperations>()
 const destructiveOperations = new Map<string, object>()
 const destructiveContexts =
@@ -772,6 +773,22 @@ export function withRepositoryGitErrorPropagation<T>(operation: () => T): T {
     { ...current, readOnly: true, propagateErrors: true },
     operation
   )
+}
+
+/**
+ * Enable Git error propagation so `performFailableOperation` rethrows errors
+ * instead of emitting them to the global error handler, without altering
+ * repository operation ownership or `readOnly` state.
+ */
+export function withRepositoryGitErrorPropagationScope<T>(
+  operation: () => T
+): T {
+  return errorPropagationContexts.run(true, operation)
+}
+
+/** Whether an enclosing error propagation scope requested rethrowing Git errors. */
+export function isRepositoryGitErrorPropagationRequested(): boolean {
+  return errorPropagationContexts.getStore() === true
 }
 
 /**

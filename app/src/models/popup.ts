@@ -128,6 +128,7 @@ export enum PopupType {
   ConfirmDeleteCopilotBYOKProvider = 'ConfirmDeleteCopilotBYOKProvider',
   CopilotConflictResolutionAlwaysNudge = 'CopilotConflictResolutionAlwaysNudge',
   DeleteWorktreeFailed = 'DeleteWorktreeFailed',
+  BulkRepositoryOperation = 'BulkRepositoryOperation',
 }
 
 interface IBasePopup {
@@ -578,5 +579,8 @@ export type PopupDetail =
       error: Error
       originalWorktree: WorktreeEntry | null
       options: IDeleteWorktreeOptions
+    }
+  | {
+      type: PopupType.BulkRepositoryOperation
     }
 export type Popup = IBasePopup & PopupDetail

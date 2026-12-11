@@ -225,6 +225,7 @@ import { AddWorktreeDialog } from './worktrees/add-worktree-dialog'
 import { RenameWorktreeDialog } from './worktrees/rename-worktree-dialog'
 import { DeleteWorktreeDialog } from './worktrees/delete-worktree-dialog'
 import { DeleteWorktreeFailedDialog } from './worktrees/delete-worktree-failed-dialog'
+import { BulkOperationDialog } from './bulk-operation/bulk-operation-dialog'
 import { IDeleteWorktreeOptions, WorktreeEntry } from '../models/worktree'
 import { shouldShowWorktreeDropdown } from '../lib/worktree-dropdown'
 import { isAssistedCommitRepositoryLocked } from '../models/assisted-commit-run'
@@ -297,6 +298,15 @@ export class App extends React.Component<IAppProps, IAppState> {
   private getOnPopupDismissedFn = memoizeOne((popupId: number) => {
     return () => this.onPopupDismissed(popupId)
   })
+
+  private getOnBulkOperationDismissedFn = memoizeOne(
+    (popupId: number | undefined) => () => {
+      if (popupId !== undefined) {
+        this.onPopupDismissed(popupId)
+      }
+      this.props.dispatcher.dismissBulkRepositoryOperation()
+    }
+  )
 
   private getLocalRepositories = memoizeOne(
     (repositories: ReadonlyArray<Repository | CloningRepository>) =>
@@ -3083,9 +3093,63 @@ export class App extends React.Component<IAppProps, IAppState> {
           />
         )
       }
+      case PopupType.BulkRepositoryOperation: {
+        return (
+          <BulkOperationDialog
+            key="bulk-repository-operation"
+            bulkOperationState={this.state.bulkOperationState}
+            onCancelPending={this.onCancelBulkRepositoryOperation}
+            onStop={this.onStopBulkRepositoryOperation}
+            onStopAndStartNew={this.onStopAndStartPendingBulkOperation}
+            onKeepWaiting={this.onKeepWaitingBulkRepositoryOperation}
+            onDismissed={this.getOnBulkOperationDismissedFn(popup.id)}
+            onDone={this.onDoneBulkRepositoryOperation}
+            onRetryItem={this.onRetryBulkRepositoryOperationItem}
+            onOpenRepository={this.onOpenRepositoryFromBulkOperation}
+          />
+        )
+      }
       default:
         return assertNever(popup, `Unknown popup type: ${popup}`)
     }
+  }
+
+  private onCancelBulkRepositoryOperation = () => {
+    this.props.dispatcher.cancelBulkRepositoryOperation()
+  }
+
+  private onStopBulkRepositoryOperation = () => {
+    this.props.dispatcher.stopBulkRepositoryOperation()
+  }
+
+  private onStopAndStartPendingBulkOperation = () => {
+    this.props.dispatcher.stopAndStartPendingBulkOperation().catch(error => {
+      log.error('Unexpected error restarting bulk operation', error)
+    })
+  }
+
+  private onKeepWaitingBulkRepositoryOperation = () => {
+    this.props.dispatcher.keepWaitingBulkRepositoryOperation()
+  }
+
+  private onDoneBulkRepositoryOperation = () => {
+    this.props.dispatcher.clearAndDismissBulkOperation()
+  }
+
+  private onRetryBulkRepositoryOperationItem = (repositoryId: number) => {
+    this.props.dispatcher
+      .retryBulkRepositoryOperationItem(repositoryId)
+      .catch(error => {
+        log.error('Unexpected error retrying bulk repository item', error)
+      })
+  }
+
+  private onOpenRepositoryFromBulkOperation = (repository: Repository) => {
+    this.props.dispatcher
+      .openRepositoryFromBulkOperation(repository)
+      .catch(error => {
+        log.error('Unexpected error opening repository from bulk dialog', error)
+      })
   }
 
   private onSwitchToWorktree = (
@@ -3453,6 +3517,10 @@ export class App extends React.Component<IAppProps, IAppState> {
         accounts={this.state.accounts}
         onChangeRepositoryAccount={this.changeRepositoryAccount}
         onShowRepositorySettings={this.showRepositorySettingsFor}
+        hasLastBulkResults={
+          this.state.bulkOperationState !== null &&
+          !this.state.bulkOperationState.isRunning
+        }
         dispatcher={this.props.dispatcher}
       />
     )

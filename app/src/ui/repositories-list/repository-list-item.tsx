@@ -12,6 +12,7 @@ import { createObservableRef } from '../lib/observable-ref'
 import { Tooltip } from '../lib/tooltip'
 import { enableAccessibleListToolTips } from '../../lib/feature-flag'
 import { TooltippedContent } from '../lib/tooltipped-content'
+import { Checkbox, CheckboxValue } from '../lib/checkbox'
 
 interface IRepositoryListItemProps {
   readonly repository: Repositoryish
@@ -27,6 +28,15 @@ interface IRepositoryListItemProps {
 
   /** Number of uncommitted changes */
   readonly changedFilesCount: number
+
+  /** Whether the list is currently in multi-select mode. */
+  readonly isMultiSelectMode?: boolean
+
+  /** Whether this repository is selected in multi-select mode. */
+  readonly isSelected?: boolean
+
+  /** Called when the multi-select checkbox is toggled. */
+  readonly onToggleSelection?: (repository: Repository) => void
 }
 
 /** A repository item. */
@@ -62,6 +72,22 @@ export class RepositoryListItem extends React.Component<
         >
           {this.renderTooltip()}
         </Tooltip>
+
+        {this.props.isMultiSelectMode === true &&
+          repository instanceof Repository && (
+            <div className="repository-list-item-checkbox-wrapper">
+              <Checkbox
+                className="repository-list-item-checkbox"
+                ariaLabel={`Select ${alias ?? repository.name}`}
+                value={
+                  this.props.isSelected ? CheckboxValue.On : CheckboxValue.Off
+                }
+                onChange={this.onCheckboxChange}
+                onClick={this.onCheckboxClick}
+                onKeyDown={this.onCheckboxKeyDown}
+              />
+            </div>
+          )}
 
         <Octicon
           className="icon-for-repository"
@@ -102,6 +128,27 @@ export class RepositoryListItem extends React.Component<
     )
   }
 
+  private onCheckboxClick = (event: React.MouseEvent<HTMLInputElement>) => {
+    // Prevent row click handler from firing and double-toggling selection.
+    event.stopPropagation()
+  }
+
+  private onCheckboxKeyDown = (
+    event: React.KeyboardEvent<HTMLInputElement>
+  ) => {
+    // Prevent Space/Enter from bubbling to the parent List row and toggling
+    // the currently selected row instead of activating this checkbox natively.
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.stopPropagation()
+    }
+  }
+
+  private onCheckboxChange = () => {
+    if (this.props.repository instanceof Repository) {
+      this.props.onToggleSelection?.(this.props.repository)
+    }
+  }
+
   public shouldComponentUpdate(nextProps: IRepositoryListItemProps): boolean {
     if (
       nextProps.repository instanceof Repository &&
@@ -109,7 +156,9 @@ export class RepositoryListItem extends React.Component<
     ) {
       return (
         nextProps.repository.id !== this.props.repository.id ||
-        nextProps.matches !== this.props.matches
+        nextProps.matches !== this.props.matches ||
+        nextProps.isMultiSelectMode !== this.props.isMultiSelectMode ||
+        nextProps.isSelected !== this.props.isSelected
       )
     } else {
       return true

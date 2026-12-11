@@ -1,3 +1,4 @@
+import { ChildProcess } from 'child_process'
 import { git, IGitStringExecutionOptions } from './core'
 import { Repository } from '../../models/repository'
 import { IFetchProgress } from '../../models/progress'
@@ -41,11 +42,19 @@ export async function fetch(
   repository: Repository,
   remote: IRemote,
   progressCallback?: (progress: IFetchProgress) => void,
-  isBackgroundTask = false
+  isBackgroundTask = false,
+  executionOptions?: {
+    readonly signal?: AbortSignal
+    readonly processCallback?: (process: ChildProcess) => void
+    readonly nonInteractive?: boolean
+  }
 ): Promise<void> {
   let opts: IGitStringExecutionOptions = {
     successExitCodes: new Set([0]),
     env: await envForRemoteOperation(remote.url),
+    signal: executionOptions?.signal,
+    isBackgroundTask:
+      isBackgroundTask || executionOptions?.nonInteractive === true,
   }
 
   if (progressCallback) {
@@ -53,7 +62,12 @@ export async function fetch(
     const kind = 'fetch'
 
     opts = await executionOptionsWithProgress(
-      { ...opts, trackLFSProgress: true, isBackgroundTask },
+      {
+        ...opts,
+        trackLFSProgress: true,
+        isBackgroundTask:
+          isBackgroundTask || executionOptions?.nonInteractive === true,
+      },
       new FetchProgressParser(),
       progress => {
         // In addition to progress output from the remote end and from
@@ -82,6 +96,18 @@ export async function fetch(
 
     // Initial progress
     progressCallback({ kind, title, value: 0, remote: remote.name })
+  }
+
+  if (executionOptions?.processCallback) {
+    const progressProcessCallback = opts.processCallback
+    const externalProcessCallback = executionOptions.processCallback
+    opts = {
+      ...opts,
+      processCallback: process => {
+        progressProcessCallback?.(process)
+        externalProcessCallback(process)
+      },
+    }
   }
 
   const args = await getFetchArgs(remote.name, progressCallback)
