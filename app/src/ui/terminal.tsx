@@ -6,12 +6,22 @@ import {
 import React from 'react'
 import { getMonospaceFontFamily } from './get-monospace-font-family'
 import { TerminalOutput } from '../lib/git'
+import { shell } from '../lib/app-shell'
 
 export const defaultTerminalOptions: Readonly<ITerminalOptions> = {
   convertEol: true,
   fontFamily: getMonospaceFontFamily(),
   fontSize: 12,
   screenReaderMode: true,
+  // xterm's default opens links with window.open, which the main process denies
+  linkHandler: {
+    activate: (_event, uri) => {
+      const message = `Do you want to navigate to ${uri}?\n\nWARNING: This link could potentially be dangerous`
+      if (window.confirm(message)) {
+        shell.openExternal(uri)
+      }
+    },
+  },
 }
 
 export type TerminalProps = ITerminalOptions &
