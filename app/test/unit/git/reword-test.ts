@@ -15,6 +15,7 @@ import {
   splitRawCommitMessage,
   undoReword,
 } from '../../../src/lib/git'
+import { formatCommitMessage } from '../../../src/lib/format-commit-message'
 import { Repository } from '../../../src/models/repository'
 import { setupEmptyRepositoryDefaultMain } from '../../helpers/repositories'
 import { makeCommit } from '../../helpers/repository-scaffolding'
@@ -618,5 +619,114 @@ describe('git/reword', () => {
     assert.equal(descendantAfter, descendantRaw)
     const targetAfter = await getRawCommitMessage(repository, 'HEAD~1')
     assert.equal(targetAfter, 'Second reworded\n\n#99 target hash\n')
+  })
+
+  it('extractEditableCommitMessage strips space-before-separator co-author trailers and matches git log --no-divider around --- dividers', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+
+    // Case 1: Space/tab before separator + whitespace-only separator line,
+    // followed by toggling co-authors off and saving via reword()
+    const rawSpaceSep = [
+      'Pair commit',
+      '',
+      'Implemented feature.',
+      '   ',
+      'Co-authored-by \t : Valid Dev <valid@example.com>',
+      'Co-authored-by :',
+      '  Folded Dev <folded@example.com>',
+      'Signed-off-by: Maintainer <m@example.com>',
+      '   ',
+    ].join('\n')
+
+    await writeFile(Path.join(repository.path, 'pair.txt'), 'pair\n')
+    await exec(['add', 'pair.txt'], repository.path)
+    await exec(['commit', '--cleanup=verbatim', '-F', '-'], repository.path, {
+      stdin: rawSpaceSep,
+    })
+    const head = await getCommit(repository, 'HEAD')
+    assert.ok(head)
+
+    const editable = await extractEditableCommitMessage(
+      repository,
+      rawSpaceSep,
+      true
+    )
+    assert.deepEqual(
+      editable.coAuthors.map(a => `${a.name} <${a.email}>`),
+      ['Valid Dev <valid@example.com>', 'Folded Dev <folded@example.com>']
+    )
+    assert.equal(
+      editable.description,
+      'Implemented feature.\n   \nSigned-off-by: Maintainer <m@example.com>'
+    )
+
+    // Simulate user toggling "Remove Co-Authors" (trailers: []) and saving
+    const savedMsg = await formatCommitMessage(repository, {
+      summary: editable.summary,
+      description: editable.description,
+      trailers: [],
+    })
+    await reword(repository, head, null, savedMsg)
+    const rawAfterSave = await getRawCommitMessage(repository, 'HEAD')
+    assert.ok(rawAfterSave !== null)
+    assert.ok(!/co-authored-by/i.test(rawAfterSave))
+    assert.ok(
+      rawAfterSave.includes('Signed-off-by: Maintainer <m@example.com>')
+    )
+
+    // Case 2: Co-authored-by before a `---` divider followed by later paragraphs
+    // is NOT a commit trailer in `git log %(trailers)` or `mergeTrailers --no-divider`,
+    // so it must not be extracted as a ghost co-author chip while remaining in description.
+    const rawDivider = [
+      'Commit with divider',
+      '',
+      'Intro.',
+      '',
+      'Co-authored-by: Valid Dev <valid@example.com>',
+      '---',
+      'Later paragraph.',
+      '',
+      'Final paragraph.',
+    ].join('\n')
+    const editableDivider = await extractEditableCommitMessage(
+      repository,
+      rawDivider,
+      true
+    )
+    assert.deepEqual(editableDivider.coAuthors, [])
+    assert.equal(
+      editableDivider.description,
+      [
+        'Intro.',
+        '',
+        'Co-authored-by: Valid Dev <valid@example.com>',
+        '---',
+        'Later paragraph.',
+        '',
+        'Final paragraph.',
+      ].join('\n')
+    )
+
+    // Case 3: Real co-author trailer AFTER a `---` divider at the end of the message
+    // IS extracted and stripped cleanly so toggling off removes it on save.
+    const rawAfterDivider = [
+      'Commit with trailing co-author after divider',
+      '',
+      'Intro.',
+      '---',
+      'Notes.',
+      '',
+      'Co-authored-by : After Divider <after@example.com>',
+    ].join('\n')
+    const editableAfterDiv = await extractEditableCommitMessage(
+      repository,
+      rawAfterDivider,
+      true
+    )
+    assert.deepEqual(
+      editableAfterDiv.coAuthors.map(a => `${a.name} <${a.email}>`),
+      ['After Divider <after@example.com>']
+    )
+    assert.equal(editableAfterDiv.description, 'Intro.\n---\nNotes.')
   })
 })
