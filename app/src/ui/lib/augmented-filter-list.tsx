@@ -10,7 +10,8 @@ import { isUpKeyEvent, isDownKeyEvent } from '../lib/list/selection'
 import { TextBox } from '../lib/text-box'
 import { Row } from '../lib/row'
 
-import { match, IMatch, IMatches } from '../../lib/fuzzy-find'
+import { IMatch, IMatches } from '../../lib/fuzzy-find'
+import { matchFilterItems } from './filter-query'
 import { AriaLiveContainer } from '../accessibility/aria-live-container'
 import {
   InvalidRowIndexPath,
@@ -123,6 +124,13 @@ interface IAugmentedSectionFilterListProps<T extends IFilterListItem> {
 
   /** The current filter text to use in the form */
   readonly filterText?: string
+
+  /** Override text matching and match highlights without changing other filters. */
+  // eslint-disable-next-line react/no-unused-prop-types
+  readonly matchItems?: (
+    text: string,
+    items: ReadonlyArray<T>
+  ) => ReadonlyArray<IMatch<T>>
 
   /** An optional filter that can be applied in addition of the filter text */
   // It is used in the createStateUpdate - so not directly in the component.
@@ -327,6 +335,11 @@ export class AugmentedSectionFilterList<
   }
 
   public componentDidMount() {
+    this.props.onFilterListResultsChanged?.(
+      this.state.rows.flatMap(section =>
+        section.flatMap(row => (row.kind === 'item' ? [row.item] : []))
+      )
+    )
     if (this.filterTextBox !== null) {
       this.filterTextBox.selectAll()
     }
@@ -815,7 +828,7 @@ function createStateUpdate<T extends IFilterListItem>(
   state: IAugmentedSectionFilterListState<T> | null
 ) {
   const rows = new Array<Array<IFilterListRow<T>>>()
-  const filter = (props.filterText || '').toLowerCase()
+  const filter = props.filterText || ''
   const { filterMethod, selectedItems } = props
   const selectedRows = []
   let section = 0
@@ -830,7 +843,9 @@ function createStateUpdate<T extends IFilterListItem>(
       : group.items
 
     const items: ReadonlyArray<IMatch<T>> = filter
-      ? match(filter, itemsToMatch, getText)
+      ? props.matchItems
+        ? props.matchItems(filter, itemsToMatch)
+        : matchFilterItems(filter, itemsToMatch, getText)
       : itemsToMatch.map(item => ({
           score: 1,
           matches: { title: [], subtitle: [] },
