@@ -204,6 +204,8 @@ import {
   IConstrainedValue,
   ICompareState,
   CommitOptions,
+  ExternalEditorConfiguration,
+  ShellConfiguration,
 } from '../app-state'
 import {
   findEditorOrDefault,
@@ -308,7 +310,6 @@ import {
   launchCustomShell,
   launchShell,
   parse as parseShell,
-  Shell,
 } from '../shells'
 import { ILaunchStats, StatsStore } from '../stats'
 import {
@@ -745,12 +746,20 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   private uncommittedChangesStrategy = defaultUncommittedChangesStrategy
 
-  private selectedExternalEditor: string | null = null
+  private externalEditor: ExternalEditorConfiguration = {
+    kind: 'standard',
+    editor: null,
+    savedCustomEditor: null,
+  }
 
   private resolvedExternalEditor: string | null = null
 
-  /** The user's preferred shell. */
-  private selectedShell: Shell = DefaultShell
+  /** Configuration for the user's preferred shell. */
+  private shell: ShellConfiguration = {
+    kind: 'standard',
+    shell: DefaultShell,
+    savedCustomShell: null,
+  }
 
   /** The current repository filter text */
   private repositoryFilterText: string = ''
@@ -785,12 +794,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private currentDragElement: DragElement | null = null
   private lastThankYou: ILastThankYou | undefined
 
-  private useCustomEditor: boolean = false
-  private customEditor: ICustomIntegration | null = null
   private copilotAppPath: string | null = null
-
-  private useCustomShell: boolean = false
-  private customShell: ICustomIntegration | null = null
 
   private showCIStatusPopover: boolean = false
 
@@ -1466,13 +1470,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
         this.confirmCommitMessageOverride,
       askForConfirmationOnWorktreeRemoval: this.confirmWorktreeRemoval,
       uncommittedChangesStrategy: this.uncommittedChangesStrategy,
-      selectedExternalEditor: this.selectedExternalEditor,
+      externalEditor: this.externalEditor,
       imageDiffType: this.imageDiffType,
       hideWhitespaceInChangesDiff: this.hideWhitespaceInChangesDiff,
       hideWhitespaceInHistoryDiff: this.hideWhitespaceInHistoryDiff,
       hideWhitespaceInPullRequestDiff: this.hideWhitespaceInPullRequestDiff,
       showSideBySideDiff: this.showSideBySideDiff,
-      selectedShell: this.selectedShell,
+      shell: this.shell,
       repositoryFilterText: this.repositoryFilterText,
       resolvedExternalEditor: this.resolvedExternalEditor,
       selectedCloneRepositoryTab: this.selectedCloneRepositoryTab,
@@ -1490,10 +1494,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
       commitSpellcheckEnabled: this.commitSpellcheckEnabled,
       currentDragElement: this.currentDragElement,
       lastThankYou: this.lastThankYou,
-      useCustomEditor: this.useCustomEditor,
-      customEditor: this.customEditor,
-      useCustomShell: this.useCustomShell,
-      customShell: this.customShell,
       copilotAppPath: this.copilotAppPath,
       showCIStatusPopover: this.showCIStatusPopover,
       notificationsEnabled: getNotificationsEnabled(),
@@ -2829,7 +2829,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
     ).catch(e => log.error('Failed resolving current editor at startup', e))
 
     const shellValue = localStorage.getItem(shellKey)
-    this.selectedShell = shellValue ? parseShell(shellValue) : DefaultShell
+    const selectedShell = shellValue ? parseShell(shellValue) : DefaultShell
+    this.shell = {
+      kind: 'standard',
+      shell: selectedShell,
+      savedCustomShell: null,
+    }
 
     this.updateMenuLabelsForSelectedRepository()
 
@@ -2872,24 +2877,53 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     this.lastThankYou = getObject<ILastThankYou>(lastThankYouKey)
 
-    this.useCustomEditor = getBoolean(useCustomEditorKey, false)
-    this.customEditor = getObject<ICustomIntegration>(customEditorKey) ?? null
+    const useCustomEditor = getBoolean(useCustomEditorKey, false)
+    const storedCustomEditor =
+      getObject<ICustomIntegration>(customEditorKey) ?? null
+    const migratedCustomEditor = migratedCustomIntegration(storedCustomEditor)
+    if (migratedCustomEditor !== null) {
+      setObject(customEditorKey, migratedCustomEditor)
+    }
+    const customEditor = migratedCustomEditor ?? storedCustomEditor
+    const standardEditor =
+      this.externalEditor.kind === 'standard'
+        ? this.externalEditor.editor
+        : this.externalEditor.savedStandardEditor
+    this.externalEditor =
+      useCustomEditor && customEditor !== null
+        ? {
+            kind: 'custom',
+            customEditor,
+            savedStandardEditor: standardEditor,
+          }
+        : {
+            kind: 'standard',
+            editor: standardEditor,
+            savedCustomEditor: customEditor,
+          }
+
     this.copilotAppPath = localStorage.getItem(copilotAppPathKey)
 
-    this.useCustomShell = getBoolean(useCustomShellKey, false)
-    this.customShell = getObject<ICustomIntegration>(customShellKey) ?? null
-
-    // Migrate custom editor and shell to the new format if needed. This
-    // will persist the new format to local storage.
-    // Hopefully we can remove this migration in the future.
-    const migratedCustomEditor = migratedCustomIntegration(this.customEditor)
-    if (migratedCustomEditor !== null) {
-      this._setCustomEditor(migratedCustomEditor)
-    }
-    const migratedCustomShell = migratedCustomIntegration(this.customShell)
+    const useCustomShell = getBoolean(useCustomShellKey, false)
+    const storedCustomShell =
+      getObject<ICustomIntegration>(customShellKey) ?? null
+    const migratedCustomShell = migratedCustomIntegration(storedCustomShell)
     if (migratedCustomShell !== null) {
-      this._setCustomShell(migratedCustomShell)
+      setObject(customShellKey, migratedCustomShell)
     }
+    const customShell = migratedCustomShell ?? storedCustomShell
+    this.shell =
+      useCustomShell && customShell !== null
+        ? {
+            kind: 'custom',
+            customShell,
+            savedStandardShell: selectedShell,
+          }
+        : {
+            kind: 'standard',
+            shell: selectedShell,
+            savedCustomShell: customShell,
+          }
 
     this.pullRequestSuggestedNextAction =
       getEnum(
@@ -3103,7 +3137,16 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private updateSelectedExternalEditor(
     selectedEditor: string | null
   ): Promise<void> {
-    this.selectedExternalEditor = selectedEditor
+    this.externalEditor =
+      this.externalEditor.kind === 'custom'
+        ? {
+            ...this.externalEditor,
+            savedStandardEditor: selectedEditor,
+          }
+        : {
+            ...this.externalEditor,
+            editor: selectedEditor,
+          }
 
     // Make sure we keep the resolved (cached) editor
     // in sync when the user changes their editor choice.
@@ -3157,18 +3200,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
    */
   private updateMenuItemLabels(state: IRepositoryState | null) {
     const {
-      useCustomShell,
-      selectedShell,
+      shell,
       selectedRepository,
-      useCustomEditor,
-      selectedExternalEditor,
+      externalEditor,
       askForConfirmationOnRepositoryRemoval,
       askForConfirmationOnForcePush,
     } = this
 
     const labels: MenuLabelsEvent = {
-      selectedShell: useCustomShell ? null : selectedShell,
-      selectedExternalEditor: useCustomEditor ? null : selectedExternalEditor,
+      selectedShell: shell.kind === 'custom' ? null : shell.shell,
+      selectedExternalEditor:
+        externalEditor.kind === 'custom' ? null : externalEditor.editor,
       askForConfirmationOnRepositoryRemoval,
       askForConfirmationOnForcePush,
     }
@@ -9138,15 +9180,15 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /** This shouldn't be called directly. See `Dispatcher`. */
   public async _openShell(path: string) {
     this.statsStore.increment('openShellCount')
-    const { useCustomShell, customShell } = this.getState()
+    const { shell } = this.getState()
 
     try {
-      if (useCustomShell && customShell) {
-        await launchCustomShell(customShell, path, error =>
+      if (shell.kind === 'custom') {
+        await launchCustomShell(shell.customShell, path, error =>
           this._pushError(error)
         )
       } else {
-        const match = await findShellOrDefault(this.selectedShell)
+        const match = await findShellOrDefault(shell.shell)
         await launchShell(match, path, error => this._pushError(error))
       }
     } catch (error) {
@@ -9167,14 +9209,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   /** Open a path to a repository or file using the user's configured editor */
   public async _openInExternalEditor(fullPath: string): Promise<void> {
-    const { selectedExternalEditor, useCustomEditor, customEditor } =
-      this.getState()
+    const { externalEditor } = this.getState()
 
     try {
-      if (useCustomEditor && customEditor) {
-        await launchCustomExternalEditor(fullPath, customEditor)
+      if (externalEditor.kind === 'custom') {
+        await launchCustomExternalEditor(fullPath, externalEditor.customEditor)
       } else {
-        const match = await findEditorOrDefault(selectedExternalEditor)
+        const match = await findEditorOrDefault(externalEditor.editor)
         if (match === null) {
           this.emitError(
             new ExternalEditorError(
@@ -9422,20 +9463,52 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return Promise.resolve()
   }
 
-  public _setExternalEditor(selectedEditor: string) {
-    const promise = this.updateSelectedExternalEditor(selectedEditor)
-    localStorage.setItem(externalEditorKey, selectedEditor)
-    this.emitUpdate()
+  public _setExternalEditorConfiguration(
+    externalEditor: ExternalEditorConfiguration
+  ): Promise<void> {
+    this.externalEditor = externalEditor
 
+    if (externalEditor.kind === 'custom') {
+      setBoolean(useCustomEditorKey, true)
+      setObject(customEditorKey, externalEditor.customEditor)
+      if (externalEditor.savedStandardEditor !== null) {
+        localStorage.setItem(
+          externalEditorKey,
+          externalEditor.savedStandardEditor
+        )
+      }
+    } else {
+      setBoolean(useCustomEditorKey, false)
+      if (externalEditor.savedCustomEditor !== null) {
+        setObject(customEditorKey, externalEditor.savedCustomEditor)
+      }
+      if (externalEditor.editor !== null) {
+        localStorage.setItem(externalEditorKey, externalEditor.editor)
+      }
+    }
+
+    const promise = this._resolveCurrentEditor()
+    this.emitUpdate()
     this.updateMenuLabelsForSelectedRepository()
     return promise
   }
 
-  public _setShell(shell: Shell): Promise<void> {
-    this.selectedShell = shell
-    localStorage.setItem(shellKey, shell)
-    this.emitUpdate()
+  public _setShellConfiguration(shell: ShellConfiguration): Promise<void> {
+    this.shell = shell
 
+    if (shell.kind === 'custom') {
+      setBoolean(useCustomShellKey, true)
+      setObject(customShellKey, shell.customShell)
+      localStorage.setItem(shellKey, shell.savedStandardShell)
+    } else {
+      setBoolean(useCustomShellKey, false)
+      if (shell.savedCustomShell !== null) {
+        setObject(customShellKey, shell.savedCustomShell)
+      }
+      localStorage.setItem(shellKey, shell.shell)
+    }
+
+    this.emitUpdate()
     this.updateMenuLabelsForSelectedRepository()
 
     return Promise.resolve()
@@ -10967,7 +11040,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   public async _resolveCurrentEditor() {
-    const match = await findEditorOrDefault(this.selectedExternalEditor)
+    const standardEditor =
+      this.externalEditor.kind === 'standard'
+        ? this.externalEditor.editor
+        : this.externalEditor.savedStandardEditor
+    const match = await findEditorOrDefault(standardEditor)
     const resolvedExternalEditor = match != null ? match.editor : null
     if (this.resolvedExternalEditor !== resolvedExternalEditor) {
       this.resolvedExternalEditor = resolvedExternalEditor
@@ -11663,30 +11740,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
     setObject(lastThankYouKey, lastThankYou)
     this.lastThankYou = lastThankYou
 
-    this.emitUpdate()
-  }
-
-  public _setUseCustomEditor(useCustomEditor: boolean) {
-    setBoolean(useCustomEditorKey, useCustomEditor)
-    this.useCustomEditor = useCustomEditor
-    this.emitUpdate()
-  }
-
-  public _setCustomEditor(customEditor: ICustomIntegration) {
-    setObject(customEditorKey, customEditor)
-    this.customEditor = customEditor
-    this.emitUpdate()
-  }
-
-  public _setUseCustomShell(useCustomShell: boolean) {
-    setBoolean(useCustomShellKey, useCustomShell)
-    this.useCustomShell = useCustomShell
-    this.emitUpdate()
-  }
-
-  public _setCustomShell(customShell: ICustomIntegration) {
-    setObject(customShellKey, customShell)
-    this.customShell = customShell
     this.emitUpdate()
   }
 
@@ -12396,7 +12449,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const prRecentBaseBranches = recentBranches.filter(
       b => b.upstreamRemoteName === remote || b.remoteName === remote
     )
-    const { imageDiffType, selectedExternalEditor, showSideBySideDiff } =
+    const { imageDiffType, externalEditor, showSideBySideDiff } =
       this.getState()
 
     const nonLocalCommitSHA =
@@ -12412,7 +12465,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
       defaultBranch,
       imageDiffType,
       repository,
-      externalEditorLabel: selectedExternalEditor ?? undefined,
+      externalEditorLabel:
+        externalEditor.kind === 'standard'
+          ? externalEditor.editor ?? undefined
+          : undefined,
       nonLocalCommitSHA,
       showSideBySideDiff,
       currentBranchHasPullRequest: currentPullRequest !== null,

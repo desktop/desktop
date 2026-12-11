@@ -92,6 +92,52 @@ export type PossibleSelections =
     }
   | { type: SelectionType.MissingRepository; repository: Repository }
 
+/**
+ * Configuration for the user's preferred external editor.
+ *
+ * When `kind` is `'custom'`, `customEditor` is guaranteed to be present while
+ * `savedStandardEditor` preserves the previously selected standard editor for
+ * fallback and the Preferences dialog.
+ *
+ * When `kind` is `'standard'`, `editor` is the active standard editor (or
+ * `null` if none is selected) while `savedCustomEditor` preserves any
+ * previously configured custom editor for the Preferences dialog.
+ */
+export type ExternalEditorConfiguration =
+  | {
+      readonly kind: 'standard'
+      readonly editor: string | null
+      readonly savedCustomEditor: ICustomIntegration | null
+    }
+  | {
+      readonly kind: 'custom'
+      readonly customEditor: ICustomIntegration
+      readonly savedStandardEditor: string | null
+    }
+
+/**
+ * Configuration for the user's preferred shell.
+ *
+ * When `kind` is `'custom'`, `customShell` is guaranteed to be present while
+ * `savedStandardShell` preserves the previously selected standard shell for
+ * fallback and the Preferences dialog.
+ *
+ * When `kind` is `'standard'`, `shell` is the active standard shell while
+ * `savedCustomShell` preserves any previously configured custom shell for the
+ * Preferences dialog.
+ */
+export type ShellConfiguration =
+  | {
+      readonly kind: 'standard'
+      readonly shell: Shell
+      readonly savedCustomShell: ICustomIntegration | null
+    }
+  | {
+      readonly kind: 'custom'
+      readonly customShell: ICustomIntegration
+      readonly savedStandardShell: Shell
+    }
+
 /** All of the shared app state. */
 export interface IAppState {
   readonly accounts: ReadonlyArray<Account>
@@ -270,8 +316,8 @@ export interface IAppState {
   /** How the app should handle uncommitted changes when switching branches */
   readonly uncommittedChangesStrategy: UncommittedChangesStrategy
 
-  /** The external editor to use when opening repositories */
-  readonly selectedExternalEditor: string | null
+  /** Configuration for the user's preferred external editor */
+  readonly externalEditor: ExternalEditorConfiguration
 
   /** Whether or not the app should use Windows' OpenSSH client */
   readonly useWindowsOpenSSH: boolean
@@ -284,7 +330,7 @@ export interface IAppState {
   /**
    * A cached entry representing an external editor found on the user's machine:
    *
-   *  - If the `selectedExternalEditor` can be found, choose that
+   *  - If the configured standard external editor can be found, choose that
    *  - Otherwise, if any editors found, this will be set to the first value
    *    based on the search order in `app/src/lib/editors/{platform}.ts`
    *  - If no editors found, this will remain `null`
@@ -306,8 +352,8 @@ export interface IAppState {
   /** Whether we should show side by side diffs */
   readonly showSideBySideDiff: boolean
 
-  /** The user's preferred shell. */
-  readonly selectedShell: Shell
+  /** Configuration for the user's preferred shell. */
+  readonly shell: ShellConfiguration
 
   /** The current repository filter text. */
   readonly repositoryFilterText: string
@@ -374,18 +420,6 @@ export interface IAppState {
    * order for external contributions in latest release.
    */
   readonly lastThankYou: ILastThankYou | undefined
-
-  /** Whether or not the user wants to use a custom editor. */
-  readonly useCustomEditor: boolean
-
-  /** Info needed to launch a custom editor chosen by the user. */
-  readonly customEditor: ICustomIntegration | null
-
-  /** Whether or not the user wants to use a custom shell. */
-  readonly useCustomShell: boolean
-
-  /** Info needed to launch a custom shell chosen by the user. */
-  readonly customShell: ICustomIntegration | null
 
   /** User-configured path to the GitHub Copilot app, or null for auto-detection. */
   readonly copilotAppPath: string | null
