@@ -7,9 +7,13 @@ export abstract class Reword extends BaseRebase {
 
   protected onBeginOperation = () => {
     const { repository, dispatcher, state } = this.props
-    const { operationDetail } = state
+    const { operationDetail, targetBranch, originalBranchTip } = state
 
-    if (operationDetail.kind !== MultiCommitOperationKind.Reword) {
+    if (
+      operationDetail.kind !== MultiCommitOperationKind.Reword ||
+      targetBranch === null ||
+      originalBranchTip === null
+    ) {
       this.endFlowInvalidState()
       return
     }
@@ -22,7 +26,11 @@ export abstract class Reword extends BaseRebase {
       targetCommit,
       lastRetainedCommitRef,
       commitContext,
-      true
+      true,
+      {
+        branchName: targetBranch.name,
+        headSha: originalBranchTip,
+      }
     )
   }
 }

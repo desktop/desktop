@@ -46,7 +46,9 @@ describe('AppStore & Dispatcher reword flow', () => {
       },
     })
     const { AppStore } = await import('../../../src/lib/stores/app-store')
-    const { Dispatcher } = await import('../../../src/ui/dispatcher')
+    const { defaultErrorHandler, Dispatcher } = await import(
+      '../../../src/ui/dispatcher'
+    )
     const { AliveStore } = await import('../../../src/lib/stores/alive-store')
     const { CommitStatusStore } = await import(
       '../../../src/lib/stores/commit-status-store'
@@ -116,6 +118,7 @@ describe('AppStore & Dispatcher reword flow', () => {
       statsStore,
       new CommitStatusStore(stores.accountsStore)
     )
+    dispatcher.registerErrorHandler(defaultErrorHandler)
   })
 
   after(() => {
@@ -654,5 +657,120 @@ describe('AppStore & Dispatcher reword flow', () => {
     const restoredHead = await getCommit(repository, 'HEAD')
     assert.equal(restoredHead?.sha, livePreRewordHead.sha)
     assert.equal(restoredHead?.summary, 'External empty before submit')
+  })
+
+  it('rejects force-push confirmation retry if branch or HEAD changed while WarnForcePush was open', async t => {
+    const repository = await initRepo(t)
+    const commits = await getCommits(repository, 'HEAD', 5)
+    const secondCommit = commits[1]
+    const firstCommit = commits[2]
+
+    // Push up to secondCommit so editing secondCommit opens WarnForcePush
+    const bareRemote = await setupEmptyRepositoryDefaultMain(t)
+    await exec(['config', '--bool', 'core.bare', 'true'], bareRemote.path)
+    await exec(['remote', 'add', 'origin', bareRemote.path], repository.path)
+    await exec(
+      ['push', 'origin', `${secondCommit.sha}:refs/heads/main`],
+      repository.path
+    )
+    await exec(['config', 'branch.main.remote', 'origin'], repository.path)
+    await exec(
+      ['config', 'branch.main.merge', 'refs/heads/main'],
+      repository.path
+    )
+    await exec(
+      ['update-ref', 'refs/remotes/origin/main', secondCommit.sha],
+      repository.path
+    )
+    await exec(['branch', 'other'], repository.path)
+
+    await appStore._loadStatus(repository)
+    await appStore._refreshRepository(repository)
+    await appStore._setConfirmForcePushSetting(true)
+
+    const origMainSha = (await getCommit(repository, 'refs/heads/main'))?.sha
+    const origOtherSha = (await getCommit(repository, 'refs/heads/other'))?.sha
+    assert.ok(origMainSha && origOtherSha)
+
+    await dispatcher.reword(
+      repository,
+      secondCommit,
+      firstCommit.sha,
+      { summary: 'Second renamed', description: null },
+      false
+    )
+
+    const mcos =
+      appStore['repositoryStateCache'].get(repository).multiCommitOperationState
+    assert.ok(
+      mcos !== null &&
+        mcos.targetBranch !== null &&
+        mcos.originalBranchTip !== null
+    )
+    assert.equal(mcos.step.kind, MultiCommitOperationStepKind.WarnForcePush)
+    assert.equal(mcos.targetBranch.name, 'main')
+    assert.equal(mcos.originalBranchTip, origMainSha)
+
+    // Switch externally to `other` (same commit) and refresh Desktop cache
+    await exec(['checkout', 'other'], repository.path)
+    await appStore._loadStatus(repository)
+    await appStore._refreshRepository(repository)
+
+    // Retry from WarnForcePush passing the originally validated branch & HEAD
+    await dispatcher.reword(
+      repository,
+      secondCommit,
+      firstCommit.sha,
+      { summary: 'Second renamed', description: null },
+      true,
+      {
+        branchName: mcos.targetBranch.name,
+        headSha: mcos.originalBranchTip,
+      }
+    )
+
+    assert.equal(
+      (await getCommit(repository, 'refs/heads/other'))?.sha,
+      origOtherSha
+    )
+    assert.equal(
+      (await getCommit(repository, 'refs/heads/main'))?.sha,
+      origMainSha
+    )
+    const popupAfterBranchSwitch = appStore.getState().currentPopup
+    assert.ok(
+      popupAfterBranchSwitch !== null &&
+        popupAfterBranchSwitch.type === PopupType.Error &&
+        popupAfterBranchSwitch.error.message.includes(
+          'checked-out branch or commit changed'
+        )
+    )
+
+    // Also verify advancing `main` while WarnForcePush is open rejects the retry
+    await exec(['checkout', 'main'], repository.path)
+    await exec(
+      ['commit', '--allow-empty', '-m', 'Moved during warning'],
+      repository.path
+    )
+    const movedMainSha = (await getCommit(repository, 'refs/heads/main'))?.sha
+    await appStore._loadStatus(repository)
+    await appStore._refreshRepository(repository)
+
+    await dispatcher.reword(
+      repository,
+      secondCommit,
+      firstCommit.sha,
+      { summary: 'Second renamed', description: null },
+      true,
+      {
+        branchName: 'main',
+        headSha: origMainSha,
+      }
+    )
+
+    assert.equal(
+      (await getCommit(repository, 'refs/heads/main'))?.sha,
+      movedMainSha
+    )
   })
 })

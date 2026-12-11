@@ -3935,7 +3935,11 @@ export class Dispatcher {
     targetCommit: Commit,
     lastRetainedCommitRef: string | null,
     commitContext: ICommitContext,
-    continueWithForcePush: boolean = false
+    continueWithForcePush: boolean = false,
+    expectedBranchState?: {
+      readonly branchName: string
+      readonly headSha: string
+    }
   ): Promise<void> {
     if (this.rewordingRepositories.has(repository.path)) {
       log.warn('[reword] - reword already in progress for repository.')
@@ -3948,7 +3952,8 @@ export class Dispatcher {
         targetCommit,
         lastRetainedCommitRef,
         commitContext,
-        continueWithForcePush
+        continueWithForcePush,
+        expectedBranchState
       )
     } finally {
       this.rewordingRepositories.delete(repository.path)
@@ -3960,29 +3965,42 @@ export class Dispatcher {
     targetCommit: Commit,
     lastRetainedCommitRef: string | null,
     commitContext: ICommitContext,
-    continueWithForcePush: boolean
+    continueWithForcePush: boolean,
+    expectedBranchState?: {
+      readonly branchName: string
+      readonly headSha: string
+    }
   ): Promise<void> {
     const stateBefore = this.repositoryStateManager.get(repository)
     const { tip } = stateBefore.branchesState
 
     if (tip.kind !== TipState.Valid) {
       this.closePopup(PopupType.CommitMessage)
+      this.closePopup(PopupType.MultiCommitOperation)
+      this.endMultiCommitOperation(repository)
       log.info(`[reword] - invalid tip state - could not perform reword.`)
       return
     }
 
+    const expectedBranchName =
+      expectedBranchState?.branchName ?? tip.branch.name
     const [liveHead, liveSymbolicHead] = await Promise.all([
       getHeadOID(repository),
       getSymbolicHead(repository),
     ])
     if (
+      tip.branch.name !== expectedBranchName ||
       liveHead === null ||
-      liveSymbolicHead !== `refs/heads/${tip.branch.name}`
+      liveSymbolicHead !== `refs/heads/${expectedBranchName}` ||
+      (expectedBranchState !== undefined &&
+        liveHead !== expectedBranchState.headSha)
     ) {
       this.closePopup(PopupType.CommitMessage)
+      this.closePopup(PopupType.MultiCommitOperation)
+      this.endMultiCommitOperation(repository)
       await this.postError(
         new Error(
-          'Unable to edit commit message because the checked-out branch changed.'
+          'Unable to edit commit message because the checked-out branch or commit changed.'
         )
       )
       await this.refreshRepository(repository)
