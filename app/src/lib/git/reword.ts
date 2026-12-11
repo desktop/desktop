@@ -486,7 +486,15 @@ export async function reword(
         )
         args.push('-c', `core.hooksPath=${emptyHooksDir}`)
       }
-      args.push('commit', '--amend', '--only', '--allow-empty', '-F', '-')
+      args.push(
+        'commit',
+        '--amend',
+        '--only',
+        '--allow-empty',
+        '--cleanup=verbatim',
+        '-F',
+        '-'
+      )
       if (options?.noVerify) {
         args.push('--no-verify')
       }
@@ -494,8 +502,11 @@ export async function reword(
         args.push('--signoff')
       }
 
+      const messageStdin = commitMessage.endsWith('\n')
+        ? commitMessage
+        : `${commitMessage}\n`
       const amendResult = await git(args, repository.path, 'reword', {
-        stdin: commitMessage,
+        stdin: messageStdin,
         interceptHooks: options?.noVerify
           ? undefined
           : [

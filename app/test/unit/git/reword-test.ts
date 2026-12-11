@@ -575,4 +575,17 @@ describe('git/reword', () => {
     )
     assert.equal(staged.stdout.trim(), 'staged.txt')
   })
+
+  it('preserves # lines on HEAD reword even when commit.cleanup=strip is configured', async t => {
+    const repository = await setupEmptyRepositoryDefaultMain(t)
+    await exec(['config', 'commit.cleanup', 'strip'], repository.path)
+    const head = await addCommit(repository, 'first', 'Original HEAD')
+
+    const expectedMessage = 'Edited HEAD\n\n#42 keep this\nbody line\n'
+    const { result } = await reword(repository, head, null, expectedMessage)
+
+    assert.equal(result, RebaseResult.CompletedWithoutError)
+    const rawAfter = await getRawCommitMessage(repository, 'HEAD')
+    assert.equal(rawAfter, expectedMessage)
+  })
 })
