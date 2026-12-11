@@ -48,14 +48,24 @@ it('preserves installer artifacts and rewrites Squirrel manifests to architectur
 })
 
 it('skips Windows MSI generation only when DESKTOP_SKIP_MSI=1', t => {
-  const previous = process.env.DESKTOP_SKIP_MSI
+  const previousSkipMsi = process.env.DESKTOP_SKIP_MSI
+  const previousReleaseChannel = process.env.RELEASE_CHANNEL
   t.after(() => {
-    if (previous === undefined) {
+    if (previousSkipMsi === undefined) {
       delete process.env.DESKTOP_SKIP_MSI
     } else {
-      process.env.DESKTOP_SKIP_MSI = previous
+      process.env.DESKTOP_SKIP_MSI = previousSkipMsi
+    }
+    if (previousReleaseChannel === undefined) {
+      delete process.env.RELEASE_CHANNEL
+    } else {
+      process.env.RELEASE_CHANNEL = previousReleaseChannel
     }
   })
+
+  // Keep the test isolated from release signing checks when CI runs with
+  // RELEASE_CHANNEL set to test/beta/production.
+  process.env.RELEASE_CHANNEL = 'development'
 
   delete process.env.DESKTOP_SKIP_MSI
   assert.equal(getWindowsInstallerOptions().noMsi, false)
