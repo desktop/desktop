@@ -14,7 +14,7 @@ Experimental support for building Desktop is also available for these platforms:
 
 ## Verification
 
-Node.js 22.12.0 or newer and npm 11.17.0 or newer are required. Use the
+Node.js 22.13.0 or newer and npm 11.17.0 or newer are required. Use the
 recommended Node.js version in `.nvmrc` for development.
 
 Verify you have these commands available in your shell and that the found
@@ -41,9 +41,10 @@ First, create a fork of `desktop/desktop` and then clone the repository to your 
 The typical workflow to get up running is as follows:
 
 * Run `npm ci` to get all required dependencies on your machine.
-* Run `npm run build:dev` to create a development build of the app.
-* Run `npm start` to launch the application. Changes will be compiled in the
-  background. The app can then be reloaded to see the changes (<kbd>Ctrl/Command+Alt+R</kbd>).
+* Run `npm run build:dev` to create a development build in `dist/`.
+* Run `npm start` to launch that build with Electron Forge. Changes will be
+  compiled incrementally by esbuild in the background. Stylesheet changes are
+  applied automatically; for code changes, reload the app (<kbd>Ctrl/Command+Alt+R</kbd>).
 
 **Optional Tip**: On macOS and Linux, you can use `screen` to avoid filling your terminal with logging output:
 
@@ -55,9 +56,13 @@ $ screen -R "desktop" # to reopen the session, read the logs, and exit (Ctrl+C)
 [screen is terminating]
 ```
 
-If you've made changes in the `main-process` folder you need to run `npm run
-build:dev` to rebuild the package, and then `npm start` for these changes to be
-reflected in the running app.
+Main-process changes are also compiled in the background. Type `rs` followed by
+Enter in the terminal to restart the app. If no development build exists,
+`npm start` creates one first. Re-run `npm run build:dev` after changing
+packaged resources such as Git, native binaries, or static assets.
+
+`npm run check:app` checks TypeScript for all app processes. Packaging commands
+run this check automatically; the incremental development watcher only transpiles.
 
 If you are using GitHub Enterprise with your development build of GitHub Desktop, you will need to follow a few extra steps to [authenticate properly](github-enterprise-auth-from-dev-build.md).
 

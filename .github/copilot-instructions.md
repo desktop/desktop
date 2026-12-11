@@ -12,9 +12,9 @@ PR-preparation skill.
 - **Language**: TypeScript (strict mode enabled)
 - **UI Framework**: React 16.x
 - **Runtime**: Electron > 38.x (see `app/.npmrc` for specific version)
-- **Build Tool**: Webpack with parallel builds
+- **Build Tool**: Electron Forge with parallel esbuild bundles
 - **Package Manager**: npm (bundled with the Node.js version in `.nvmrc`)
-- **Node Version**: >= 22.12.0 (see `.nvmrc` for the recommended version)
+- **Node Version**: >= 22.13.0 (see `.nvmrc` for the recommended version)
 - **Testing**: Node.js built-in test runner (run using `npm test`, optionally providing one or more test files e.g `npm test -- app/test/unit/repository-list-test.ts`)
 
 ## Code Style & Conventions
