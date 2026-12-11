@@ -576,6 +576,16 @@ export type RebaseInteractiveOptions = {
   hooksPath?: string
   /** Optional list of Git hook names to intercept via Desktop's hooks shim. */
   interceptHooks?: string[]
+  /**
+   * Optional `GIT_REFLOG_ACTION` value to identify the reflog entry written by
+   * this interactive rebase invocation.
+   */
+  reflogAction?: string
+  /**
+   * When true, passes `-c core.logAllRefUpdates=true` so the branch reflog
+   * records the exact tip OID produced by this rebase.
+   */
+  logAllRefUpdates?: boolean
 } & HookCallbackOptions
 
 /**
@@ -602,6 +612,9 @@ export async function rebaseInteractive(
     env: {
       GIT_SEQUENCE_EDITOR: undefined,
       GIT_EDITOR: opts?.gitEditor ?? ':',
+      ...(opts?.reflogAction !== undefined
+        ? { GIT_REFLOG_ACTION: opts.reflogAction }
+        : {}),
     },
   }
 
@@ -641,6 +654,7 @@ export async function rebaseInteractive(
   ).replace(/'/g, "'\\''")}'`
   const result = await git(
     [
+      ...(opts?.logAllRefUpdates ? ['-c', 'core.logAllRefUpdates=true'] : []),
       ...(opts?.cleanup ? ['-c', `commit.cleanup=${opts.cleanup}`] : []),
       ...(opts?.hooksPath !== undefined
         ? ['-c', `core.hooksPath=${opts.hooksPath}`]

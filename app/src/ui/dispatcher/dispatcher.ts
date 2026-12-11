@@ -4144,7 +4144,7 @@ export class Dispatcher {
       }
     }
 
-    const result = await this.appStore._reword(
+    const { result, resultingTipSha } = await this.appStore._reword(
       repository,
       targetCommit,
       lastRetainedCommitRef,
@@ -4164,21 +4164,39 @@ export class Dispatcher {
     }
 
     if (result === RebaseResult.CompletedWithoutError) {
-      const status = await this.appStore._loadStatus(repository)
-      let shaToSelect: string | null = null
-      if (status !== null && status.currentTip !== undefined) {
+      const [status, liveHeadAfter] = await Promise.all([
+        this.appStore._loadStatus(repository),
+        getHeadOID(repository),
+      ])
+      const canUndo =
+        resultingTipSha !== null &&
+        status !== null &&
+        status.currentTip === resultingTipSha &&
+        liveHeadAfter === resultingTipSha
+
+      if (canUndo) {
         this.appStore._updateMultiCommitOperationUndoExpectedTip(
           repository,
-          status.currentTip
+          resultingTipSha
         )
-        const rewordedCommit =
-          offsetFromHead > 0
-            ? await getCommit(repository, `HEAD~${offsetFromHead}`)
-            : null
-        shaToSelect = rewordedCommit?.sha ?? status.currentTip
+      } else {
+        this.appStore._clearMultiCommitOperationUndoState(repository)
       }
 
-      await this.completeMultiCommitOperation(repository, 1)
+      let shaToSelect: string | null = null
+      const tipForSelection = resultingTipSha ?? status?.currentTip ?? null
+      if (tipForSelection !== null) {
+        const rewordedCommit =
+          offsetFromHead > 0
+            ? await getCommit(
+                repository,
+                `${tipForSelection}~${offsetFromHead}`
+              )
+            : null
+        shaToSelect = rewordedCommit?.sha ?? tipForSelection
+      }
+
+      await this.completeMultiCommitOperation(repository, 1, canUndo)
 
       if (shaToSelect !== null) {
         let prevLen = -1
@@ -4364,7 +4382,8 @@ export class Dispatcher {
    */
   private async completeMultiCommitOperation(
     repository: Repository,
-    count: number
+    count: number,
+    allowUndo: boolean = true
   ): Promise<void> {
     this.closePopup()
 
@@ -4385,7 +4404,8 @@ export class Dispatcher {
     const banner = this.getMultiCommitOperationSuccessBanner(
       repository,
       count,
-      mcos
+      mcos,
+      allowUndo
     )
 
     this.setBanner(banner)
@@ -4407,7 +4427,8 @@ export class Dispatcher {
   private getMultiCommitOperationSuccessBanner(
     repository: Repository,
     count: number,
-    mcos: IMultiCommitOperationState
+    mcos: IMultiCommitOperationState,
+    allowUndo: boolean = true
   ): Banner {
     const { operationDetail, targetBranch } = mcos
     const { kind } = operationDetail
@@ -4430,7 +4451,7 @@ export class Dispatcher {
       case MultiCommitOperationKind.Reword:
         banner = {
           type: BannerType.SuccessfulReword,
-          onUndo: bannerBase.onUndo,
+          ...(allowUndo ? { onUndo: bannerBase.onUndo } : {}),
         }
         break
       case MultiCommitOperationKind.CherryPick:

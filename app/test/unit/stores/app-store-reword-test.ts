@@ -1,6 +1,6 @@
 import assert from 'node:assert'
 import { after, before, describe, it, mock } from 'node:test'
-import { readFile, writeFile } from 'fs/promises'
+import { chmod, mkdir, readFile, writeFile } from 'fs/promises'
 import * as Path from 'path'
 import { exec } from 'dugite'
 import type { AppStore } from '../../../src/lib/stores/app-store'
@@ -771,6 +771,91 @@ describe('AppStore & Dispatcher reword flow', () => {
     assert.equal(
       (await getCommit(repository, 'refs/heads/main'))?.sha,
       movedMainSha
+    )
+  })
+
+  it('disables Undo when a concurrent same-tree commit lands between reword and status reload (HEAD and non-HEAD)', async t => {
+    if (process.platform === 'win32') {
+      return
+    }
+
+    // Part 1: HEAD reword with a concurrent empty commit landing right after amend
+    const headRepo = await initRepo(t)
+    const headBefore = await getCommit(headRepo, 'HEAD')
+    assert.ok(headBefore)
+
+    const headHooksDir = Path.join(headRepo.path, '.git', 'hooks')
+    await mkdir(headHooksDir, { recursive: true })
+    const postCommitHook = Path.join(headHooksDir, 'post-commit')
+    await writeFile(
+      postCommitHook,
+      '#!/bin/sh\nif [ ! -f .git/head-race-ran ]; then\n  touch .git/head-race-ran\n  git commit --allow-empty --no-verify -m "Concurrent empty after HEAD amend" >/dev/null 2>&1\nfi\n'
+    )
+    await chmod(postCommitHook, 0o755)
+
+    await dispatcher.reword(
+      headRepo,
+      headBefore,
+      headBefore.parentSHAs[0],
+      { summary: 'Third edited with race', description: null },
+      true
+    )
+
+    const headBanner = appStore.getState().currentBanner
+    assert.ok(headBanner && headBanner.type === BannerType.SuccessfulReword)
+    assert.equal(
+      headBanner.onUndo,
+      undefined,
+      'Undo must be disabled when live HEAD moved past exact HEAD reword tip'
+    )
+    assert.equal(
+      appStore['repositoryStateCache'].get(headRepo)
+        .multiCommitOperationUndoState,
+      null
+    )
+    assert.equal(
+      (await getCommit(headRepo, 'HEAD'))?.summary,
+      'Concurrent empty after HEAD amend'
+    )
+
+    // Part 2: Non-HEAD reword with a concurrent empty commit landing right after rebase
+    const rebaseRepo = await initRepo(t)
+    const commits = await getCommits(rebaseRepo, 'HEAD', 5)
+    const secondCommit = commits[1]
+    const firstCommit = commits[2]
+
+    const rebaseHooksDir = Path.join(rebaseRepo.path, '.git', 'hooks')
+    await mkdir(rebaseHooksDir, { recursive: true })
+    const postRewriteHook = Path.join(rebaseHooksDir, 'post-rewrite')
+    await writeFile(
+      postRewriteHook,
+      '#!/bin/sh\nif [ "$1" = "rebase" ] && [ ! -f .git/rebase-race-ran ]; then\n  touch .git/rebase-race-ran\n  git commit --allow-empty --no-verify -m "Concurrent empty after rebase" >/dev/null 2>&1\nfi\n'
+    )
+    await chmod(postRewriteHook, 0o755)
+
+    await dispatcher.reword(
+      rebaseRepo,
+      secondCommit,
+      firstCommit.sha,
+      { summary: 'Second edited with race', description: null },
+      true
+    )
+
+    const rebaseBanner = appStore.getState().currentBanner
+    assert.ok(rebaseBanner && rebaseBanner.type === BannerType.SuccessfulReword)
+    assert.equal(
+      rebaseBanner.onUndo,
+      undefined,
+      'Undo must be disabled when live HEAD moved past exact non-HEAD rebase tip'
+    )
+    assert.equal(
+      appStore['repositoryStateCache'].get(rebaseRepo)
+        .multiCommitOperationUndoState,
+      null
+    )
+    assert.equal(
+      (await getCommit(rebaseRepo, 'HEAD'))?.summary,
+      'Concurrent empty after rebase'
     )
   })
 })

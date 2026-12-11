@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import * as Path from 'path'
@@ -33,6 +34,60 @@ export interface IRewordOptions {
   readonly onHookProgress?: IGitExecutionOptions['onHookProgress']
   readonly onHookFailure?: IGitExecutionOptions['onHookFailure']
   readonly onTerminalOutputAvailable?: IGitExecutionOptions['onTerminalOutputAvailable']
+}
+
+export interface IRewordResult {
+  readonly result: RebaseResult
+  /**
+   * The exact branch tip OID produced by this reword operation (captured from
+   * `git commit --amend` stdout or the rebase's tagged reflog entry), or `null`
+   * if the operation did not complete cleanly or the OID could not be verified.
+   */
+  readonly resultingTipSha: string | null
+}
+
+function parseFullCommitSHA(stdout: string): string | null {
+  const match = /^\[[^\]]*\s([0-9a-f]{40,64})\]/m.exec(stdout)
+  return match !== null ? match[1] : null
+}
+
+async function findRewordRebaseResultTip(
+  repository: Repository,
+  branchRef: string,
+  reflogToken: string
+): Promise<string | null> {
+  const result = await git(
+    [
+      'log',
+      '-g',
+      '-n',
+      '20',
+      '--no-show-signature',
+      '--format=%H%x00%gs',
+      '--end-of-options',
+      branchRef,
+      '--',
+    ],
+    repository.path,
+    'findRewordRebaseResultTip',
+    { successExitCodes: new Set([0, 128]) }
+  )
+  if (result.exitCode !== 0) {
+    return null
+  }
+  const finishPrefix = `${reflogToken} (finish):`
+  for (const line of result.stdout.split(/\r?\n/)) {
+    const sep = line.indexOf('\0')
+    if (sep === -1) {
+      continue
+    }
+    const sha = line.slice(0, sep).trim()
+    const message = line.slice(sep + 1)
+    if (message.startsWith(finishPrefix) && /^[0-9a-f]{40,64}$/.test(sha)) {
+      return sha
+    }
+  }
+  return null
 }
 
 async function hasInProgressRebase(repository: Repository): Promise<boolean> {
@@ -355,7 +410,7 @@ export async function reword(
   lastRetainedCommitRef: string | null,
   commitMessage: string,
   options?: IRewordOptions
-): Promise<RebaseResult> {
+): Promise<IRewordResult> {
   if (commitMessage.trim() === '') {
     throw new Error('[reword] Commit message cannot be empty.')
   }
@@ -375,7 +430,7 @@ export async function reword(
     const treeBefore = await getTreeSHA(repository, 'HEAD')
     let emptyHooksDir: string | undefined
     try {
-      const args: string[] = []
+      const args: string[] = ['-c', 'core.abbrev=no']
       if (options?.noVerify) {
         // Git's `--no-verify` skips `pre-commit` and `commit-msg`, but still
         // runs `prepare-commit-msg`. Override `core.hooksPath` with an empty
@@ -393,7 +448,7 @@ export async function reword(
         args.push('--signoff')
       }
 
-      await git(args, repository.path, 'reword', {
+      const amendResult = await git(args, repository.path, 'reword', {
         stdin: commitMessage,
         interceptHooks: options?.noVerify
           ? undefined
@@ -410,7 +465,8 @@ export async function reword(
         onTerminalOutputAvailable: options?.onTerminalOutputAvailable,
       })
 
-      const treeAfter = await getTreeSHA(repository, 'HEAD')
+      const resultingTipSha = parseFullCommitSHA(amendResult.stdout)
+      const treeAfter = await getTreeSHA(repository, resultingTipSha ?? 'HEAD')
       if (treeBefore !== null && treeAfter !== treeBefore) {
         await reset(repository, GitResetMode.Soft, currentHeadSha)
         throw new Error(
@@ -418,7 +474,10 @@ export async function reword(
         )
       }
 
-      return RebaseResult.CompletedWithoutError
+      return {
+        result: RebaseResult.CompletedWithoutError,
+        resultingTipSha,
+      }
     } finally {
       if (emptyHooksDir !== undefined) {
         await rm(emptyHooksDir, { recursive: true, force: true })
@@ -500,7 +559,11 @@ export async function reword(
     }
 
     const gitEditor = `cat ${toShellSingleQuotedPath(messagePath)} >`
-    const treeBefore = await getTreeSHA(repository, 'HEAD')
+    const [treeBefore, symbolicHead] = await Promise.all([
+      getTreeSHA(repository, 'HEAD'),
+      getSymbolicHead(repository),
+    ])
+    const reflogToken = `github-desktop-reword-${randomUUID()}`
 
     startedRebase = true
     const result = await rebaseInteractive(
@@ -514,6 +577,8 @@ export async function reword(
         keepEmpty: true,
         noVerify: options?.noVerify,
         hooksPath: emptyHooksDir,
+        reflogAction: reflogToken,
+        logAllRefUpdates: true,
         interceptHooks: options?.noVerify
           ? undefined
           : [
@@ -533,16 +598,34 @@ export async function reword(
     )
 
     if (result === RebaseResult.CompletedWithoutError) {
-      const treeAfter = await getTreeSHA(repository, 'HEAD')
-      if (treeBefore !== null && treeAfter !== treeBefore) {
+      const resultingTipSha =
+        symbolicHead !== null
+          ? await findRewordRebaseResultTip(
+              repository,
+              symbolicHead,
+              reflogToken
+            )
+          : null
+      const [resultTree, headTree] = await Promise.all([
+        resultingTipSha !== null
+          ? getTreeSHA(repository, resultingTipSha)
+          : Promise.resolve(null),
+        getTreeSHA(repository, 'HEAD'),
+      ])
+      if (
+        treeBefore !== null &&
+        ((resultingTipSha !== null && resultTree !== treeBefore) ||
+          headTree !== treeBefore)
+      ) {
         await reset(repository, GitResetMode.Hard, currentHeadSha)
         throw new Error(
           'Unable to edit commit message because a Git hook modified the commit contents. The edit was rolled back to avoid altering repository files.'
         )
       }
+      return { result, resultingTipSha }
     }
 
-    return result
+    return { result, resultingTipSha: null }
   } catch (e) {
     // Only abort if we initiated the rebase and Git did not reject because
     // another rebase was already running (TOCTOU race protection).

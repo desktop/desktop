@@ -113,7 +113,7 @@ export type Banner =
   | {
       readonly type: BannerType.SuccessfulReword
       /** callback to run when user clicks undo link in banner */
-      readonly onUndo: () => void
+      readonly onUndo?: () => void
     }
   | {
       readonly type: BannerType.RewordUndone
