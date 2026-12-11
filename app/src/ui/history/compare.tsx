@@ -392,7 +392,7 @@ export class CompareSidebar extends React.Component<
       <MergeCallToActionWithConflicts
         repository={this.props.repository}
         dispatcher={this.props.dispatcher}
-        mergeStatus={this.props.compareState.mergeStatus}
+        mergeStatus={formState.mergeStatus}
         currentBranch={this.props.currentBranch}
         comparisonBranch={formState.comparisonBranch}
         commitsBehind={formState.aheadBehind.behind}

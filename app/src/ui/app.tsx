@@ -707,7 +707,15 @@ export class App extends React.Component<IAppProps, IAppState> {
       contributionTargetDefaultBranch
     )
 
-    const { mergeStatus } = state.compareState
+    const { formState } = state.compareState
+    const mergeStatus =
+      formState.kind === HistoryTabMode.Compare &&
+      formState.comparisonBranch.name ===
+        contributionTargetDefaultBranch.name &&
+      formState.comparisonBranch.tip.sha ===
+        contributionTargetDefaultBranch.tip.sha
+        ? formState.mergeStatus
+        : null
     this.props.dispatcher.mergeBranch(
       repository,
       contributionTargetDefaultBranch,

@@ -764,7 +764,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /** The current repository filter text */
   private repositoryFilterText: string = ''
 
-  private currentMergeTreePromise: Promise<void> | null = null
+  /** Active compare merge-tree computations, keyed by `getRepositoryStateKey`. */
+  private readonly compareMergeTreeRequests = new Map<
+    string,
+    {
+      readonly key: string
+      promise: Promise<void>
+    }
+  >()
 
   /** The function to resolve the current Open in Desktop flow. */
   private resolveOpenInDesktop:
@@ -2013,6 +2020,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
         kind: HistoryTabMode.History,
       }
 
+      this.compareMergeTreeRequests.delete(getRepositoryStateKey(repository))
+
       this.repositoryStateCache.updateCompareState(repository, () => ({
         tip: currentSha,
         formState: newState,
@@ -2063,11 +2072,30 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     const commitSHAs = compare.commits.map(commit => commit.sha)
 
+    const tip = gitStore.tip
+    const shouldComputeMergeStatus =
+      tip.kind === TipState.Valid && aheadBehind.behind > 0
+    const repoKey = getRepositoryStateKey(repository)
+    const requestKey = shouldComputeMergeStatus
+      ? `${tip.branch.name}\0${tip.branch.tip.sha}\0${comparisonBranch.name}\0${comparisonBranch.tip.sha}`
+      : null
+
+    const existingBeforeUpdate = this.compareMergeTreeRequests.get(repoKey)
+    if (
+      existingBeforeUpdate !== undefined &&
+      existingBeforeUpdate.key !== requestKey
+    ) {
+      this.compareMergeTreeRequests.delete(repoKey)
+    }
+
     const newState: ICompareBranch = {
       kind: HistoryTabMode.Compare,
       comparisonBranch,
       comparisonMode: action.comparisonMode,
       aheadBehind,
+      mergeStatus: shouldComputeMergeStatus
+        ? { kind: ComputedAction.Loading }
+        : null,
     }
 
     this.repositoryStateCache.updateCompareState(repository, () => ({
@@ -2076,49 +2104,82 @@ export class AppStore extends TypedBaseStore<IAppState> {
       commitSHAs,
     }))
 
-    const tip = gitStore.tip
-
-    const loadingMerge: MergeTreeResult = {
-      kind: ComputedAction.Loading,
-    }
-
-    this.repositoryStateCache.updateCompareState(repository, () => ({
-      mergeStatus: loadingMerge,
-    }))
-
     this.emitUpdate()
 
     await this.updateOrSelectFirstCommit(repository, commitSHAs)
 
-    if (this.currentMergeTreePromise != null) {
-      return this.currentMergeTreePromise
+    if (
+      this.repositoryStateCache.get(repository).compareState.formState !==
+      newState
+    ) {
+      return
     }
 
-    if (tip.kind === TipState.Valid && aheadBehind.behind > 0) {
-      this.currentMergeTreePromise = this.setupMergabilityPromise(
-        repository,
-        tip.branch,
-        action.branch
-      )
-        .then(mergeStatus => {
-          this.repositoryStateCache.updateCompareState(repository, () => ({
+    if (
+      !shouldComputeMergeStatus ||
+      tip.kind !== TipState.Valid ||
+      requestKey === null
+    ) {
+      return
+    }
+
+    const existing = this.compareMergeTreeRequests.get(repoKey)
+    if (existing !== undefined && existing.key === requestKey) {
+      return existing.promise
+    }
+
+    const entry: { readonly key: string; promise: Promise<void> } = {
+      key: requestKey,
+      promise: Promise.resolve(),
+    }
+
+    const promise = this.setupMergabilityPromise(
+      repository,
+      tip.branch,
+      comparisonBranch
+    )
+      .then(mergeStatus => {
+        if (this.compareMergeTreeRequests.get(repoKey) !== entry) {
+          return
+        }
+
+        const currentTip = gitStore.tip
+        if (
+          currentTip.kind !== TipState.Valid ||
+          currentTip.branch.name !== tip.branch.name ||
+          currentTip.branch.tip.sha !== tip.branch.tip.sha
+        ) {
+          return
+        }
+
+        const { formState } =
+          this.repositoryStateCache.get(repository).compareState
+        if (
+          formState.kind !== HistoryTabMode.Compare ||
+          formState.comparisonBranch.name !== comparisonBranch.name ||
+          formState.comparisonBranch.tip.sha !== comparisonBranch.tip.sha
+        ) {
+          return
+        }
+
+        this.repositoryStateCache.updateCompareState(repository, () => ({
+          formState: {
+            ...formState,
             mergeStatus,
-          }))
+          },
+        }))
 
-          this.emitUpdate()
-        })
-        .finally(() => {
-          this.currentMergeTreePromise = null
-        })
+        this.emitUpdate()
+      })
+      .finally(() => {
+        if (this.compareMergeTreeRequests.get(repoKey) === entry) {
+          this.compareMergeTreeRequests.delete(repoKey)
+        }
+      })
 
-      return this.currentMergeTreePromise
-    } else {
-      this.repositoryStateCache.updateCompareState(repository, () => ({
-        mergeStatus: null,
-      }))
-
-      return this.emitUpdate()
-    }
+    entry.promise = promise
+    this.compareMergeTreeRequests.set(repoKey, entry)
+    return promise
   }
 
   private setupMergabilityPromise(
