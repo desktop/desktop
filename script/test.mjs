@@ -20,11 +20,12 @@ async function findTestFilesIn(paths) {
       x
         .filter(f => /-test\.(ts|tsx|js|jsx|mts|mjs)$/.test(f))
         .map(f => join(path, f))
+        .sort()
     )) {
       files.push(file)
     }
   }
-  return files
+  return files.sort()
 }
 
 const fileArgs = process.argv.slice(2).filter(a => !a.startsWith('--'))

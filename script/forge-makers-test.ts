@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { ForgeMakeResult } from '@electron-forge/shared-types'
 import { createTempDirectory } from '../app/test/helpers/temp'
-import { collectArtifacts } from './forge-makers'
+import { collectArtifacts, getWindowsInstallerOptions } from './forge-makers'
 
 it('preserves installer artifacts and rewrites Squirrel manifests to architecture-qualified packages', async t => {
   const root = await createTempDirectory(t)
@@ -45,4 +45,21 @@ it('preserves installer artifacts and rewrites Squirrel manifests to architectur
     )
   }
   assert.equal(await readFile(join(root, names[0]), 'utf8'), names[0])
+})
+
+it('skips Windows MSI generation only when DESKTOP_SKIP_MSI=1', t => {
+  const previous = process.env.DESKTOP_SKIP_MSI
+  t.after(() => {
+    if (previous === undefined) {
+      delete process.env.DESKTOP_SKIP_MSI
+    } else {
+      process.env.DESKTOP_SKIP_MSI = previous
+    }
+  })
+
+  delete process.env.DESKTOP_SKIP_MSI
+  assert.equal(getWindowsInstallerOptions().noMsi, false)
+
+  process.env.DESKTOP_SKIP_MSI = '1'
+  assert.equal(getWindowsInstallerOptions().noMsi, true)
 })
