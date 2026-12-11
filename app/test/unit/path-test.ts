@@ -1,11 +1,12 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert'
 import { encodePathAsUrl, resolveWithin } from '../../src/lib/path'
-import { resolve, basename, join } from 'path'
+import { resolve, basename, join, parse } from 'path'
 import { promises } from 'fs'
 import { tmpdir } from 'os'
+import { createTempDirectory } from '../helpers/temp'
 
-const { rmdir, mkdtemp, symlink, unlink } = promises
+const { mkdir, rmdir, mkdtemp, symlink, unlink } = promises
 
 describe('path', () => {
   describe('encodePathAsUrl', () => {
@@ -47,6 +48,37 @@ describe('path', () => {
     it('fails for paths outside of the root', async () => {
       assert((await resolveWithin(root, join('..'))) === null)
       assert((await resolveWithin(root, join('..', '..'))) === null)
+    })
+
+    it('distinguishes descendants from siblings that share the root prefix', async t => {
+      const parent = await createTempDirectory(t)
+      const directory = join(parent, 'repo')
+      const descendant = join(directory, '..notes')
+      const sibling = join(parent, 'repo-backup')
+      await mkdir(descendant, { recursive: true })
+      await mkdir(sibling)
+
+      assert.strictEqual(await resolveWithin(directory, descendant), descendant)
+      assert.strictEqual(await resolveWithin(directory, sibling), null)
+    })
+
+    it('rejects a link to a sibling that shares the root prefix', async t => {
+      const parent = await createTempDirectory(t)
+      const directory = join(parent, 'repo')
+      const sibling = join(parent, 'repo-backup')
+      await mkdir(directory)
+      await mkdir(sibling)
+      await symlink(
+        sibling,
+        join(directory, 'link'),
+        __WIN32__ ? 'junction' : 'dir'
+      )
+
+      assert.strictEqual(await resolveWithin(directory, 'link'), null)
+    })
+
+    it('accepts descendants of a filesystem root', async () => {
+      assert.strictEqual(await resolveWithin(parse(root).root, root), root)
     })
 
     it('succeeds for paths that traverse out, and then back into, the root', async () => {

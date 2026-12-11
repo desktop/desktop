@@ -23,24 +23,19 @@ export const encodePathAsUrl = (...pathSegments: string[]) =>
  * If the fully resolved path does not reside underneath the root path
  * this method will return null.
  *
+ * Containment is checked at resolution time, not during later filesystem use.
+ *
  * @param rootPath     The path to the root path. The resolved path
  *                     is guaranteed to reside at, or underneath this
  *                     path.
  * @param pathSegments One or more paths to join with the root path
- * @param options      A subset of the Path module. Requires the join,
- *                     resolve, and normalize path functions. Defaults
- *                     to the platform specific path functions but can
- *                     be overridden by providing either Path.win32 or
- *                     Path.posix
+ * @param options      The path syntax to use. Defaults to the current platform
+ *                     but can be overridden with Path.win32 or Path.posix.
  */
 async function _resolveWithin(
   rootPath: string,
   pathSegments: string[],
-  options: {
-    join: (...pathSegments: string[]) => string
-    normalize: (p: string) => string
-    resolve: (...pathSegments: string[]) => string
-  } = Path
+  options: Pick<typeof Path, 'join' | 'normalize' | 'resolve' | 'sep'> = Path
 ) {
   // An empty root path would let all relative
   // paths through.
@@ -48,7 +43,7 @@ async function _resolveWithin(
     return null
   }
 
-  const { join, normalize, resolve } = options
+  const { join, normalize, resolve, sep } = options
 
   const normalizedRoot = normalize(rootPath)
   const normalizedRelative = normalize(join(...pathSegments))
@@ -68,7 +63,10 @@ async function _resolveWithin(
   const realRoot = await realpath(normalizedRoot)
   const realResolved = await realpath(resolved)
 
-  return realResolved.startsWith(realRoot) ? resolved : null
+  const descendantPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep
+  return realResolved === realRoot || realResolved.startsWith(descendantPrefix)
+    ? resolved
+    : null
 }
 
 /**
@@ -86,6 +84,8 @@ async function _resolveWithin(
  *
  * This method will resolve paths using the current platform path
  * structure.
+ *
+ * Containment is checked at resolution time, not during later filesystem use.
  *
  * @param rootPath     The path to the root path. The resolved path
  *                     is guaranteed to reside at, or underneath this
@@ -114,6 +114,8 @@ export function resolveWithin(
  *
  * This method will resolve paths using POSIX path syntax.
  *
+ * Containment is checked at resolution time, not during later filesystem use.
+ *
  * @param rootPath     The path to the root path. The resolved path
  *                     is guaranteed to reside at, or underneath this
  *                     path.
@@ -140,6 +142,8 @@ export function resolveWithinPosix(
  * this method will return null.
  *
  * This method will resolve paths using Windows path syntax.
+ *
+ * Containment is checked at resolution time, not during later filesystem use.
  *
  * @param rootPath     The path to the root path. The resolved path
  *                     is guaranteed to reside at, or underneath this
