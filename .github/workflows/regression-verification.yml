@@ -1,9 +1,6 @@
 name: Regression Verification
 
 on:
-  push:
-    branches:
-      - sergiou87-regression-verification-workflow
   schedule:
     # Nightly at 06:00 UTC
     - cron: '0 6 * * *'
@@ -108,7 +105,7 @@ jobs:
             --repo "${{ github.repository }}" \
             --workflow "regression-verification.yml" \
             --head-sha "${{ steps.head.outputs.sha }}" \
-            --base-sha-override "${{ inputs.base_sha || '7c9d21e3f1' }}" \
+            --base-sha-override "${{ inputs.base_sha }}" \
             --head-sha-override "${{ inputs.head_sha }}"
 
       - name: Initialize baseline on first run
