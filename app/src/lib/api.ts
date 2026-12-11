@@ -815,6 +815,61 @@ export interface IAPICreatePushProtectionBypassResponse {
   token_type: string
 }
 
+/** An enabled Agent Merge enrollment as returned by REST. */
+export interface IAPIAgentMergeEnrollment {
+  /** The full stored action selection, including actions GraphQL cannot represent. */
+  readonly allowed_actions: ReadonlyArray<string>
+  readonly created_at: string
+  readonly updated_at: string
+  readonly user: { readonly id: number }
+}
+
+/** A pull request's Agent Merge capabilities as reported by GraphQL. */
+export interface IAPIAgentMergeCapabilities {
+  readonly viewerCanSeeAgentMerge: boolean | null
+  readonly viewerCanEnableAgentMerge: boolean | null
+  readonly viewerCanDisableAgentMerge: boolean | null
+  readonly agentMerge: {
+    /**
+     * Enrollment state checked after a REST 404. Omitted if REST returned
+     * an enabled enrollment. Check field errors before interpreting null.
+     */
+    readonly enrollmentState?: {
+      readonly enabled: boolean
+      readonly disabledReason: string | null
+    } | null
+    readonly availableActions: ReadonlyArray<string>
+    readonly viewerEligibility: {
+      readonly decision: 'ALLOWED' | 'DENIED' | 'UNAVAILABLE'
+      readonly reason: string
+    }
+  } | null
+}
+
+/** An error returned alongside a partial GraphQL result. */
+export interface IAPIAgentMergeGraphQLError {
+  readonly message: string
+  readonly path?: ReadonlyArray<string | number>
+  readonly type?: string
+}
+
+/** Agent Merge settings, capabilities, and any GraphQL field errors. */
+export interface IAPIAgentMergeCapabilitiesResult {
+  /** A REST 404 leaves this null; it does not prove there is no enrollment. */
+  readonly enabledEnrollment: IAPIAgentMergeEnrollment | null
+  readonly capabilities: IAPIAgentMergeCapabilities | null
+  readonly errors: ReadonlyArray<IAPIAgentMergeGraphQLError>
+}
+
+interface IAPIAgentMergeCapabilitiesResponse {
+  readonly data?: {
+    readonly repository: {
+      readonly pullRequest: IAPIAgentMergeCapabilities | null
+    } | null
+  } | null
+  readonly errors?: ReadonlyArray<IAPIAgentMergeGraphQLError>
+}
+
 /**
  * An object for making authenticated requests to the GitHub API
  */
@@ -1315,6 +1370,93 @@ export class API {
     } catch (e) {
       log.warn(`failed fetching PR for ${owner}/${name}/pulls/${prNumber}`, e)
       throw e
+    }
+  }
+
+  /**
+   * Read Agent Merge capabilities and settings for a pull request.
+   *
+   * REST supplies the full saved action selection for enabled enrollments.
+   * A REST 404 can also mean inaccessible or unavailable, so query GraphQL
+   * for enrollment state in that case. GraphQL supplies viewer capabilities
+   * and available actions regardless of the REST result.
+   */
+  public async fetchAgentMergeCapabilities(
+    owner: string,
+    name: string,
+    prNumber: number
+  ): Promise<IAPIAgentMergeCapabilitiesResult> {
+    const enrollmentResponse = await this.ghRequest(
+      'GET',
+      `/agents/repos/${encodeURIComponent(owner)}/${encodeURIComponent(
+        name
+      )}/pulls/${prNumber}/agent-merge`
+    )
+    const lookupEnrollment =
+      enrollmentResponse.status === HttpStatusCode.NotFound
+    const enabledEnrollment = lookupEnrollment
+      ? null
+      : await parsedResponse<IAPIAgentMergeEnrollment>(enrollmentResponse)
+
+    const query = `
+    query AgentMergeCapabilities(
+      $owner: String!, $name: String!, $number: Int!, $lookupEnrollment: Boolean!
+    ) {
+      repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+          viewerCanSeeAgentMerge
+          viewerCanEnableAgentMerge
+          viewerCanDisableAgentMerge
+          agentMerge {
+            enrollmentState: enrollment @include(if: $lookupEnrollment) {
+              enabled
+              disabledReason
+            }
+            availableActions
+            viewerEligibility {
+              decision
+              reason
+            }
+          }
+        }
+      }
+    }
+    `
+
+    const response = await this.ghRequest('POST', '/graphql', {
+      body: {
+        query,
+        variables: { owner, name, number: prNumber, lookupEnrollment },
+      },
+    })
+    const result = await parsedResponse<IAPIAgentMergeCapabilitiesResponse>(
+      response
+    )
+    const errors = result.errors ?? []
+    if (result.data == null) {
+      throw new Error(
+        `fetchAgentMergeCapabilities: ${
+          errors.length > 0
+            ? errors.map(error => error.message).join('; ')
+            : 'GraphQL returned no data'
+        }`
+      )
+    }
+
+    const repository = result.data.repository
+    if (
+      repository === undefined ||
+      (repository !== null && repository.pullRequest === undefined)
+    ) {
+      throw new Error(
+        'fetchAgentMergeCapabilities: GraphQL returned incomplete data'
+      )
+    }
+
+    return {
+      enabledEnrollment,
+      capabilities: repository?.pullRequest ?? null,
+      errors,
     }
   }
 

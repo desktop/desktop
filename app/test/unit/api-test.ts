@@ -285,6 +285,193 @@ describe('API', () => {
     })
   })
 
+  describe('fetchAgentMergeCapabilities', () => {
+    interface IRecordedRequest {
+      readonly method: string
+      readonly path: string
+      readonly body:
+        | {
+            readonly query: string
+            readonly variables: {
+              readonly owner: string
+              readonly name: string
+              readonly number: number
+              readonly lookupEnrollment: boolean
+            }
+          }
+        | undefined
+    }
+
+    const enabledEnrollment = {
+      allowed_actions: ['fix_ci', 'future_action'],
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-02T00:00:00Z',
+      user: { id: 42 },
+    }
+
+    const capabilities = {
+      viewerCanSeeAgentMerge: true,
+      viewerCanEnableAgentMerge: false,
+      viewerCanDisableAgentMerge: true,
+      agentMerge: {
+        availableActions: ['FIX_CI', 'RESOLVE_MERGE_CONFLICTS'],
+        viewerEligibility: {
+          decision: 'DENIED',
+          reason: 'UNSUPPORTED_CONFIGURATION',
+        },
+      },
+    }
+
+    function createAPI(
+      restResponse: Response,
+      graphqlResponse: object,
+      requests: IRecordedRequest[] = []
+    ) {
+      const api = new API('https://api.github.com', 'token')
+      Reflect.set(
+        api,
+        'request',
+        async (
+          _endpoint: string,
+          method: string,
+          path: string,
+          options?: { body?: IRecordedRequest['body'] }
+        ) => {
+          requests.push({ method, path, body: options?.body })
+          return path === '/graphql'
+            ? Response.json(graphqlResponse)
+            : restResponse
+        }
+      )
+      return api
+    }
+
+    it('keeps the complete REST action list and reads capabilities from GraphQL', async () => {
+      const requests: IRecordedRequest[] = []
+      const api = createAPI(
+        Response.json(enabledEnrollment),
+        { data: { repository: { pullRequest: capabilities } } },
+        requests
+      )
+
+      assert.deepStrictEqual(
+        await api.fetchAgentMergeCapabilities('desktop', 'desktop', 123),
+        { enabledEnrollment, capabilities, errors: [] }
+      )
+      assert.deepStrictEqual(
+        requests.map(({ method, path }) => [method, path]),
+        [
+          ['GET', '/agents/repos/desktop/desktop/pulls/123/agent-merge'],
+          ['POST', '/graphql'],
+        ]
+      )
+      const query = requests[1].body?.query ?? ''
+      assert.deepStrictEqual(requests[1].body?.variables, {
+        owner: 'desktop',
+        name: 'desktop',
+        number: 123,
+        lookupEnrollment: false,
+      })
+      assert.doesNotMatch(query, /\ballowedActions\b/)
+      assert.match(query, /\bavailableActions\b/)
+      assert.match(query, /\bviewerEligibility\b/)
+      assert.match(query, /enrollment @include\(if: \$lookupEnrollment\)/)
+    })
+
+    it('checks enrollment state in GraphQL after an ambiguous REST 404', async () => {
+      for (const enrollmentState of [
+        null,
+        { enabled: false, disabledReason: 'MANUAL' },
+        { enabled: true, disabledReason: null },
+      ]) {
+        const requests: IRecordedRequest[] = []
+        const pullRequest = {
+          ...capabilities,
+          agentMerge: { ...capabilities.agentMerge, enrollmentState },
+        }
+        const api = createAPI(
+          new Response(null, { status: 404 }),
+          { data: { repository: { pullRequest } } },
+          requests
+        )
+        assert.deepStrictEqual(
+          await api.fetchAgentMergeCapabilities('desktop', 'desktop', 1),
+          { enabledEnrollment: null, capabilities: pullRequest, errors: [] }
+        )
+        assert.strictEqual(requests[1].body?.variables.lookupEnrollment, true)
+      }
+    })
+
+    it('leaves enrollment unknown when the pull request is unavailable', async () => {
+      const api = createAPI(new Response(null, { status: 404 }), {
+        data: { repository: { pullRequest: null } },
+      })
+      assert.deepStrictEqual(
+        await api.fetchAgentMergeCapabilities('desktop', 'desktop', 1),
+        { enabledEnrollment: null, capabilities: null, errors: [] }
+      )
+    })
+
+    it('returns GraphQL field errors without discarding REST settings', async () => {
+      const partial = {
+        ...capabilities,
+        viewerCanEnableAgentMerge: null,
+      }
+      const errors = [
+        {
+          message: 'Cannot determine whether the viewer can enable Agent Merge',
+          path: ['repository', 'pullRequest', 'viewerCanEnableAgentMerge'],
+        },
+      ]
+      const api = createAPI(Response.json(enabledEnrollment), {
+        data: { repository: { pullRequest: partial } },
+        errors,
+      })
+
+      assert.deepStrictEqual(
+        await api.fetchAgentMergeCapabilities('desktop', 'desktop', 1),
+        { enabledEnrollment, capabilities: partial, errors }
+      )
+    })
+
+    it('throws when GraphQL returns no data', async () => {
+      const api = createAPI(Response.json(enabledEnrollment), {
+        data: null,
+        errors: [{ message: 'Query is unavailable' }],
+      })
+
+      await assert.rejects(
+        () => api.fetchAgentMergeCapabilities('desktop', 'desktop', 1),
+        /Query is unavailable/
+      )
+    })
+
+    it('throws when GraphQL omits requested fields', async () => {
+      for (const data of [{}, { repository: {} }]) {
+        const api = createAPI(Response.json(enabledEnrollment), { data })
+        await assert.rejects(
+          () => api.fetchAgentMergeCapabilities('desktop', 'desktop', 1),
+          /GraphQL returned incomplete data/
+        )
+      }
+    })
+
+    it('throws for non-404 REST errors without falling back to GraphQL', async () => {
+      const requests: IRecordedRequest[] = []
+      const api = createAPI(
+        Response.json({ message: 'Service unavailable' }, { status: 503 }),
+        {},
+        requests
+      )
+
+      await assert.rejects(
+        () => api.fetchAgentMergeCapabilities('desktop', 'desktop', 1),
+        /Service unavailable/
+      )
+      assert.strictEqual(requests.length, 1)
+    })
+  })
+
   describe('fetchProtectedBranches', () => {
     const createAPI = (request: () => Promise<Response>) => {
       const api = new API('https://api.github.com', 'token')
