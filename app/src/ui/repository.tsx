@@ -304,7 +304,9 @@ export class RepositoryView extends React.Component<
             ? this.onShowCommitProgress
             : undefined
         }
-        isGeneratingCommitMessage={this.props.state.isGeneratingCommitMessage}
+        isGeneratingCommitMessage={
+          this.props.state.commitMessageGeneration.kind === 'generating'
+        }
         shouldShowGenerateCommitMessageCallOut={
           this.props.shouldShowGenerateCommitMessageCallOut
         }

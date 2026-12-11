@@ -5792,7 +5792,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return (
       state.isPushPullFetchInProgress ||
       state.isCommitting ||
-      state.isGeneratingCommitMessage ||
+      state.commitMessageGeneration.kind === 'generating' ||
       state.checkoutProgress !== null ||
       state.revertProgress !== null
     )
@@ -6408,7 +6408,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return false
     }
     this.assistedCommits.state.assertAvailable(repository)
-    if (this.repositoryStateCache.get(repository).isGeneratingCommitMessage) {
+    if (
+      this.repositoryStateCache.get(repository).commitMessageGeneration.kind ===
+      'generating'
+    ) {
       return false
     }
     return this.withAssistedCommitMutationResources(repository, async () => {
@@ -6416,7 +6419,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       const state = this.repositoryStateCache.get(repository)
       // ensure the user doesn't try and commit again
       if (
-        state.isGeneratingCommitMessage ||
+        state.commitMessageGeneration.kind === 'generating' ||
         this.isWorktreeMoving(repository)
       ) {
         return false
@@ -6425,8 +6428,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       const abortController = new AbortController()
 
       this.repositoryStateCache.update(repository, () => ({
-        isGeneratingCommitMessage: true,
-        commitMessageGenerationAbortController: abortController,
+        commitMessageGeneration: { kind: 'generating', abortController },
       }))
       this.emitUpdate()
 
@@ -6439,12 +6441,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
       } finally {
         const currentState = this.repositoryStateCache.get(repository)
         if (
-          currentState.commitMessageGenerationAbortController ===
-          abortController
+          currentState.commitMessageGeneration.kind === 'generating' &&
+          currentState.commitMessageGeneration.abortController ===
+            abortController
         ) {
           this.repositoryStateCache.update(repository, () => ({
-            isGeneratingCommitMessage: false,
-            commitMessageGenerationAbortController: null,
+            commitMessageGeneration: { kind: 'idle' },
           }))
           this.emitUpdate()
         }
@@ -7878,13 +7880,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public async _cancelGenerateCommitMessage(
     repository: Repository
   ): Promise<void> {
-    const state = this.repositoryStateCache.get(repository)
-    const abortController = state.commitMessageGenerationAbortController
-    if (!state.isGeneratingCommitMessage || abortController === null) {
+    const { commitMessageGeneration } =
+      this.repositoryStateCache.get(repository)
+    if (commitMessageGeneration.kind !== 'generating') {
       return
     }
 
-    abortController.abort()
+    commitMessageGeneration.abortController.abort()
   }
 
   /**
