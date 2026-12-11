@@ -280,35 +280,27 @@ jobs:
           - os: windows-x64-large
             friendlyName: Windows
             arch: x64
-            shard: '1/8'
+            shard: '1/6'
           - os: windows-x64-large
             friendlyName: Windows
             arch: x64
-            shard: '2/8'
+            shard: '2/6'
           - os: windows-x64-large
             friendlyName: Windows
             arch: x64
-            shard: '3/8'
+            shard: '3/6'
           - os: windows-x64-large
             friendlyName: Windows
             arch: x64
-            shard: '4/8'
+            shard: '4/6'
           - os: windows-x64-large
             friendlyName: Windows
             arch: x64
-            shard: '5/8'
+            shard: '5/6'
           - os: windows-x64-large
             friendlyName: Windows
             arch: x64
-            shard: '6/8'
-          - os: windows-x64-large
-            friendlyName: Windows
-            arch: x64
-            shard: '7/8'
-          - os: windows-x64-large
-            friendlyName: Windows
-            arch: x64
-            shard: '8/8'
+            shard: '6/6'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
