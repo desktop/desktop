@@ -58,6 +58,7 @@ import type {
 } from '../../lib/stores/copilot-store'
 import type { IBYOKProvider } from '../../lib/copilot/byok'
 import { RepositoryStateCache } from '../../lib/stores/repository-state-cache'
+import { RepositoryEditor } from '../../lib/editors/repository-editor'
 import { getTipSha } from '../../lib/tip'
 
 import { Account, IAccountIdentity } from '../../models/account'
@@ -1822,10 +1823,22 @@ export class Dispatcher {
   }
 
   /**
-   * Opens a path in the external editor selected by the user.
+   * Opens a path using the repository-specific editor when context is provided.
    */
-  public async openInExternalEditor(fullPath: string): Promise<void> {
-    return this.appStore._openInExternalEditor(fullPath)
+  public async openInExternalEditor(
+    fullPath: string,
+    repository?: Repository
+  ): Promise<void> {
+    return this.appStore._openInExternalEditor(fullPath, repository)
+  }
+
+  /** Open a repository and optionally remember its editor choice. */
+  public openWithRepositoryEditor(
+    repository: Repository,
+    editor: RepositoryEditor | null,
+    remember: boolean
+  ): Promise<void> {
+    return this.appStore._openWithRepositoryEditor(repository, editor, remember)
   }
 
   /** Open the selected checkout in the GitHub Copilot app. */
