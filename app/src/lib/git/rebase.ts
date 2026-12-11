@@ -558,6 +558,35 @@ export type RebaseInteractiveOptions = {
   progressCallback?: (progress: IMultiCommitOperationProgress) => void
   commits?: ReadonlyArray<Commit>
   noVerify?: boolean
+  /**
+   * Optional commit.cleanup mode passed via `-c commit.cleanup=<mode>`
+   * (e.g. 'verbatim' so reworded and replayed descendant commit messages
+   * preserve `#` lines, trailing spaces, and consecutive blank lines untouched).
+   */
+  cleanup?: 'whitespace' | 'verbatim'
+  /**
+   * When true, passes `--empty=keep` to `git rebase -i` so existing empty
+   * commits in the replayed range are preserved instead of dropped.
+   */
+  keepEmpty?: boolean
+  /**
+   * Optional `core.hooksPath` override passed via `-c core.hooksPath=<path>`.
+   * Used when `noVerify` must also bypass `commit-msg` during `reword`
+   * (since `git rebase --no-verify` only bypasses `pre-rebase`).
+   */
+  hooksPath?: string
+  /** Optional list of Git hook names to intercept via Desktop's hooks shim. */
+  interceptHooks?: string[]
+  /**
+   * Optional `GIT_REFLOG_ACTION` value to identify the reflog entry written by
+   * this interactive rebase invocation.
+   */
+  reflogAction?: string
+  /**
+   * When true, passes `-c core.logAllRefUpdates=true` so the branch reflog
+   * records the exact tip OID produced by this rebase.
+   */
+  logAllRefUpdates?: boolean
 } & HookCallbackOptions
 
 /**
@@ -584,6 +613,9 @@ export async function rebaseInteractive(
     env: {
       GIT_SEQUENCE_EDITOR: undefined,
       GIT_EDITOR: opts?.gitEditor ?? ':',
+      ...(opts?.reflogAction !== undefined
+        ? { GIT_REFLOG_ACTION: opts.reflogAction }
+        : {}),
     },
   }
 
@@ -605,6 +637,9 @@ export async function rebaseInteractive(
 
   options = {
     ...options,
+    ...(opts?.interceptHooks !== undefined && opts.hooksPath === undefined
+      ? { interceptHooks: opts.interceptHooks }
+      : {}),
     onHookProgress: opts?.onHookProgress,
     onHookFailure: opts?.onHookFailure,
     onTerminalOutputAvailable: opts?.onTerminalOutputAvailable,
@@ -614,13 +649,23 @@ export async function rebaseInteractive(
   using the sha thus if lastRetainedCommitRef is null (we couldn't define it),
   we must use the --root flag */
   const ref = lastRetainedCommitRef == null ? '--root' : lastRetainedCommitRef
+  const quotedTodoPath = `'${(__WIN32__
+    ? pathOfGeneratedTodo.replace(/\\/g, '/')
+    : pathOfGeneratedTodo
+  ).replace(/'/g, "'\\''")}'`
   const result = await git(
     [
+      ...(opts?.logAllRefUpdates ? ['-c', 'core.logAllRefUpdates=true'] : []),
+      ...(opts?.cleanup ? ['-c', `commit.cleanup=${opts.cleanup}`] : []),
+      ...(opts?.hooksPath !== undefined
+        ? ['-c', `core.hooksPath=${opts.hooksPath}`]
+        : []),
       '-c',
       // This replaces interactive todo with contents of file at pathOfGeneratedTodo
-      `sequence.editor=cat "${pathOfGeneratedTodo}" >`,
+      `sequence.editor=cat ${quotedTodoPath} >`,
       'rebase',
       ...(opts?.noVerify ? ['--no-verify'] : []),
+      ...(opts?.keepEmpty ? ['--empty=keep'] : []),
       '-i',
       ref,
     ],
