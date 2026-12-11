@@ -54,7 +54,11 @@ runs:
         path: |
           node_modules
           app/node_modules
-        key: desktop-node-modules-v1-${{ runner.os }}-${{ inputs.arch }}-${{ inputs.node-version }}-${{ hashFiles('package-lock.json', 'app/package-lock.json', 'app/.npmrc', '.npmrc', 'vendor/**', 'script/post-install.ts', 'script/npm.ts') }}
+        key:
+          desktop-node-modules-v1-${{ runner.os }}-${{ inputs.arch }}-${{
+          inputs.node-version }}-${{ hashFiles('package-lock.json',
+          'app/package-lock.json', 'app/.npmrc', '.npmrc', 'vendor/**',
+          'script/post-install.ts', 'script/npm.ts') }}
 
     - name: Install and build dependencies
       if: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' }}
@@ -81,10 +85,17 @@ runs:
       id: playwright-ffmpeg-cache
       uses: actions/cache@v6
       with:
-        path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || '~/Library/Caches/ms-playwright' }}
-        key: desktop-playwright-ffmpeg-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+        path:
+          ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' ||
+          '~/Library/Caches/ms-playwright' }}
+        key:
+          desktop-playwright-ffmpeg-v1-${{ runner.os }}-${{
+          hashFiles('package-lock.json') }}
 
     - name: Install Playwright ffmpeg
-      if: ${{ inputs.install-ffmpeg == 'true' && steps.playwright-ffmpeg-cache.outputs.cache-hit != 'true' }}
+      if:
+        ${{ inputs.install-ffmpeg == 'true' &&
+        steps.playwright-ffmpeg-cache.outputs.cache-hit != 'true' }}
       shell: bash
-      run: node -e "const p=require('path'); const cp=require('child_process'); const cli=p.join(p.dirname(require.resolve('playwright/package.json')), 'cli.js'); const r=cp.spawnSync(process.execPath, [cli, 'install', 'ffmpeg'], { stdio: 'inherit' }); process.exit(r.status ?? 1)"
+      run: |
+        node -e "const p=require('path'); const cp=require('child_process'); const cli=p.join(p.dirname(require.resolve('playwright/package.json')), 'cli.js'); const r=cp.spawnSync(process.execPath, [cli, 'install', 'ffmpeg'], { stdio: 'inherit' }); process.exit(r.status ?? 1)"
