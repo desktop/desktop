@@ -300,12 +300,14 @@ repository author-email rules still apply.
 
 ## Short-lived credentials (preview)
 
-Development builds and builds started with `GITHUB_DESKTOP_PREVIEW_FEATURES=1`
-request `offline_access` in addition to Desktop's existing OAuth scopes for
-GitHub.com and GitHub Enterprise Cloud. GitHub Enterprise Server always uses the
-existing scopes for new sign-ins; no GHES version is currently enabled for
-refreshable OAuth acquisition. When GHES support becomes available, add a
-version-based capability check before opting in. The authorization response
+Beta, development, and preview builds (`GITHUB_DESKTOP_PREVIEW_FEATURES=1`)
+opt into requesting `offline_access` in addition to Desktop's existing OAuth
+scopes; production builds consult Central's rollout. GitHub.com, GitHub
+Enterprise Cloud, and GitHub Enterprise Server 3.23.0 or newer are eligible.
+Before opening browser authorization for a GitHub Enterprise Server endpoint,
+Desktop probes its `/meta` endpoint with an unauthenticated `HEAD` request to
+read `x-github-enterprise-version`. Older or unrecognized GHES hosts continue
+using the existing scopes without consulting Central. The authorization response
 determines whether the account uses rotating credentials. Existing non-expiring
 tokens remain supported; this does not automatically migrate existing accounts.
 Reauthenticate to opt an eligible account in.
