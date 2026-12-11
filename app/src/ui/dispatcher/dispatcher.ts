@@ -4020,7 +4020,7 @@ export class Dispatcher {
         s
           .replace(/\r\n/g, '\n')
           .replace(/\n+$/, '')
-          .replace(/^co-authored-by:/gim, 'Co-Authored-By:')
+          .replace(/^co-authored-by[ \t]*:/gim, 'Co-Authored-By:')
       if (
         existingRaw !== null &&
         normalize(existingRaw) === normalize(formatted)

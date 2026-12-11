@@ -11846,7 +11846,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
         (await getCommitterIdentity(repository)) ?? repoState.commitAuthor
       if (identity !== null) {
         const signOffValue = `${identity.name} <${identity.email}>`
-        const existingTrailers = await parseTrailers(repository, commitMessage)
+        const existingTrailers = await parseTrailers(
+          repository,
+          commitMessage,
+          { noDivider: true }
+        )
         const hasSignOff = existingTrailers.some(
           t =>
             t.token.toLowerCase() === 'signed-off-by' &&

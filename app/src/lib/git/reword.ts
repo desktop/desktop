@@ -152,7 +152,9 @@ export async function extractEditableCommitMessage(
     return { summary, description: body, coAuthors: [] }
   }
 
-  const parsedTrailers = await parseTrailers(repository, rawMessage)
+  const parsedTrailers = await parseTrailers(repository, rawMessage, {
+    noDivider: true,
+  })
   const validCoAuthorValues = new Set<string>()
   const coAuthors: KnownAuthor[] = []
   const seenAuthors = new Set<string>()
@@ -183,17 +185,26 @@ export async function extractEditableCommitMessage(
   }
 
   // Only remove valid Co-authored-by trailer spans (including RFC822 folded
-  // continuation lines) within the trailing trailer block so prose and
-  // malformed lines remain intact.
+  // continuation lines and optional horizontal whitespace before the separator)
+  // within the trailing trailer paragraph so prose and malformed lines stay intact.
   const separators = await getTrailerSeparatorCharacters(repository)
   const lines = body.split('\n')
-  const trailerBlockStart = lines.lastIndexOf('') + 1
-  const coAuthorLineRe = /^co-authored-by(.)\s*(.*)$/i
+  const isBlankLine = (line: string) => /^[ \t]*$/.test(line)
+  let lastNonBlank = lines.length - 1
+  while (lastNonBlank >= 0 && isBlankLine(lines[lastNonBlank])) {
+    lastNonBlank--
+  }
+  let trailerBlockStart = lastNonBlank
+  while (trailerBlockStart > 0 && !isBlankLine(lines[trailerBlockStart - 1])) {
+    trailerBlockStart--
+  }
+
+  const coAuthorLineRe = /^co-authored-by[ \t]*(.)[ \t]*(.*)$/i
   const keptTrailing: string[] = []
   let i = trailerBlockStart
-  while (i < lines.length) {
+  while (i <= lastNonBlank) {
     let spanEnd = i + 1
-    while (spanEnd < lines.length && /^[ \t]+\S/.test(lines[spanEnd])) {
+    while (spanEnd <= lastNonBlank && /^[ \t]+\S/.test(lines[spanEnd])) {
       spanEnd++
     }
     const unfolded = [
@@ -221,7 +232,7 @@ export async function extractEditableCommitMessage(
   // without altering leading indentation on the first line of the body.
   while (
     combinedLines.length > 0 &&
-    combinedLines[combinedLines.length - 1] === ''
+    isBlankLine(combinedLines[combinedLines.length - 1])
   ) {
     combinedLines.pop()
   }
