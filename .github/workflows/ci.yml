@@ -243,6 +243,8 @@ jobs:
           npm_config_arch: ${{ matrix.arch }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_CODE_SIGNING_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CODE_SIGNING_CLIENT_ID }}
+          DESKTOP_SKIP_MSI:
+            ${{ !inputs.upload-artifacts && matrix.arch == 'x64' && '1' || '' }}
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         if: ${{ inputs.upload-artifacts }}
