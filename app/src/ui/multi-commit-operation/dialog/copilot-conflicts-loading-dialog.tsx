@@ -3,7 +3,6 @@ import { Dialog, DialogContent, DialogFooter } from '../../dialog'
 import { DialogHeader } from '../../dialog/header'
 import { Dispatcher } from '../../dispatcher'
 import { Repository } from '../../../models/repository'
-import { MultiCommitOperationStepKind } from '../../../models/multi-commit-operation'
 import { MultiCommitOperationConflictState } from '../../../lib/app-state'
 import { IConflictResolutionProgress } from '../../../lib/copilot-conflict-resolution'
 import { Button } from '../../lib/button'
@@ -388,15 +387,7 @@ export class CopilotConflictsLoadingDialog extends React.Component<
     // Actually tear down the in-flight Copilot turn so it stops consuming work
     // in the background, then return the user to the manual conflicts list.
     dispatcher.abortCopilotConflictResolution(repository)
-
-    dispatcher.setMultiCommitOperationStepWithCopilotResolution(
-      repository,
-      {
-        kind: MultiCommitOperationStepKind.ShowConflicts,
-        conflictState,
-      },
-      false
-    )
+    dispatcher.switchToManualConflictResolution(repository, conflictState)
   }
 
   public render() {
