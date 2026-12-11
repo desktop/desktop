@@ -475,6 +475,50 @@ export class AppWindow {
   }
 
   public async checkForUpdates(url: string) {
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_UPDATES_URL
+    ) {
+      // Unsigned E2E builds cannot run Squirrel/ShipIt update verification on
+      // macOS or Windows. Probe the local mock update feed directly and emit
+      // the corresponding auto-updater IPC events.
+      try {
+        ipcWebContents.send(
+          this.window.webContents,
+          'auto-updater-checking-for-update'
+        )
+        const resp = await fetch(url)
+        if (resp.status === 204) {
+          ipcWebContents.send(
+            this.window.webContents,
+            'auto-updater-update-not-available'
+          )
+        } else if (resp.ok) {
+          ipcWebContents.send(
+            this.window.webContents,
+            'auto-updater-update-available'
+          )
+          await new Promise(r => setTimeout(r, 2500))
+          ipcWebContents.send(
+            this.window.webContents,
+            'auto-updater-update-downloaded'
+          )
+        } else {
+          const err = new Error(`Update server returned ${resp.status}`)
+          ipcWebContents.send(
+            this.window.webContents,
+            'auto-updater-error',
+            err
+          )
+          return err
+        }
+      } catch (e) {
+        return e
+      }
+      return undefined
+    }
+
     try {
       autoUpdater.setFeedURL({ url: await trySetUpdaterGuid(url) })
       autoUpdater.checkForUpdates()

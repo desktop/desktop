@@ -48,6 +48,7 @@ import {
   sendCopilotPlanningRequest,
 } from '../copilot-operation'
 import {
+  CopilotAssistedCommitError,
   CopilotAssistedCommitResponse,
   getAssistedCommitClientEnvironment,
   ICopilotAssistedCommitPlanningOptions,
@@ -837,6 +838,9 @@ export class CopilotStore extends BaseStore {
         GITHUB_COPILOT_INTEGRATION_ID: `copilot-desktop${
           __DEV_SECRETS__ ? '-dev' : ''
         }`,
+        ...(__E2E__ && process.env.DESKTOP_E2E === '1'
+          ? { COPILOT_DISABLE_KEYTAR: '1' }
+          : {}),
       },
       workingDirectory: repositoryPath,
       logLevel: options.logLevel,
@@ -948,6 +952,51 @@ export class CopilotStore extends BaseStore {
     repositoryPath: string,
     options: ICopilotAssistedCommitPlanningOptions = {}
   ): Promise<CopilotAssistedCommitResponse> {
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_COPILOT_MOCK_URL
+    ) {
+      if (options.signal?.aborted) {
+        throw new CopilotAssistedCommitError(
+          'cancelled',
+          'Assisted commit planning cancelled'
+        )
+      }
+      options.onPlanningStarted?.()
+      const mockUrl = `${process.env.DESKTOP_E2E_COPILOT_MOCK_URL.replace(
+        /\/+$/,
+        ''
+      )}/e2e/copilot/assisted-commit`
+      try {
+        const resp = await fetch(mockUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            analysis,
+            repositoryPath,
+            mode: options.mode ?? 'plan',
+            commitMessageRules: options.commitMessageRules ?? [],
+            accountLogin: account.login,
+          }),
+          signal: options.signal,
+        })
+        if (!resp.ok) {
+          const text = await resp.text().catch(() => resp.statusText)
+          throw new Error(`E2E Copilot mock returned ${resp.status}: ${text}`)
+        }
+        return (await resp.json()) as CopilotAssistedCommitResponse
+      } catch (err) {
+        if (options.signal?.aborted) {
+          throw new CopilotAssistedCommitError(
+            'cancelled',
+            'Assisted commit planning cancelled'
+          )
+        }
+        throw err
+      }
+    }
+
     return runAssistedCommitPlanningRequest(analysis, repositoryPath, options, {
       createClient: () =>
         this.createAssistedCommitClient(account, repositoryPath),
@@ -1009,6 +1058,40 @@ export class CopilotStore extends BaseStore {
     }
 
     throwIfCancelled()
+
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_COPILOT_MOCK_URL
+    ) {
+      const mockUrl = `${process.env.DESKTOP_E2E_COPILOT_MOCK_URL.replace(
+        /\/+$/,
+        ''
+      )}/e2e/copilot/commit-message`
+      try {
+        const resp = await fetch(mockUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            diff,
+            repositoryPath,
+            accountLogin: account.login,
+          }),
+          signal,
+        })
+        if (!resp.ok) {
+          const text = await resp.text().catch(() => resp.statusText)
+          throw new Error(`E2E Copilot mock returned ${resp.status}: ${text}`)
+        }
+        return (await resp.json()) as ICopilotCommitMessage
+      } catch (err) {
+        if (signal?.aborted) {
+          throw new CommitMessageGenerationCancelledError()
+        }
+        throw err
+      }
+    }
+
     const credentials = this.createCredentialContext(account)
 
     let modelId: string
@@ -1675,6 +1758,14 @@ export class CopilotStore extends BaseStore {
   }
 
   private async fetchModels(account: Account): Promise<ReadonlyArray<Model>> {
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_COPILOT_MOCK_URL
+    ) {
+      return []
+    }
+
     const client = await this.createClient(account)
 
     try {
@@ -1695,6 +1786,14 @@ export class CopilotStore extends BaseStore {
   private async fetchQuotaSnapshots(
     account: Account
   ): Promise<CopilotQuotaSnapshots> {
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_COPILOT_MOCK_URL
+    ) {
+      return new Map()
+    }
+
     const credentials = this.createCredentialContext(account)
     const client = await this.createClient(account, undefined, credentials)
 
