@@ -720,6 +720,40 @@ describe('OAuth sign-in integration', { timeout: 10_000 }, () => {
     assert.strictEqual(harness.fetchMock.mock.callCount(), 1)
   })
 
+  for (const { errorCode, expectedMessage } of [
+    {
+      errorCode: 'unverified_user_email',
+      expectedMessage:
+        'Your GitHub account must have a verified primary email address. Please verify your primary email address in your GitHub settings and try again.',
+    },
+    {
+      errorCode: 'bad_verification_code',
+      expectedMessage:
+        'The sign-in authorization code is invalid or has expired. Please try signing in again.',
+    },
+  ]) {
+    it(`surfaces actionable sign-in error for ${errorCode} without leaking server description`, async t => {
+      const harness = await createAuthentication(t, {
+        exchange: async () =>
+          Response.json({
+            error: errorCode,
+            error_description: 'secret-server-description',
+          }),
+      })
+      await harness.signInStore.resolveOAuthRequest(harness.action)
+      await setImmediate()
+      const state = harness.signInStore.getState()
+      assert.ok(state?.kind === SignInStep.Authentication)
+      assert.strictEqual(state.error?.message, expectedMessage)
+      assert.ok(!state.error?.message.includes('secret-server-description'))
+      assert.strictEqual(state.loading, false)
+      assert.deepStrictEqual(harness.authenticated, [])
+      assert.deepStrictEqual(harness.results, [])
+      assert.deepStrictEqual(await harness.accountsStore.getAll(), [])
+      assert.deepStrictEqual(harness.revoked, [])
+    })
+  }
+
   it('does not revoke installed credentials when publication cancels the sign-in flow', async t => {
     const harness = await createAuthentication(t)
     const subscription = harness.accountsStore.onDidUpdate(accounts => {
