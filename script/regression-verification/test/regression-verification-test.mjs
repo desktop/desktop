@@ -13,6 +13,8 @@ import {
 } from '../baseline.mjs'
 import {
   extractJsonFromOutput,
+  filterRuntimeFiles,
+  isRuntimeAffectingFile,
   parseMaxScenarios,
   validateTestPlan,
 } from '../plan.mjs'
@@ -171,6 +173,43 @@ describe('regression-verification planner', () => {
     assert.throws(() => parseMaxScenarios('-3'), /positive integer/i)
     assert.throws(() => parseMaxScenarios('2.5'), /positive integer/i)
     assert.throws(() => parseMaxScenarios('abc'), /positive integer/i)
+  })
+
+  it('filters changed files to runtime-affecting paths only', () => {
+    const input = [
+      'app/src/ui/app.tsx',
+      'app/styles/_variables.scss',
+      'app/static/common/logo.png',
+      'app/package.json',
+      'app/.npmrc',
+      'app/webpack.common.ts',
+      'package.json',
+      'vendor/desktop-trampoline/src/main.rs',
+      'gemoji/index.json',
+      'app/test/unit/app-test.ts',
+      'app/src/ui/README.md',
+      'docs/technical/overview.md',
+      '.github/workflows/regression-verification.yml',
+      'script/regression-verification/plan.mjs',
+      'eslint-rules/no-foo.js',
+      'package-lock.json',
+      'app/package-lock.json',
+      'changelog.json',
+    ]
+
+    assert.deepStrictEqual(filterRuntimeFiles(input), [
+      'app/src/ui/app.tsx',
+      'app/styles/_variables.scss',
+      'app/static/common/logo.png',
+      'app/package.json',
+      'app/.npmrc',
+      'app/webpack.common.ts',
+      'package.json',
+      'vendor/desktop-trampoline/src/main.rs',
+      'gemoji/index.json',
+    ])
+    assert.strictEqual(isRuntimeAffectingFile('app\\src\\lib\\git.ts'), true)
+    assert.strictEqual(isRuntimeAffectingFile('app\\test\\unit\\git.ts'), false)
   })
 })
 

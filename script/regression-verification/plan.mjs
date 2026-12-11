@@ -6,6 +6,74 @@ import { fileURLToPath } from 'url'
 
 const VALID_PLATFORMS = new Set(['macos', 'windows'])
 
+const RUNTIME_EXACT_FILES = new Set([
+  'app/app-info.ts',
+  'app/git-info.ts',
+  'app/package-info.ts',
+  'app/package.json',
+  'app/.npmrc',
+  'app/.prebuild-installrc',
+  'package.json',
+  'tsconfig.json',
+])
+
+const RUNTIME_DIR_PREFIXES = [
+  'app/src/',
+  'app/styles/',
+  'app/static/',
+  'gemoji/',
+  'vendor/',
+]
+
+const RUNTIME_GIT_PATHSPECS = [
+  'app/src',
+  'app/styles',
+  'app/static',
+  'app/app-info.ts',
+  'app/git-info.ts',
+  'app/package-info.ts',
+  'app/webpack.common.ts',
+  'app/webpack.development.ts',
+  'app/webpack.production.ts',
+  'app/package.json',
+  'app/.npmrc',
+  'app/.prebuild-installrc',
+  'package.json',
+  'tsconfig.json',
+  'gemoji',
+  'vendor',
+  ':(exclude)**/*.md',
+]
+
+/**
+ * Determine whether a repository-relative file path can affect GitHub Desktop's
+ * runtime behavior. Excludes unit tests, docs, CI workflows, scripts, lint
+ * configs, and lockfiles so planner context stays focused on app behavior.
+ */
+export function isRuntimeAffectingFile(filePath) {
+  if (typeof filePath !== 'string') {
+    return false
+  }
+  const normalized = filePath.replace(/\\/g, '/').trim()
+  if (!normalized || /\.md$/i.test(normalized)) {
+    return false
+  }
+  if (RUNTIME_EXACT_FILES.has(normalized)) {
+    return true
+  }
+  if (/^app\/webpack\.[^/]+\.ts$/.test(normalized)) {
+    return true
+  }
+  return RUNTIME_DIR_PREFIXES.some(prefix => normalized.startsWith(prefix))
+}
+
+/**
+ * Filter a list of changed file paths to only those affecting app runtime.
+ */
+export function filterRuntimeFiles(files) {
+  return files.filter(isRuntimeAffectingFile)
+}
+
 /**
  * Extract the first valid JSON object from raw model output (handles optional
  * markdown code fences or leading/trailing prose).
@@ -159,6 +227,7 @@ export function buildPlannerPrompt({
   commitsSummary,
   diffStat,
   changedFiles,
+  excludedFileCount = 0,
   skillOverview,
   featureDocs,
   maxScenarios,
@@ -170,28 +239,30 @@ export function buildPlannerPrompt({
     ``,
     `## Goal`,
     `Create an exhaustive regression test plan that covers every potential user-facing code path affected by these changes, executable on both macOS and Windows using the \`verify-desktop\` skill.`,
-    `Inspect the actual git diff (\`git diff ${baseSha}..${headSha}\`) and affected source files before finalizing the plan. Trace every modified function, conditional branch, feature flag/entitlement gate, UI state transition, error/fallback path, persisted setting, and caller/interaction impacted by the changes. Plan dedicated scenarios for each distinct code path (happy paths, edge cases, boundary conditions, negative/disabled states, and platform-specific branches) rather than sampling only a few highlights.`,
+    `Inspect the git diff ONLY for the runtime files listed below (e.g. \`git diff ${baseSha}..${headSha} -- <path>\`) and affected source files before finalizing the plan. Do NOT waste context reading unit tests (\`app/test/\`), docs, CI workflows, scripts, or lockfiles. Trace every modified function, conditional branch, feature flag/entitlement gate, UI state transition, error/fallback path, persisted setting, and caller/interaction impacted by the changes. Plan dedicated scenarios for each distinct code path (happy paths, edge cases, boundary conditions, negative/disabled states, and platform-specific branches) rather than sampling only a few highlights.`,
     ``,
     `## Constraints`,
     maxScenarios > 0
       ? `- Return at most ${maxScenarios} scenarios, prioritized by regression risk and code-path coverage.`
       : `- Do NOT artificially cap the number of scenarios; include as many distinct scenarios as needed to exhaustively cover every affected user-facing code path (avoiding redundant duplicates that exercise the exact same path).`,
-    `- Skip changes that have no user-facing runtime impact (docs-only, CI workflow tweaks, unit-test-only changes, comments, lint config). If nothing warrants E2E verification, return \`"scenarios": []\` with a clear \`"skippedReason"\`.`,
+    `- Skip changes that have no user-facing runtime impact (internal refactors with no observable behavior change, comments, dead code). If nothing warrants E2E verification, return \`"scenarios": []\` with a clear \`"skippedReason"\`.`,
     `- Every scenario must be executable headlessly via \`.github/skills/verify-desktop/scripts/control-desktop.mjs\` (the target commit will be merged with \`verify-desktop-skill-backup\`, so all E2E hooks like \`--seed-account\`, \`--mock-api\`, \`--mock-copilot\`, \`--preview-features\`, \`oauth-callback\`, \`git-delay\`, \`no-editors\`, and \`trigger-notification\` are available).`,
     `- Only include scenarios whose expected behavior is clear and deterministic (avoid live external network dependencies).`,
     `- Specify \`platforms\` as \`["macos", "windows"]\` unless a change is strictly OS-specific (e.g. macOS menu bar or Windows-only shell/path handling).`,
     ``,
-    `## Commits (${baseSha.slice(0, 10)}..${headSha.slice(0, 10)})`,
+    `## Commits touching runtime files (${baseSha.slice(0, 10)}..${headSha.slice(0, 10)})`,
     '```',
     commitsSummary || '(no non-merge commits)',
     '```',
     ``,
-    `## Diff stat`,
+    `## Runtime diff stat`,
     '```',
     diffStat || '(empty)',
     '```',
     ``,
-    `## Changed files`,
+    excludedFileCount > 0
+      ? `## Changed runtime files (${excludedFileCount} non-runtime file(s) excluded)`
+      : `## Changed runtime files`,
     '```',
     changedFiles.slice(0, 200).join('\n') || '(none)',
     '```',
@@ -301,14 +372,62 @@ function main() {
     throw new Error('--base-sha and --head-sha are required')
   }
 
-  const commitsSummary =
-    git(['log', '--no-merges', '--format=%h %s', `${baseSha}..${headSha}`]) ||
-    git(['log', '--format=%h %s', `${baseSha}..${headSha}`])
-
-  const diffStat = git(['diff', '--stat', `${baseSha}..${headSha}`])
-  const changedFiles = git(['diff', '--name-only', `${baseSha}..${headSha}`])
+  const allChangedFiles = git([
+    'diff',
+    '--name-only',
+    `${baseSha}..${headSha}`,
+  ])
     .split('\n')
     .filter(Boolean)
+
+  const changedFiles = filterRuntimeFiles(allChangedFiles)
+  const excludedFileCount = allChangedFiles.length - changedFiles.length
+
+  if (changedFiles.length === 0) {
+    const finalPlan = {
+      baseSha,
+      headSha,
+      generatedAt: new Date().toISOString(),
+      summary: `No app-runtime files changed between ${baseSha.slice(0, 10)} and ${headSha.slice(0, 10)} (${excludedFileCount} non-runtime file(s) excluded).`,
+      skippedReason:
+        'Only non-runtime files changed (tests, docs, CI workflows, scripts, or lockfiles).',
+      scenarios: [],
+    }
+
+    writeFileSync(outputPath, `${JSON.stringify(finalPlan, null, 2)}\n`)
+
+    const githubOutput = opts['github-output'] || process.env.GITHUB_OUTPUT
+    if (githubOutput) {
+      writeFileSync(githubOutput, `scenario_count=0\n`, { flag: 'a' })
+    }
+
+    console.log(
+      `Skipped planner invocation: 0 runtime files changed (${excludedFileCount} non-runtime file(s) excluded).`
+    )
+    return
+  }
+
+  const diffScope =
+    changedFiles.length <= 200 ? changedFiles : RUNTIME_GIT_PATHSPECS
+
+  const commitsSummary =
+    git([
+      'log',
+      '--no-merges',
+      '--format=%h %s',
+      `${baseSha}..${headSha}`,
+      '--',
+      ...diffScope,
+    ]) ||
+    git(['log', '--format=%h %s', `${baseSha}..${headSha}`, '--', ...diffScope])
+
+  const diffStat = git([
+    'diff',
+    '--stat',
+    `${baseSha}..${headSha}`,
+    '--',
+    ...diffScope,
+  ])
 
   const { skillOverview, featureDocs } = readSkillDocsFromRef(skillRef)
 
@@ -318,6 +437,7 @@ function main() {
     commitsSummary,
     diffStat,
     changedFiles,
+    excludedFileCount,
     skillOverview,
     featureDocs,
     maxScenarios,
