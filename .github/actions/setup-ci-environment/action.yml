@@ -41,11 +41,6 @@ runs:
       uses: actions/setup-node@v6
       with:
         node-version: ${{ inputs.node-version }}
-        cache: npm
-        cache-dependency-path: |
-          package-lock.json
-          app/package-lock.json
-          vendor/*/package-lock.json
 
     - name: Cache node_modules
       id: node-modules-cache
@@ -59,6 +54,18 @@ runs:
           inputs.node-version }}-${{ hashFiles('package-lock.json',
           'app/package-lock.json', 'app/.npmrc', '.npmrc', 'vendor/**',
           'script/post-install.ts', 'script/npm.ts') }}
+
+    - name: Cache npm tarballs
+      if: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.os == 'Windows' && 'C:\npm\cache' || '~/.npm' }}
+        key:
+          desktop-npm-cache-v1-${{ runner.os }}-${{ inputs.arch }}-${{
+          hashFiles('package-lock.json', 'app/package-lock.json',
+          'vendor/*/package-lock.json') }}
+        restore-keys: |
+          desktop-npm-cache-v1-${{ runner.os }}-${{ inputs.arch }}-
 
     - name: Install and build dependencies
       if: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' }}

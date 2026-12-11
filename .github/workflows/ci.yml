@@ -71,11 +71,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            app/package-lock.json
-            vendor/*/package-lock.json
       - name: Cache node_modules
         id: lint-node-modules-cache
         uses: actions/cache@v6
@@ -88,6 +83,17 @@ jobs:
             }}-${{ hashFiles('package-lock.json', 'app/package-lock.json',
             'app/.npmrc', '.npmrc', 'vendor/**', 'script/post-install.ts',
             'script/npm.ts') }}
+      - name: Cache npm tarballs
+        if: steps.lint-node-modules-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key:
+            desktop-npm-cache-v1-${{ runner.os }}-${{
+            hashFiles('package-lock.json', 'app/package-lock.json',
+            'vendor/*/package-lock.json') }}
+          restore-keys: |
+            desktop-npm-cache-v1-${{ runner.os }}-
       - name: Install dependencies
         if: steps.lint-node-modules-cache.outputs.cache-hit != 'true'
         run: npm ci
@@ -252,8 +258,8 @@ jobs:
           if-no-files-found: error
   unit-tests:
     name:
-      Unit Tests ${{ matrix.friendlyName }} ${{ matrix.arch }} (${{ matrix.shard
-      }})
+      Unit Tests ${{ matrix.friendlyName }} ${{ matrix.arch }}${{ matrix.shard
+      && format(' ({0})', matrix.shard) || '' }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -264,27 +270,39 @@ jobs:
           - os: macos-15-xlarge
             friendlyName: macOS
             arch: arm64
-            shard: '1/2'
-          - os: macos-15-xlarge
-            friendlyName: macOS
-            arch: arm64
-            shard: '2/2'
+            shard: ''
           - os: windows-x64-large
             friendlyName: Windows
             arch: x64
-            shard: '1/4'
+            shard: '1/8'
           - os: windows-x64-large
             friendlyName: Windows
             arch: x64
-            shard: '2/4'
+            shard: '2/8'
           - os: windows-x64-large
             friendlyName: Windows
             arch: x64
-            shard: '3/4'
+            shard: '3/8'
           - os: windows-x64-large
             friendlyName: Windows
             arch: x64
-            shard: '4/4'
+            shard: '4/8'
+          - os: windows-x64-large
+            friendlyName: Windows
+            arch: x64
+            shard: '5/8'
+          - os: windows-x64-large
+            friendlyName: Windows
+            arch: x64
+            shard: '6/8'
+          - os: windows-x64-large
+            friendlyName: Windows
+            arch: x64
+            shard: '7/8'
+          - os: windows-x64-large
+            friendlyName: Windows
+            arch: x64
+            shard: '8/8'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -301,7 +319,9 @@ jobs:
         env:
           npm_config_arch: ${{ matrix.arch }}
       - name: Run unit tests
-        run: npm run test:unit -- --test-shard=${{ matrix.shard }}
+        run:
+          ${{ matrix.shard != '' && format('npm run test:unit --
+          --test-shard={0}', matrix.shard) || 'npm run test:unit' }}
   e2e-smoke:
     name: E2E Smoke ${{ matrix.friendlyName }} ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
