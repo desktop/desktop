@@ -16,28 +16,104 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-python@v6
-      with:
-        python-version: '3.11'
+    - name: Exclude CI directories from Windows Defender
+      if: ${{ runner.os == 'Windows' }}
+      shell: pwsh
+      run: |
+        $paths = @(
+          $env:GITHUB_WORKSPACE,
+          $env:RUNNER_TEMP,
+          $env:TEMP,
+          'C:\npm\cache',
+          (Join-Path $env:LOCALAPPDATA 'npm-cache')
+        ) | Where-Object { $_ } | Select-Object -Unique
+        try {
+          Add-MpPreference -ExclusionPath $paths -ErrorAction Stop
+        } catch {
+          Write-Warning "Could not add Windows Defender exclusions: $_"
+        }
 
     - name: Use Node.js ${{ inputs.node-version }}
       uses: actions/setup-node@v6
       with:
         node-version: ${{ inputs.node-version }}
-        cache: npm
-        cache-dependency-path: |
-          package-lock.json
-          app/package-lock.json
-          vendor/*/package-lock.json
 
-    - name: Install ffmpeg
-      if: ${{ runner.os == 'Windows' && inputs.install-ffmpeg == 'true' }}
+    - name: Compute dependency cache keys
+      id: cache-keys
       shell: bash
-      run: choco install ffmpeg --yes --no-progress
+      run: |
+        node -e "
+          const fs = require('fs');
+          const crypto = require('crypto');
+          const hashLock = p => {
+            const d = JSON.parse(fs.readFileSync(p, 'utf8'));
+            delete d.version;
+            if (d.packages && d.packages['']) delete d.packages[''].version;
+            return crypto.createHash('sha256').update(JSON.stringify(d)).digest('hex');
+          };
+          const h = crypto.createHash('sha256')
+            .update(hashLock('package-lock.json'))
+            .update(hashLock('app/package-lock.json'))
+            .digest('hex');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'lockfiles-hash=' + h + '\n');
+        "
+
+    - name: Cache node_modules
+      id: node-modules-cache
+      uses: actions/cache@v6
+      with:
+        path: |
+          node_modules
+          app/node_modules
+        key:
+          desktop-node-modules-v2-${{ runner.os }}-${{ inputs.arch }}-${{
+          inputs.node-version }}-${{ steps.cache-keys.outputs.lockfiles-hash
+          }}-${{ hashFiles('app/.npmrc', '.npmrc', 'vendor/**',
+          'script/post-install.ts', 'script/npm.ts') }}
+
+    - uses: actions/setup-python@v6
+      if: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' }}
+      with:
+        python-version: '3.11'
+
+    - name: Cache npm tarballs
+      if: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' }}
+      uses: actions/cache@v6
+      with:
+        path: ${{ runner.os == 'Windows' && 'C:\npm\cache' || '~/.npm' }}
+        key:
+          desktop-npm-cache-v2-${{ runner.os }}-${{ inputs.arch }}-${{
+          steps.cache-keys.outputs.lockfiles-hash }}-${{
+          hashFiles('vendor/*/package-lock.json') }}
+        restore-keys: |
+          desktop-npm-cache-v2-${{ runner.os }}-${{ inputs.arch }}-
 
     - name: Install and build dependencies
+      if: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' }}
       shell: bash
       run: npm ci
       env:
         npm_config_arch: ${{ inputs.arch }}
         TARGET_ARCH: ${{ inputs.arch }}
+        DESKTOP_SKIP_SUBMODULE_UPDATE: '1'
+        DESKTOP_SKIP_PLAYWRIGHT_INSTALL: '1'
+
+    - name: Cache Playwright ffmpeg
+      if: ${{ inputs.install-ffmpeg == 'true' }}
+      id: playwright-ffmpeg-cache
+      uses: actions/cache@v6
+      with:
+        path:
+          ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' ||
+          '~/Library/Caches/ms-playwright' }}
+        key:
+          desktop-playwright-ffmpeg-v1-${{ runner.os }}-${{
+          hashFiles('package-lock.json') }}
+
+    - name: Install Playwright ffmpeg
+      if:
+        ${{ inputs.install-ffmpeg == 'true' &&
+        steps.playwright-ffmpeg-cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      run: |
+        node -e "const p=require('path'); const cp=require('child_process'); const cli=p.join(p.dirname(require.resolve('playwright/package.json')), 'cli.js'); const r=cp.spawnSync(process.execPath, [cli, 'install', 'ffmpeg'], { stdio: 'inherit' }); process.exit(r.status ?? 1)"

@@ -2,39 +2,46 @@ import { spawn } from 'child_process'
 import { join, resolve } from 'path'
 import { readdir, readFile, stat } from 'fs/promises'
 import { parseEnv } from 'util'
+import { extractShardArg, selectShardFiles } from './test-shard.mjs'
 
 function reporter(r) {
   return ['--test-reporter', r, '--test-reporter-destination', 'stdout']
 }
 
 async function findTestFilesIn(paths) {
-  const files = []
+  const entries = []
   for (const path of paths) {
     const entry = await stat(path)
     if (entry.isFile()) {
-      files.push(path)
+      entries.push({ path, size: entry.size })
       continue
     }
 
-    for (const file of await readdir(path, { recursive: true }).then(x =>
+    const found = await readdir(path, { recursive: true }).then(x =>
       x
         .filter(f => /-test\.(ts|tsx|js|jsx|mts|mjs)$/.test(f))
         .map(f => join(path, f))
-    )) {
-      files.push(file)
+        .sort()
+    )
+    for (const file of found) {
+      const fileStat = await stat(file)
+      entries.push({ path: file, size: fileStat.size })
     }
   }
-  return files
+  return entries
 }
 
-const fileArgs = process.argv.slice(2).filter(a => !a.startsWith('--'))
-const switchArgs = process.argv.slice(2).filter(a => a.startsWith('--'))
+const rawArgs = process.argv.slice(2)
+const { shard, remaining } = extractShardArg(rawArgs)
+const fileArgs = remaining.filter(a => !a.startsWith('--'))
+const switchArgs = remaining.filter(a => a.startsWith('--'))
 
 const projectRoot = join(import.meta.dirname, '..')
-const files =
+const entries =
   fileArgs.length > 0
     ? await findTestFilesIn(fileArgs)
     : await findTestFilesIn([join(projectRoot, 'app', 'test', 'unit')])
+const files = selectShardFiles(entries, shard)
 
 // I would _looooove_ to use the `--env-file` option, but it doesn't override
 // existing environment variables and we need to override some of them.

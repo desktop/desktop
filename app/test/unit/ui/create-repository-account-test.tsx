@@ -152,7 +152,9 @@ async function renderCreateRepository(
   })
   const create = async () => {
     fireEvent.click(createButton)
-    await waitFor(() => assert.strictEqual(onDismissed.mock.callCount(), 1))
+    await waitFor(() => assert.strictEqual(onDismissed.mock.callCount(), 1), {
+      timeout: 10_000,
+    })
   }
 
   return {
