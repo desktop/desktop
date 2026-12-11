@@ -159,8 +159,8 @@ export class WorktreeDropdown extends React.Component<
   }
 
   public render() {
-    const { isOpen, enableFocusTrap } = this.props
-    const currentState: DropdownState = isOpen ? 'open' : 'closed'
+    const { isOpen, enableFocusTrap, disabled } = this.props
+    const currentState: DropdownState = isOpen && !disabled ? 'open' : 'closed'
     const currentWorktree = this.getCurrentWorktree()
     const title = currentWorktree
       ? Path.basename(currentWorktree.path)
