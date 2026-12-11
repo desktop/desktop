@@ -1,0 +1,408 @@
+name: Regression Verification
+
+on:
+  schedule:
+    # Nightly at 06:00 UTC
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description:
+          'Optional baseline SHA override (skips previous-run artifact lookup
+          and will not advance the stored baseline)'
+        required: false
+        type: string
+      head_sha:
+        description: 'Optional head ref/SHA to test (defaults to development)'
+        required: false
+        type: string
+      skill_ref:
+        description: 'Branch/ref containing the verify-desktop skill and hooks'
+        required: false
+        default: 'verify-desktop-skill-backup'
+        type: string
+      max_scenarios:
+        description:
+          'Optional maximum number of E2E scenarios to plan per run (leave empty
+          for exhaustive coverage)'
+        required: false
+        default: ''
+        type: string
+      model:
+        description: 'Optional Copilot CLI model override (defaults to auto)'
+        required: false
+        default: 'auto'
+        type: string
+      auto_tier:
+        description:
+          'Copilot CLI Auto routing tier when model is auto (e.g. intelligence,
+          balance, efficiency)'
+        required: false
+        default: 'intelligence'
+        type: string
+      dry_run:
+        description:
+          'Run planner only; skip macOS/Windows verification and do not advance
+          baseline'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: regression-verification
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+  copilot-requests: write
+
+env:
+  NODE_VERSION: 24.22.2
+  SKILL_REF: ${{ inputs.skill_ref || 'verify-desktop-skill-backup' }}
+  MAX_SCENARIOS: ${{ inputs.max_scenarios || '' }}
+  COPILOT_MODEL: ${{ inputs.model || 'auto' }}
+  COPILOT_AUTO_TIER: ${{ inputs.auto_tier || 'intelligence' }}
+
+jobs:
+  plan:
+    name: Plan Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      action: ${{ steps.final-action.outputs.action }}
+      base_sha: ${{ steps.baseline.outputs.base_sha }}
+      head_sha: ${{ steps.head.outputs.sha }}
+      is_manual_override: ${{ steps.baseline.outputs.is_manual_override }}
+      scenario_count: ${{ steps.planner.outputs.scenario_count || '0' }}
+
+    steps:
+      - name: Checkout workflow scripts and git history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve HEAD SHA
+        id: head
+        shell: bash
+        run: |
+          git fetch --no-tags origin development
+          TARGET_REF="${{ inputs.head_sha || 'origin/development' }}"
+          echo "sha=$(git rev-parse "${TARGET_REF}^{commit}")" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Resolve previous baseline from last successful run
+        id: baseline
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node script/regression-verification/baseline.mjs resolve \
+            --repo "${{ github.repository }}" \
+            --workflow "regression-verification.yml" \
+            --head-sha "${{ steps.head.outputs.sha }}" \
+            --base-sha-override "${{ inputs.base_sha }}" \
+            --head-sha-override "${{ inputs.head_sha }}"
+
+      - name: Initialize baseline on first run
+        if: >-
+          steps.baseline.outputs.action == 'bootstrap' && inputs.dry_run != true
+          && steps.baseline.outputs.is_manual_override != 'true'
+        shell: bash
+        run: |
+          node script/regression-verification/baseline.mjs write \
+            --head-sha "${{ steps.head.outputs.sha }}" \
+            --initialized \
+            --output regression-baseline.json
+          {
+            echo "## Regression Verification — Baseline Initialized"
+            echo ""
+            echo "First run completed with no tests executed."
+            echo "- **Baseline SHA:** \`${{ steps.head.outputs.sha }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Refresh baseline on no-op run
+        if: >-
+          steps.baseline.outputs.action == 'noop' && inputs.dry_run != true &&
+          steps.baseline.outputs.is_manual_override != 'true'
+        shell: bash
+        run: |
+          node script/regression-verification/baseline.mjs write \
+            --head-sha "${{ steps.head.outputs.sha }}" \
+            --previous-sha "${{ steps.baseline.outputs.base_sha }}" \
+            --output regression-baseline.json
+          {
+            echo "## Regression Verification — No New Commits"
+            echo ""
+            echo "No changes on \`development\` since last verified baseline \`${{ steps.baseline.outputs.base_sha }}\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload baseline artifact (bootstrap / no-op)
+        if: >-
+          (steps.baseline.outputs.action == 'bootstrap' ||
+          steps.baseline.outputs.action == 'noop') && inputs.dry_run != true &&
+          steps.baseline.outputs.is_manual_override != 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: regression-baseline
+          path: regression-baseline.json
+          retention-days: 90
+
+      - name: Fetch verification skill branch
+        if: steps.baseline.outputs.action == 'verify'
+        shell: bash
+        run: |
+          git fetch --no-tags origin "+refs/heads/${SKILL_REF}:refs/remotes/origin/${SKILL_REF}"
+
+      - name: Install Copilot CLI
+        if: steps.baseline.outputs.action == 'verify'
+        shell: bash
+        run: npm install -g @github/copilot
+
+      - name: Generate regression test plan
+        id: planner
+        if: steps.baseline.outputs.action == 'verify'
+        shell: bash
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node script/regression-verification/plan.mjs \
+            --base-sha "${{ steps.baseline.outputs.base_sha }}" \
+            --head-sha "${{ steps.head.outputs.sha }}" \
+            --skill-ref "origin/${SKILL_REF}" \
+            --max-scenarios "${MAX_SCENARIOS}" \
+            --model "${COPILOT_MODEL}" \
+            --auto-tier "${COPILOT_AUTO_TIER}" \
+            --output test-plan.json
+
+      - name: Upload test plan artifact
+        if: steps.baseline.outputs.action == 'verify'
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-plan
+          path: test-plan.json
+          retention-days: 30
+
+      - name: Finalize plan action
+        id: final-action
+        shell: bash
+        run: |
+          ACTION="${{ steps.baseline.outputs.action }}"
+          COUNT="${{ steps.planner.outputs.scenario_count || '0' }}"
+          if [ "$ACTION" = "verify" ] && [ "$COUNT" = "0" ]; then
+            echo "action=no-scenarios" >> "$GITHUB_OUTPUT"
+          else
+            echo "action=${ACTION}" >> "$GITHUB_OUTPUT"
+          fi
+
+  verify:
+    name: Verify (${{ matrix.friendlyName }})
+    needs: plan
+    if: >-
+      needs.plan.outputs.action == 'verify' && inputs.dry_run != true
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-xlarge
+            platform: macos
+            friendlyName: macOS
+            arch: arm64
+          - os: windows-x64-large
+            platform: windows
+            friendlyName: Windows
+            arch: x64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Stage verification runner scripts
+        shell: bash
+        run: |
+          rm -rf "${RUNNER_TEMP}/regression-verification"
+          cp -R script/regression-verification "${RUNNER_TEMP}/regression-verification"
+
+      - name: Download test plan
+        uses: actions/download-artifact@v8
+        with:
+          name: test-plan
+          path: .regression-artifacts
+
+      - name: Checkout HEAD_SHA and apply verification skill delta
+        id: merge-skill
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin development
+          git fetch --no-tags origin "+refs/heads/${SKILL_REF}:refs/remotes/origin/${SKILL_REF}"
+          git checkout --detach --force "${{ needs.plan.outputs.head_sha }}"
+          if ! node "${RUNNER_TEMP}/regression-verification/run-verification.mjs" \
+            --apply-skill \
+            --repo-dir "." \
+            --skill-ref "origin/${SKILL_REF}" \
+            --base-branch-ref "origin/development"; then
+            mkdir -p .regression-artifacts
+            node -e '
+              const fs = require("fs");
+              fs.writeFileSync(
+                process.argv[1],
+                JSON.stringify({
+                  platform: process.argv[2],
+                  baseSha: process.argv[3],
+                  headSha: process.argv[4],
+                  completedAt: new Date().toISOString(),
+                  infraError: `Failed to apply skill delta from origin/${process.argv[5]} onto HEAD ${process.argv[4]}`,
+                  scenarios: [],
+                }, null, 2) + "\n"
+              );
+            ' ".regression-artifacts/results-${{ matrix.platform }}.json" \
+              "${{ matrix.platform }}" \
+              "${{ needs.plan.outputs.base_sha }}" \
+              "${{ needs.plan.outputs.head_sha }}" \
+              "${SKILL_REF}"
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          echo "merged=true" >> "$GITHUB_OUTPUT"
+
+      - name: Setup CI environment
+        uses: ./.github/actions/setup-ci-environment
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          arch: ${{ matrix.arch }}
+          install-ffmpeg: 'true'
+
+      - name: Install Copilot CLI
+        shell: bash
+        run: npm install -g @github/copilot
+
+      - name: Build unpackaged app for HEAD_SHA
+        shell: bash
+        run: |
+          # GitHub Actions ignores env: overrides for reserved GITHUB_* vars, so unset in shell
+          # to skip macOS code-signing keychain setup in script/build.ts for unpackaged E2E builds.
+          unset GITHUB_ACTIONS
+          npm run test:e2e:build:unpackaged
+
+      - name:
+          Run verification scenarios (with parallel BASE_SHA build for lazy A/B)
+        shell: bash
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ github.token }}
+          npm_config_arch: ${{ matrix.arch }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          node "${RUNNER_TEMP}/regression-verification/run-verification.mjs" \
+            --plan .regression-artifacts/test-plan.json \
+            --platform "${{ matrix.platform }}" \
+            --base-sha "${{ needs.plan.outputs.base_sha }}" \
+            --head-sha "${{ needs.plan.outputs.head_sha }}" \
+            --skill-ref "origin/${SKILL_REF}" \
+            --model "${COPILOT_MODEL}" \
+            --auto-tier "${COPILOT_AUTO_TIER}" \
+            --evidence-dir ".regression-artifacts/evidence/${{ matrix.platform }}" \
+            --output ".regression-artifacts/results-${{ matrix.platform }}.json"
+
+      - name: Upload platform verification results and evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: results-${{ matrix.platform }}
+          path: |
+            .regression-artifacts/results-${{ matrix.platform }}.json
+            .regression-artifacts/evidence/${{ matrix.platform }}
+          if-no-files-found: warn
+          retention-days: 30
+
+  report:
+    name: Report & Update Baseline
+    needs: [plan, verify]
+    if: >-
+      always() && needs.plan.result == 'success' && needs.plan.outputs.action !=
+      'bootstrap' && needs.plan.outputs.action != 'noop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout workflow scripts
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Download test plan
+        uses: actions/download-artifact@v8
+        with:
+          name: test-plan
+          path: .regression-artifacts
+        continue-on-error: true
+
+      - name: Download macOS results
+        uses: actions/download-artifact@v8
+        with:
+          name: results-macos
+          path: .regression-artifacts/macos
+        continue-on-error: true
+
+      - name: Download Windows results
+        uses: actions/download-artifact@v8
+        with:
+          name: results-windows
+          path: .regression-artifacts/windows
+        continue-on-error: true
+
+      - name: Aggregate regression report
+        id: report
+        shell: bash
+        run: |
+          node script/regression-verification/report.mjs \
+            --plan .regression-artifacts/test-plan.json \
+            --macos-results .regression-artifacts/macos/results-macos.json \
+            --windows-results .regression-artifacts/windows/results-windows.json \
+            --base-sha "${{ needs.plan.outputs.base_sha }}" \
+            --head-sha "${{ needs.plan.outputs.head_sha }}" \
+            --action "${{ needs.plan.outputs.action }}" \
+            --dry-run "${{ inputs.dry_run || false }}" \
+            --manual-override "${{ needs.plan.outputs.is_manual_override }}" \
+            --summary-output .regression-artifacts/regression-report.md \
+            --json-output .regression-artifacts/regression-report.json
+          cat .regression-artifacts/regression-report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload unified regression report
+        uses: actions/upload-artifact@v7
+        with:
+          name: regression-report
+          path: |
+            .regression-artifacts/regression-report.md
+            .regression-artifacts/regression-report.json
+          retention-days: 30
+
+      - name: Write updated baseline payload
+        if: steps.report.outputs.should_advance_baseline == 'true'
+        shell: bash
+        run: |
+          node script/regression-verification/baseline.mjs write \
+            --head-sha "${{ needs.plan.outputs.head_sha }}" \
+            --previous-sha "${{ needs.plan.outputs.base_sha }}" \
+            --output regression-baseline.json
+
+      - name: Upload updated baseline artifact
+        if: steps.report.outputs.should_advance_baseline == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: regression-baseline
+          path: regression-baseline.json
+          retention-days: 90
