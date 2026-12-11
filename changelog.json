@@ -1,5 +1,6 @@
 {
   "releases": {
+    "4.0.1-test1": ["[New] Automated test release"],
     "3.7.3-beta1": [
       "[Fixed] Copilot assisted commit mode now appears immediately after startup account refresh without requiring user interaction - #23286",
       "[Fixed] Copilot assisted commits no longer deadlock during recovery when external Git processes transiently lock `index.lock` or refresh index stat-cache metadata - #23280",
