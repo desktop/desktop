@@ -3312,7 +3312,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     } = state
 
     if (conflictState === null) {
-      this.clearConflictsFlowVisuals(state)
+      this.clearConflictsFlowVisuals(repository, state)
       return
     }
 
@@ -3424,7 +3424,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const { conflictState } = changesState
 
     if (conflictState === null || multiCommitOperationState === null) {
-      this.clearConflictsFlowVisuals(state)
+      this.clearConflictsFlowVisuals(repository, state)
       return
     }
 
@@ -3468,7 +3468,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     } = state
 
     if (conflictState === null) {
-      this.clearConflictsFlowVisuals(state)
+      this.clearConflictsFlowVisuals(repository, state)
       return
     }
 
@@ -3618,7 +3618,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /**
    * Cleanup any related UI related to conflicts if still in use.
    */
-  private clearConflictsFlowVisuals(state: IRepositoryState) {
+  private clearConflictsFlowVisuals(
+    repository: Repository,
+    state: IRepositoryState
+  ) {
     const { multiCommitOperationState } = state
     if (
       userIsStartingMultiCommitOperation(
@@ -3627,6 +3630,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
       )
     ) {
       return
+    }
+
+    if (
+      multiCommitOperationState !== null &&
+      isStaleMultiCommitOperationState(multiCommitOperationState.step.kind)
+    ) {
+      multiCommitOperationState.copilotResolutionAbortController?.abort()
+      this.repositoryStateCache.clearMultiCommitOperationState(repository)
     }
 
     this._closePopup(PopupType.MultiCommitOperation)
@@ -13137,6 +13148,26 @@ function getInitialAction(
     kind: HistoryTabMode.Compare,
     comparisonMode,
     branch: comparisonBranch,
+  }
+}
+
+function isStaleMultiCommitOperationState(
+  stepKind: MultiCommitOperationStepKind
+): boolean {
+  switch (stepKind) {
+    case MultiCommitOperationStepKind.ShowConflicts:
+    case MultiCommitOperationStepKind.HideConflicts:
+    case MultiCommitOperationStepKind.ConfirmAbort:
+    case MultiCommitOperationStepKind.ShowCopilotConflictsLoading:
+    case MultiCommitOperationStepKind.ShowCopilotConflicts:
+      return true
+    case MultiCommitOperationStepKind.ChooseBranch:
+    case MultiCommitOperationStepKind.WarnForcePush:
+    case MultiCommitOperationStepKind.ShowProgress:
+    case MultiCommitOperationStepKind.CreateBranch:
+      return false
+    default:
+      return assertNever(stepKind, `Unknown step kind: ${stepKind}`)
   }
 }
 
