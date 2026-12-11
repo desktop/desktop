@@ -1193,6 +1193,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
       })
     })
     this.accountsStore.onTokenInvalidated(account => {
+      if (
+        __E2E__ &&
+        process.env.DESKTOP_E2E === '1' &&
+        process.env.DESKTOP_E2E_SKIP_ACCOUNT_REFRESH === '1'
+      ) {
+        return
+      }
       this._showPopup({ type: PopupType.InvalidatedToken, account })
     })
 
@@ -2475,7 +2482,10 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     // The selected repository could have changed while we were refreshing.
-    if (this.selectedRepository !== repository) {
+    if (
+      !(this.selectedRepository instanceof Repository) ||
+      this.selectedRepository.id !== repository.id
+    ) {
       return null
     }
 
@@ -2559,8 +2569,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   private startPullRequestUpdater(repository: Repository) {
     // We don't want to run the pull request updater when the app is in
-    // the background.
-    if (this.appIsFocused && isRepositoryWithGitHubRepository(repository)) {
+    // the background (except in E2E runs where parallel headless windows
+    // cannot all hold OS focus simultaneously).
+    const isFocusedOrE2E =
+      this.appIsFocused || (__E2E__ && process.env.DESKTOP_E2E === '1')
+    if (isFocusedOrE2E && isRepositoryWithGitHubRepository(repository)) {
       const account = getAccountForRepository(this.accounts, repository)
       if (account !== null) {
         return this.pullRequestCoordinator.startPullRequestUpdater(
@@ -2700,25 +2713,26 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   /** Load the initial state for the app. */
   public async loadInitialState() {
-    const accounts = await this.accountsStore.getAll()
+    await this.accountsStore.getAll()
     await this.repositoriesStore.migrateAccountAssignments(
       await this.accountsStore.getPersistedIdentities()
     )
     const repositories = await this.repositoriesStore.getAll()
+    const latestAccounts = await this.accountsStore.getAll()
 
     log.info(
       `[AppStore] loading ${repositories.length} repositories from store`
     )
-    accounts.forEach(a => {
+    latestAccounts.forEach(a => {
       log.info(`[AppStore] found account: ${a.login} (${a.name})`)
     })
 
-    this.accounts = accounts
+    this.accounts = latestAccounts
     this.setRepositories(repositories)
     this.externalAuthorshipReady = true
     this.requestExternalAuthorshipUpdate()
     this.statsStore.setUsesShortLivedToken(
-      accounts.some(account => this.accountsStore.isRefreshable(account))
+      latestAccounts.some(account => this.accountsStore.isRefreshable(account))
     )
     this.alwaysShowWorktreeList = getBoolean(alwaysShowWorktreeListKey, false)
 
@@ -5644,7 +5658,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
     )
     const freshRepo = await this.setRefreshedGitHubRepository(
       repository,
-      ghRepo
+      ghRepo,
+      repository.login ?? account.login
     )
 
     await this.refreshBranchProtectionState(freshRepo)
@@ -5663,11 +5678,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
   /** Set refreshed GitHub metadata, keeping the repository's in-memory state. */
   private async setRefreshedGitHubRepository(
     repository: Repository,
-    gitHubRepository: GitHubRepository
+    gitHubRepository: GitHubRepository,
+    assignLogin?: string | null
   ) {
     const updated = await this.repositoriesStore.setGitHubRepository(
       repository,
-      gitHubRepository
+      gitHubRepository,
+      assignLogin
     )
     this.adoptRepository(updated)
     return updated
@@ -5728,13 +5745,36 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private adoptRepository(repository: Repository) {
     this.gitStoreCache.setRepository(repository)
 
+    const isSelected =
+      this.selectedRepository instanceof Repository &&
+      this.selectedRepository.id === repository.id
+
+    if (isSelected) {
+      this.selectedRepository = repository
+      this.notificationsStore.selectRepository(repository)
+    }
+
     const key = getRepositoryStateKey(repository)
     const association = getRepositoryAssociation(repository)
     const previous = this.repositoryAssociations.get(key)
     this.repositoryAssociations.set(key, association)
     this.assistedCommits.context.abortUnauthorized()
 
-    if (previous === undefined || previous === association) {
+    if (previous === undefined) {
+      if (
+        isSelected &&
+        isRepositoryWithGitHubRepository(repository) &&
+        repository.login !== null
+      ) {
+        this._refreshPullRequests(repository)
+        this.updateBranchProtectionsFromAPI(repository)
+        this._refreshIssues(repository)
+        this.emitUpdate()
+      }
+      return
+    }
+
+    if (previous === association) {
       return
     }
 
@@ -5751,6 +5791,17 @@ export class AppStore extends TypedBaseStore<IAppState> {
         isLoadingPullRequests: false,
       }))
       this.clearBranchProtectionState(repository)
+    }
+
+    if (
+      isSelected &&
+      isRepositoryWithGitHubRepository(repository) &&
+      repository.login !== null
+    ) {
+      this._refreshPullRequests(repository)
+      this.updateBranchProtectionsFromAPI(repository)
+      this._refreshIssues(repository)
+      this.emitUpdate()
     }
   }
 
@@ -9630,7 +9681,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
       }
     } else {
       this.repositoryIndicatorUpdater.pause()
-      this.stopPullRequestUpdater()
+      if (!(__E2E__ && process.env.DESKTOP_E2E === '1')) {
+        this.stopPullRequestUpdater()
+      }
     }
   }
 
@@ -10155,8 +10208,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
             )
           )
         }
-        let refreshedRepo = addedRepo
-        if (assignment != null) {
+        const latestAddedRepo =
+          (await this.repositoriesStore.getAll()).find(
+            r => r.id === addedRepo.id
+          ) ?? addedRepo
+        let refreshedRepo = latestAddedRepo
+        if (assignment != null && latestAddedRepo.login === null) {
           const gitHubRepository = isAccessibleRepository(assignment)
             ? await this.repositoriesStore.upsertGitHubRepository(
                 assignment.account.endpoint,
@@ -10167,11 +10224,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
                 assignment
               )
           refreshedRepo = await this.repositoriesStore.setGitHubRepository(
-            addedRepo,
+            latestAddedRepo,
             gitHubRepository,
             assignment.account.login
           )
-        } else if (remote !== null) {
+        } else if (remote !== null && latestAddedRepo.login === null) {
           const match = matchGitHubRepository(accounts, remote.url)
           if (match !== null) {
             const { account, owner, name } = match
@@ -10180,7 +10237,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
                 toAnonymousMatch(account.endpoint, owner, name)
               )
             refreshedRepo = await this.repositoriesStore.setGitHubRepository(
-              addedRepo,
+              latestAddedRepo,
               gitHubRepository
             )
           }
@@ -11164,6 +11221,16 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     await this.currentBranchPruner.testPrune()
+  }
+
+  /** This shouldn't be called directly. See 'Dispatcher'. */
+  public async _seedE2EAccount(account: Account) {
+    if (!__E2E__) {
+      return
+    }
+    await this.accountsStore.addAccount(account)
+    this.accounts = await this.accountsStore.getAll()
+    this.emitUpdate()
   }
 
   /** This shouldn't be called directly. See 'Dispatcher'. */
