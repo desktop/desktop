@@ -38,6 +38,26 @@ runs:
       with:
         node-version: ${{ inputs.node-version }}
 
+    - name: Compute dependency cache keys
+      id: cache-keys
+      shell: bash
+      run: |
+        node -e "
+          const fs = require('fs');
+          const crypto = require('crypto');
+          const hashLock = p => {
+            const d = JSON.parse(fs.readFileSync(p, 'utf8'));
+            delete d.version;
+            if (d.packages && d.packages['']) delete d.packages[''].version;
+            return crypto.createHash('sha256').update(JSON.stringify(d)).digest('hex');
+          };
+          const h = crypto.createHash('sha256')
+            .update(hashLock('package-lock.json'))
+            .update(hashLock('app/package-lock.json'))
+            .digest('hex');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'lockfiles-hash=' + h + '\n');
+        "
+
     - name: Cache node_modules
       id: node-modules-cache
       uses: actions/cache@v6
@@ -46,9 +66,9 @@ runs:
           node_modules
           app/node_modules
         key:
-          desktop-node-modules-v1-${{ runner.os }}-${{ inputs.arch }}-${{
-          inputs.node-version }}-${{ hashFiles('package-lock.json',
-          'app/package-lock.json', 'app/.npmrc', '.npmrc', 'vendor/**',
+          desktop-node-modules-v2-${{ runner.os }}-${{ inputs.arch }}-${{
+          inputs.node-version }}-${{ steps.cache-keys.outputs.lockfiles-hash
+          }}-${{ hashFiles('app/.npmrc', '.npmrc', 'vendor/**',
           'script/post-install.ts', 'script/npm.ts') }}
 
     - uses: actions/setup-python@v6
@@ -62,11 +82,11 @@ runs:
       with:
         path: ${{ runner.os == 'Windows' && 'C:\npm\cache' || '~/.npm' }}
         key:
-          desktop-npm-cache-v1-${{ runner.os }}-${{ inputs.arch }}-${{
-          hashFiles('package-lock.json', 'app/package-lock.json',
-          'vendor/*/package-lock.json') }}
+          desktop-npm-cache-v2-${{ runner.os }}-${{ inputs.arch }}-${{
+          steps.cache-keys.outputs.lockfiles-hash }}-${{
+          hashFiles('vendor/*/package-lock.json') }}
         restore-keys: |
-          desktop-npm-cache-v1-${{ runner.os }}-${{ inputs.arch }}-
+          desktop-npm-cache-v2-${{ runner.os }}-${{ inputs.arch }}-
 
     - name: Install and build dependencies
       if: ${{ steps.node-modules-cache.outputs.cache-hit != 'true' }}
