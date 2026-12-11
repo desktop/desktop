@@ -45,7 +45,7 @@ describe('git/reword', () => {
     await writeFile(Path.join(repository.path, 'first.txt'), 'unstaged edit\n')
     await writeFile(Path.join(repository.path, 'untracked.txt'), 'untracked\n')
 
-    const result = await reword(
+    const { result, resultingTipSha } = await reword(
       repository,
       first,
       null,
@@ -55,6 +55,7 @@ describe('git/reword', () => {
     assert.equal(result, RebaseResult.CompletedWithoutError)
     const updated = await getCommit(repository, 'HEAD')
     assert.ok(updated)
+    assert.equal(resultingTipSha, updated.sha)
     assert.notEqual(updated.sha, first.sha)
     assert.equal(updated.summary, 'Edited HEAD')
     assert.equal(updated.body, '#42 keep hash line\n')
@@ -94,7 +95,7 @@ describe('git/reword', () => {
     assert.equal(mergeCommit.isMergeCommit, true)
     const originalParents = [...mergeCommit.parentSHAs]
 
-    const result = await reword(
+    const { result, resultingTipSha } = await reword(
       repository,
       mergeCommit,
       mergeCommit.parentSHAs[0],
@@ -104,6 +105,7 @@ describe('git/reword', () => {
     assert.equal(result, RebaseResult.CompletedWithoutError)
     const updated = await getCommit(repository, 'HEAD')
     assert.ok(updated)
+    assert.equal(resultingTipSha, updated.sha)
     assert.equal(updated.summary, 'Updated merge message')
     assert.equal(updated.body, 'Detailed merge body\n')
     assert.deepEqual(updated.parentSHAs, originalParents)
@@ -119,7 +121,7 @@ describe('git/reword', () => {
     const emptyHead = await getCommit(repository, 'HEAD')
     assert.ok(emptyHead)
 
-    const result = await reword(
+    const { result, resultingTipSha } = await reword(
       repository,
       emptyHead,
       emptyHead.parentSHAs[0],
@@ -129,6 +131,7 @@ describe('git/reword', () => {
     assert.equal(result, RebaseResult.CompletedWithoutError)
     const updated = await getCommit(repository, 'HEAD')
     assert.ok(updated)
+    assert.equal(resultingTipSha, updated.sha)
     assert.equal(updated.summary, 'Empty updated')
   })
 
@@ -139,7 +142,7 @@ describe('git/reword', () => {
     const third = await addCommit(repository, 'third', 'Third')
     const treeBefore = await getTreeSHA(repository, 'HEAD')
 
-    const result = await reword(
+    const { result, resultingTipSha } = await reword(
       repository,
       second,
       first.sha,
@@ -151,6 +154,7 @@ describe('git/reword', () => {
 
     const commits = await getCommits(repository, 'HEAD', 10)
     assert.equal(commits.length, 3)
+    assert.equal(resultingTipSha, commits[0].sha)
     assert.equal(commits[0].summary, third.summary)
     assert.equal(commits[1].summary, 'Second updated')
     assert.equal(commits[1].body, '#99 preserve hash\n$HOME literal\n')
@@ -169,7 +173,7 @@ describe('git/reword', () => {
     )
     await addCommit(repository, 'tip', 'Tip commit')
 
-    const result = await reword(
+    const { result, resultingTipSha } = await reword(
       repository,
       root,
       null,
@@ -179,6 +183,7 @@ describe('git/reword', () => {
     assert.equal(result, RebaseResult.CompletedWithoutError)
     const commits = await getCommits(repository, 'HEAD', 10)
     assert.equal(commits.length, 3)
+    assert.equal(resultingTipSha, commits[0].sha)
     assert.equal(commits[0].summary, 'Tip commit')
     assert.equal(commits[1].summary, 'Empty middle')
     assert.equal(commits[2].summary, 'Reworded root')
@@ -235,7 +240,7 @@ describe('git/reword', () => {
     assert.equal(headAfterFail?.sha, third.sha)
 
     // With noVerify: true, reword succeeds
-    const result = await reword(
+    const { result } = await reword(
       repository,
       second,
       first.sha,
@@ -285,7 +290,7 @@ describe('git/reword', () => {
       'Bypassed failing hook\n',
       { noVerify: true }
     )
-    assert.equal(resAfterFailHook, RebaseResult.CompletedWithoutError)
+    assert.equal(resAfterFailHook.result, RebaseResult.CompletedWithoutError)
     const headAfterFailBypass = await getCommit(repository, 'HEAD')
     assert.ok(headAfterFailBypass)
     assert.equal(headAfterFailBypass.summary, 'Bypassed failing hook')
@@ -304,7 +309,7 @@ describe('git/reword', () => {
       'Bypassed mutating hook\n',
       { noVerify: true }
     )
-    assert.equal(resAfterMutateHook, RebaseResult.CompletedWithoutError)
+    assert.equal(resAfterMutateHook.result, RebaseResult.CompletedWithoutError)
     const rawAfter = await getRawCommitMessage(repository, 'HEAD')
     assert.equal(rawAfter, 'Bypassed mutating hook\n')
   })
@@ -422,7 +427,7 @@ describe('git/reword', () => {
       first.sha,
       'Child edited\n'
     )
-    assert.equal(headRes, RebaseResult.CompletedWithoutError)
+    assert.equal(headRes.result, RebaseResult.CompletedWithoutError)
     const newHead = await getCommit(repository, 'HEAD')
     assert.ok(newHead)
     assert.equal(newHead.summary, 'Child edited')

@@ -285,6 +285,7 @@ import {
   mergeTrailers,
   parseTrailers,
   git,
+  IRewordResult,
   reword,
 } from '../git'
 import {
@@ -11800,7 +11801,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     targetCommit: Commit,
     lastRetainedCommitRef: string | null,
     commitContext: ICommitContext
-  ): Promise<RebaseResult> {
+  ): Promise<IRewordResult> {
     return this.withAssistedCommitMutationResources(repository, async () => {
       this.assistedCommits.state.assertAvailable(repository)
       return withRepositoryGitOperation(repository.path, 'mutation', () =>
@@ -11819,7 +11820,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     targetCommit: Commit,
     lastRetainedCommitRef: string | null,
     commitContext: ICommitContext
-  ): Promise<RebaseResult> {
+  ): Promise<IRewordResult> {
     const repoState = this.repositoryStateCache.get(repository)
     const liveHead = await getHeadOID(repository)
     const isHead = liveHead !== null && liveHead === targetCommit.sha
@@ -11848,21 +11849,25 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.getMultiCommitOperationProgressCallBack(repository)
     const gitStore = this.gitStoreCache.get(repository)
     let aborted = false
-    const result = await gitStore.performFailableOperation(() =>
+    const outcome = await gitStore.performFailableOperation(() =>
       reword(repository, targetCommit, lastRetainedCommitRef, commitMessage, {
         noVerify: repoState.skipCommitHooks,
         signOff: false,
         progressCallback: isHead ? undefined : progressCallback,
         onHookProgress: this.onHookProgress(repository),
         onHookFailure: this.onHookFailure(() => (aborted = true)),
-      }).catch(err => (aborted ? RebaseResult.Aborted : Promise.reject(err)))
+      }).catch(err =>
+        aborted
+          ? { result: RebaseResult.Aborted, resultingTipSha: null }
+          : Promise.reject(err)
+      )
     )
 
     if (aborted) {
-      return RebaseResult.Aborted
+      return { result: RebaseResult.Aborted, resultingTipSha: null }
     }
 
-    return result || RebaseResult.Error
+    return outcome ?? { result: RebaseResult.Error, resultingTipSha: null }
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
@@ -12124,6 +12129,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.repositoryStateCache.updateMultiCommitOperationUndoState(
       repository,
       state => (state !== null ? { ...state, expectedTipSha } : null)
+    )
+  }
+
+  /** This shouldn't be called directly. See `Dispatcher`. */
+  public _clearMultiCommitOperationUndoState(repository: Repository): void {
+    this.repositoryStateCache.updateMultiCommitOperationUndoState(
+      repository,
+      () => null
     )
   }
 
