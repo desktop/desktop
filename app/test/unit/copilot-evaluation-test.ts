@@ -92,18 +92,7 @@ describe('Copilot evaluation adapter', () => {
     )
     const raw: unknown = JSON.parse(result.turns[0].content ?? '')
     assert.deepStrictEqual(raw, {
-      result: {
-        ...result.response,
-        commits:
-          result.response?.kind === 'plan'
-            ? result.response.commits.map(commit => ({
-                ...commit,
-                partialChanges: commit.partialChanges ?? [],
-              }))
-            : [],
-        title: '',
-        description: '',
-      },
+      result: { ...result.response, title: '', description: '' },
     })
     assert.strictEqual(result.response?.kind, 'plan')
     assert.deepStrictEqual(result.validation, {
@@ -694,33 +683,6 @@ describe('Copilot evaluation adapter', () => {
       )
       assert.strictEqual(result.error?.code, 'invalid-request')
       assert.strictEqual(result.turns.length, 0)
-    }
-  })
-
-  it('rejects unmatched partialPaths selectors instead of falling back to whole selection', async () => {
-    for (const partialPath of [
-      { path: 'missing.txt', lineRanges: [{ start: 1, end: 1 }] },
-      { path: 'file.txt', hunkIndex: 99, lineRanges: [{ start: 1, end: 1 }] },
-    ]) {
-      const result = await runCopilotEvaluation({
-        ...request(repository),
-        transport: {
-          kind: 'fixture',
-          responses: [
-            {
-              type: 'plan',
-              groups: [
-                {
-                  title: 'Partial split',
-                  partialPaths: [partialPath],
-                },
-              ],
-            },
-          ],
-        },
-      })
-      assert.strictEqual(result.status, 'error')
-      assert.strictEqual(result.error?.code, 'invalid-request')
     }
   })
 })

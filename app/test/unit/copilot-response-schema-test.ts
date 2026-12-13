@@ -91,12 +91,6 @@ describe('Copilot response schemas', () => {
         },
       ],
     }
-    const planWire = {
-      ...plan,
-      commits: plan.commits.map(commit => ({ ...commit, partialChanges: [] })),
-      title: '',
-      description: '',
-    }
     const uncertain = {
       kind: 'uncertain-boundaries' as const,
       snapshotId: syntheticAnalysis.snapshotId,
@@ -105,7 +99,7 @@ describe('Copilot response schemas', () => {
     }
     for (const { wire, expected } of [
       {
-        wire: planWire,
+        wire: { ...plan, title: '', description: '' },
         expected: plan,
       },
       {
@@ -274,28 +268,14 @@ describe('Copilot response schemas', () => {
       {
         kind: 'plan',
         snapshotId: 'stale-snapshot',
-        commits: [
-          {
-            title: 'Update',
-            description: '',
-            changeIds: ['unknown'],
-            partialChanges: [],
-          },
-        ],
+        commits: [{ title: 'Update', description: '', changeIds: ['unknown'] }],
         title: '',
         description: '',
       },
       {
         kind: 'plan',
         snapshotId: syntheticAnalysis.snapshotId,
-        commits: [
-          {
-            title: 'Update',
-            description: '',
-            changeIds: [],
-            partialChanges: [],
-          },
-        ],
+        commits: [{ title: 'Update', description: '', changeIds: [] }],
         title: '',
         description: '',
       },
