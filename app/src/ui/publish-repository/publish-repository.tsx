@@ -55,6 +55,12 @@ export class PublishRepository extends React.Component<
     this.fetchOrgs(this.props.account)
   }
 
+  public componentDidMount() {
+    // The initial name comes from the repository's folder, so it needs to be
+    // sanitized just like a name entered by the user.
+    this.onNameChange(this.name)
+  }
+
   public componentWillReceiveProps(nextProps: IPublishRepositoryProps) {
     if (this.props.account !== nextProps.account) {
       this.setState({ orgs: [] })
