@@ -268,7 +268,8 @@ export class AssistedCommitContext {
     if (run.request.files.length === 0 && !run.request.allowEmptyCommit) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        'Select changes or enable Allow empty commit'
+        'Select changes or enable Allow empty commit',
+        { diagnostic: 'selection-or-file' }
       )
     }
   }
