@@ -139,7 +139,9 @@ function invalidRequestReasonMeasure(error: unknown): AssistedCommitMeasure {
   }
   const unsafe = causes.find(
     (cause): cause is AssistedCommitError =>
-      cause instanceof AssistedCommitError && cause.code === 'unsafe-selection'
+      cause instanceof AssistedCommitError &&
+      cause.code === 'unsafe-selection' &&
+      cause.diagnostic !== undefined
   )
   switch (unsafe?.diagnostic) {
     case 'no-commit-delta':

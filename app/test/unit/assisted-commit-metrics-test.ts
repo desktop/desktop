@@ -213,6 +213,14 @@ describe('assisted commit processing metrics', () => {
         'copilotAssistedCommitInvalidRequestSelectionOrFileCount',
       ],
       [
+        new AssistedCommitError('unsafe-selection', 'Recovered wrapper', {
+          cause: new AssistedCommitError('unsafe-selection', 'Active merge', {
+            diagnostic: 'submodule-or-conflict',
+          }),
+        }),
+        'copilotAssistedCommitInvalidRequestSubmoduleOrConflictCount',
+      ],
+      [
         new CopilotAssistedCommitError('invalid-request', 'Invalid timeout'),
         'copilotAssistedCommitInvalidRequestRepoOrConfigCount',
       ],
