@@ -7,6 +7,7 @@ import type {
 } from '@github/copilot-sdk'
 import {
   awaitCancellableCopilotOperation,
+  CopilotSessionError,
   ICopilotMessageSession,
   ICopilotPlanningSession,
   CopilotResponseEvent,
@@ -447,6 +448,7 @@ describe('sendCopilotPlanningRequest correlated completion', () => {
           data: {
             originatingMessageId: 'synthetic-request',
             errorType: 'query',
+            statusCode: 503,
             message: 'Structured output failed',
           },
         })
@@ -461,7 +463,21 @@ describe('sendCopilotPlanningRequest correlated completion', () => {
         })
       }
       ack.resolve('synthetic-request')
-      await assert.rejects(operation, /aborted|failed|error/)
+      await assert.rejects(operation, (error: unknown) => {
+        assert.ok(error instanceof CopilotSessionError)
+        assert.match(error.message, /aborted|failed|error/)
+        if (terminal === 'abort') {
+          assert.equal(error.errorType, 'session.aborted')
+        } else if (terminal === 'error') {
+          assert.equal(error.errorType, 'query')
+          assert.equal(error.statusCode, 503)
+        } else if (terminal === 'autopilot-abort') {
+          assert.equal(error.errorType, 'session.autopilot_aborted')
+        } else {
+          assert.equal(error.errorType, 'session.autopilot_error')
+        }
+        return true
+      })
       assert.equal(fake.listenerCount(), 0)
     })
   }

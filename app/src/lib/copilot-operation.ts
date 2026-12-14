@@ -334,7 +334,12 @@ export async function sendCopilotPlanningRequest(
               event.data.reason === 'error'
             ) {
               finish(() =>
-                reject(new Error(`Copilot run stopped: ${event.data.reason}`))
+                reject(
+                  new CopilotSessionError(
+                    `Copilot run stopped: ${event.data.reason}`,
+                    { errorType: `session.autopilot_${event.data.reason}` }
+                  )
+                )
               )
             } else {
               finish(() => resolve(response))
