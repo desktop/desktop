@@ -251,6 +251,15 @@ describe('git/core', () => {
       )
       await git(['push', 'origin', 'main'], pusherDir, 'test')
 
+      // Force synchronous auto-maintenance so this test deterministically
+      // catches geometric repacks on macOS and Linux (where daemonize() forks)
+      // as well as Windows.
+      await git(
+        ['config', '--local', 'maintenance.autoDetach', 'false'],
+        repoDir,
+        'test'
+      )
+
       // Run a normal Desktop git fetch (no -c maintenance overrides)
       await git(['fetch', 'origin'], repoDir, 'test')
 
