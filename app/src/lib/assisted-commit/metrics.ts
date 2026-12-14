@@ -151,8 +151,18 @@ function invalidRequestReasonMeasure(error: unknown): AssistedCommitMeasure {
     case 'repo-or-config':
       return 'copilotAssistedCommitInvalidRequestRepoOrConfigCount'
     case 'selection-or-file':
+      return 'copilotAssistedCommitInvalidRequestSelectionOrFileCount'
     case undefined:
     default:
+      if (
+        causes.some(
+          cause =>
+            cause instanceof CopilotAssistedCommitError &&
+            cause.code === 'invalid-request'
+        )
+      ) {
+        return 'copilotAssistedCommitInvalidRequestRepoOrConfigCount'
+      }
       return 'copilotAssistedCommitInvalidRequestSelectionOrFileCount'
   }
 }

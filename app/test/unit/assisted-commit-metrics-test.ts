@@ -214,7 +214,7 @@ describe('assisted commit processing metrics', () => {
       ],
       [
         new CopilotAssistedCommitError('invalid-request', 'Invalid timeout'),
-        'copilotAssistedCommitInvalidRequestSelectionOrFileCount',
+        'copilotAssistedCommitInvalidRequestRepoOrConfigCount',
       ],
     ]
     for (const [error, expectedReason] of cases) {
