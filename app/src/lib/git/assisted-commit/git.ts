@@ -936,10 +936,17 @@ export async function readTreeEntry(
     records[0].slice(tab + 1) !== path ||
     type !== 'blob'
   ) {
+    const isSubmodule =
+      records.length === 1 &&
+      tab !== -1 &&
+      records[0].slice(tab + 1) === path &&
+      type === 'commit'
     throw new AssistedCommitError(
       'unsafe-selection',
       `Selected trees or submodules are not supported: ${JSON.stringify(path)}`,
-      { diagnostic: 'submodule-or-conflict' }
+      {
+        diagnostic: isSubmodule ? 'submodule-or-conflict' : 'selection-or-file',
+      }
     )
   }
   return { path, mode, sha }
