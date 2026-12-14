@@ -179,7 +179,8 @@ function frozenInputFilterConfiguration(output: string): ReadonlyArray<string> {
     if (delimiter === -1) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        'Cannot freeze malformed Git filter configuration'
+        'Cannot freeze malformed Git filter configuration',
+        { diagnostic: 'repo-or-config' }
       )
     }
     const key = field.slice(0, delimiter)
@@ -232,7 +233,8 @@ function validateSelectionPaths(request: ICopilotAssistedCommitRequest): void {
     if (paths.has(file.path)) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        'Selected paths overlap'
+        'Selected paths overlap',
+        { diagnostic: 'selection-or-file' }
       )
     }
     paths.add(file.path)
@@ -244,7 +246,8 @@ function validateSelectionPaths(request: ICopilotAssistedCommitRequest): void {
       if (file.status.oldPath === file.path) {
         throw new AssistedCommitError(
           'unsafe-selection',
-          'A rename or copy cannot target itself'
+          'A rename or copy cannot target itself',
+          { diagnostic: 'selection-or-file' }
         )
       }
     }
@@ -254,7 +257,8 @@ function validateSelectionPaths(request: ICopilotAssistedCommitRequest): void {
     ) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        'Conflicts and submodules cannot be included in assisted commits'
+        'Conflicts and submodules cannot be included in assisted commits',
+        { diagnostic: 'submodule-or-conflict' }
       )
     }
   }
@@ -275,7 +279,8 @@ function validateSelectionPaths(request: ICopilotAssistedCommitRequest): void {
     ) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        'Overlapping selected rename paths cannot be represented independently'
+        'Overlapping selected rename paths cannot be represented independently',
+        { diagnostic: 'selection-or-file' }
       )
     }
   }
@@ -305,7 +310,8 @@ function selectedText(
     if (start < cursor || start > base.length) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        'Frozen diff has overlapping or invalid hunks'
+        'Frozen diff has overlapping or invalid hunks',
+        { diagnostic: 'partial-conversion' }
       )
     }
     result.push(Buffer.concat(base.slice(cursor, start)))
@@ -319,7 +325,8 @@ function selectedText(
         if (base[cursor] === undefined || !base[cursor].equals(bytes)) {
           throw new AssistedCommitError(
             'unsafe-selection',
-            'Frozen diff does not match its base bytes'
+            'Frozen diff does not match its base bytes',
+            { diagnostic: 'partial-conversion' }
           )
         }
         cursor++
@@ -340,14 +347,16 @@ function selectedText(
     if (cursor !== start + hunk.header.oldLineCount) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        'Frozen diff has an inconsistent line count'
+        'Frozen diff has an inconsistent line count',
+        { diagnostic: 'partial-conversion' }
       )
     }
   }
   if (selectedLines === 0) {
     throw new AssistedCommitError(
       'unsafe-selection',
-      'A partial selection contains no changed lines'
+      'A partial selection contains no changed lines',
+      { diagnostic: 'partial-conversion' }
     )
   }
   result.push(Buffer.concat(base.slice(cursor)))
@@ -414,7 +423,8 @@ async function ensurePartialDiffIsUntransformed(
     if (literal.exitCode === 0) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        'Ambiguous sentinel-named textconv partial selection cannot be mapped safely'
+        'Ambiguous sentinel-named textconv partial selection cannot be mapped safely',
+        { diagnostic: 'partial-conversion' }
       )
     }
   }
@@ -434,7 +444,8 @@ async function ensurePartialDiffIsUntransformed(
     if (textconv.exitCode === 0) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        'Partial selections from text-converted diffs are not supported'
+        'Partial selections from text-converted diffs are not supported',
+        { diagnostic: 'partial-conversion' }
       )
     }
     if (driver !== 'default') {
@@ -447,7 +458,8 @@ async function ensurePartialDiffIsUntransformed(
       if (fallback.exitCode === 0) {
         throw new AssistedCommitError(
           'unsafe-selection',
-          'Partial diff-driver fallback cannot be safely mapped with default textconv'
+          'Partial diff-driver fallback cannot be safely mapped with default textconv',
+          { diagnostic: 'partial-conversion' }
         )
       }
     }
@@ -471,7 +483,11 @@ export async function captureAssistedCommitSnapshot(
   const request = cloneRequest(input)
   validateSelectionPaths(request)
   if (request.files.length === 0 && !request.allowEmptyCommit) {
-    throw new AssistedCommitError('unsafe-selection', 'No changes are selected')
+    throw new AssistedCommitError(
+      'unsafe-selection',
+      'No changes are selected',
+      { diagnostic: 'selection-or-file' }
+    )
   }
   await options.onProgress?.({ kind: 'capturing' })
   checkAssistedCommitCancellation(options.signal)
@@ -484,7 +500,8 @@ export async function captureAssistedCommitSnapshot(
   if ((await realpath(removeGitLineEnding(top.stdout))) !== root) {
     throw new AssistedCommitError(
       'unsafe-selection',
-      'Assisted commits require the repository root'
+      'Assisted commits require the repository root',
+      { diagnostic: 'repo-or-config' }
     )
   }
   await ensureNoRepositoryOperation(repository)
@@ -496,7 +513,8 @@ export async function captureAssistedCommitSnapshot(
   if (removeGitLineEnding(format.stdout) !== 'files') {
     throw new AssistedCommitError(
       'unsafe-selection',
-      'Assisted commits currently require file-backed Git refs'
+      'Assisted commits currently require file-backed Git refs',
+      { diagnostic: 'repo-or-config' }
     )
   }
   const head = await readHead(repository)
@@ -529,7 +547,8 @@ export async function captureAssistedCommitSnapshot(
     if (!cleanup.identity.isDirectory()) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        'Private snapshot directory was replaced during initialization'
+        'Private snapshot directory was replaced during initialization',
+        { diagnostic: 'repo-or-config' }
       )
     }
     const privateIndex = join(temporaryDirectory, 'index')
@@ -616,7 +635,8 @@ export async function captureAssistedCommitSnapshot(
         } else if (state.kind !== 'missing') {
           throw new AssistedCommitError(
             'unsafe-selection',
-            'Non-regular attribute sources cannot be frozen safely'
+            'Non-regular attribute sources cannot be frozen safely',
+            { diagnostic: 'repo-or-config' }
           )
         }
       }
@@ -707,7 +727,8 @@ export async function captureAssistedCommitSnapshot(
       ) {
         throw new AssistedCommitError(
           'unsafe-selection',
-          'A selected rename has an invalid original or destination path'
+          'A selected rename has an invalid original or destination path',
+          { diagnostic: 'selection-or-file' }
         )
       }
       if (
@@ -716,7 +737,8 @@ export async function captureAssistedCommitSnapshot(
       ) {
         throw new AssistedCommitError(
           'unsafe-selection',
-          'A selected copy has no original HEAD path'
+          'A selected copy has no original HEAD path',
+          { diagnostic: 'selection-or-file' }
         )
       }
       const baseBytes = await readBlob(context, base)
@@ -730,13 +752,15 @@ export async function captureAssistedCommitSnapshot(
       ) {
         throw new AssistedCommitError(
           'unsafe-selection',
-          'Addition-only partial selection no longer matches its original displayed basis'
+          'Addition-only partial selection no longer matches its original displayed basis',
+          { diagnostic: 'partial-conversion' }
         )
       }
       if (partial && (renamed || copied || base?.mode === '120000')) {
         throw new AssistedCommitError(
           'unsafe-selection',
-          'Partial rename, copy, or symlink selections are not supported'
+          'Partial rename, copy, or symlink selections are not supported',
+          { diagnostic: 'partial-conversion' }
         )
       }
       const deleted = file.status.kind === AppFileStatusKind.Deleted
@@ -745,7 +769,8 @@ export async function captureAssistedCommitSnapshot(
           'unsafe-selection',
           `Selected file is missing or is a directory: ${JSON.stringify(
             file.path
-          )}`
+          )}`,
+          { diagnostic: 'selection-or-file' }
         )
       }
       const symlink =
@@ -864,7 +889,8 @@ export async function captureAssistedCommitSnapshot(
         ) {
           throw new AssistedCommitError(
             'unsafe-selection',
-            'Native conversion did not preserve the selected regular file'
+            'Native conversion did not preserve the selected regular file',
+            { diagnostic: 'selection-or-file' }
           )
         }
         full = { path: file.path, mode, sha: nativeEntry.sha }
@@ -902,7 +928,8 @@ export async function captureAssistedCommitSnapshot(
       if (partial && (!text || modeChange || state.kind === 'symlink')) {
         throw new AssistedCommitError(
           'unsafe-selection',
-          'Partial binary, large, or mode-changing selections are not supported'
+          'Partial binary, large, or mode-changing selections are not supported',
+          { diagnostic: 'partial-conversion' }
         )
       }
       if (partial) {
@@ -951,7 +978,8 @@ export async function captureAssistedCommitSnapshot(
         ) {
           throw new AssistedCommitError(
             'unsafe-selection',
-            'Partial diff identity cannot be certified'
+            'Partial diff identity cannot be certified',
+            { diagnostic: 'partial-conversion' }
           )
         }
         const originalDiff = new DiffParser().parse(nativeText)
@@ -976,7 +1004,8 @@ export async function captureAssistedCommitSnapshot(
         ) {
           throw new AssistedCommitError(
             'unsafe-selection',
-            'Index-aware conversion changes partial diff identity; select the complete file or refresh selection'
+            'Index-aware conversion changes partial diff identity; select the complete file or refresh selection',
+            { diagnostic: 'partial-conversion' }
           )
         }
       }
@@ -1002,7 +1031,8 @@ export async function captureAssistedCommitSnapshot(
       if (selectedTree === baseTree) {
         throw new AssistedCommitError(
           'unsafe-selection',
-          `Selected file has no commit delta: ${JSON.stringify(file.path)}`
+          `Selected file has no commit delta: ${JSON.stringify(file.path)}`,
+          { diagnostic: 'no-commit-delta' }
         )
       }
       const selectedDiff = partial

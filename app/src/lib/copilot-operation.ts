@@ -222,6 +222,26 @@ export async function sendCopilotMessageRequest(
   }
 }
 
+/** Typed SDK session error preserving structured status/type metadata without message parsing. */
+export class CopilotSessionError extends Error {
+  public readonly statusCode: number | undefined
+  public readonly errorType: string | undefined
+
+  public constructor(
+    message: string,
+    options?: {
+      readonly statusCode?: number
+      readonly errorType?: string
+      readonly cause?: unknown
+    }
+  ) {
+    super(message, { cause: options?.cause })
+    this.name = 'CopilotSessionError'
+    this.statusCode = options?.statusCode
+    this.errorType = options?.errorType
+  }
+}
+
 /**
  * Wait for the final matching root response using the caller's deadline.
  *
@@ -240,7 +260,11 @@ export async function sendCopilotPlanningRequest(
     data: SessionEventPayload<'session.error'>['data']
   ) => Error = data =>
     getCopilotPaymentRequiredErrorFromSessionError(data) ??
-    new Error(data.message, { cause: data }),
+    new CopilotSessionError(data.message, {
+      statusCode: data.statusCode,
+      errorType: data.errorType,
+      cause: data,
+    }),
   onRequestStarted?: () => void
 ): Promise<AssistantMessageEvent | undefined> {
   if (signal.aborted) {
@@ -291,7 +315,12 @@ export async function sendCopilotPlanningRequest(
           if (consumed && event.data.mode !== 'autopilot') {
             if (event.data.aborted) {
               finish(() =>
-                reject(new Error('Copilot run was aborted before completion'))
+                reject(
+                  new CopilotSessionError(
+                    'Copilot run was aborted before completion',
+                    { errorType: 'session.aborted' }
+                  )
+                )
               )
             } else {
               finish(() => resolve(response))
@@ -305,7 +334,12 @@ export async function sendCopilotPlanningRequest(
               event.data.reason === 'error'
             ) {
               finish(() =>
-                reject(new Error(`Copilot run stopped: ${event.data.reason}`))
+                reject(
+                  new CopilotSessionError(
+                    `Copilot run stopped: ${event.data.reason}`,
+                    { errorType: `session.autopilot_${event.data.reason}` }
+                  )
+                )
               )
             } else {
               finish(() => resolve(response))

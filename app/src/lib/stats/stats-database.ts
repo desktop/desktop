@@ -823,6 +823,28 @@ export interface IDailyMeasures {
   readonly copilotAssistedCommitErrorValidationCount: number
   /** Failed workflows during native execution or pre-acceptance finalization. */
   readonly copilotAssistedCommitErrorExecutionCount: number
+  /** Invalid-request failures caused by prompts exceeding the input limit. */
+  readonly copilotAssistedCommitInvalidRequestPromptTooLargeCount: number
+  /** Invalid-request failures where a selected file has no commit delta. */
+  readonly copilotAssistedCommitInvalidRequestNoCommitDeltaCount: number
+  /** Invalid-request failures caused by unsupported or mismatched partial-selection conversion. */
+  readonly copilotAssistedCommitInvalidRequestPartialConversionCount: number
+  /** Invalid-request failures caused by submodules, conflicts, or an active Git operation. */
+  readonly copilotAssistedCommitInvalidRequestSubmoduleOrConflictCount: number
+  /** Invalid-request failures caused by repository, ref, config, or attribute snapshot guards. */
+  readonly copilotAssistedCommitInvalidRequestRepoOrConfigCount: number
+  /** Invalid-request failures caused by empty, invalid, missing, or unsafe file selections. */
+  readonly copilotAssistedCommitInvalidRequestSelectionOrFileCount: number
+  /** Other failures with an HTTP 429 rate-limit status from Copilot. */
+  readonly copilotAssistedCommitOtherRateLimitCount: number
+  /** Other failures with another HTTP 4xx status from Copilot. */
+  readonly copilotAssistedCommitOtherHttp4xxCount: number
+  /** Other failures with an HTTP 5xx status from Copilot. */
+  readonly copilotAssistedCommitOtherHttp5xxCount: number
+  /** Other failures from a typed Copilot SDK session error without an HTTP 4xx/5xx status. */
+  readonly copilotAssistedCommitOtherSessionErrorCount: number
+  /** Other failures without structured Copilot HTTP or session error metadata. */
+  readonly copilotAssistedCommitOtherUnknownCount: number
   /** Successful explicit empty commits in assisted mode, without AI run counts. */
   readonly copilotAssistedCommitEmptyCommitCount: number
   /** Commits belonging to locally accepted non-empty assisted workflows. */
