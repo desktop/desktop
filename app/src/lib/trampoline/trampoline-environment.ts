@@ -152,8 +152,8 @@ export async function withTrampolineEnv<T>(
       process.env['GIT_CONFIG_PARAMETERS'] ??
       ''
 
-    const gitEnvConfigPrefix =
-      existingGitEnvConfig.length > 0 ? `${existingGitEnvConfig} ` : ''
+    const gitEnvConfigSegment =
+      existingGitEnvConfig.length > 0 ? ` ${existingGitEnvConfig}` : ''
 
     // The code below assumes a few things in order to manage SSH key passphrases
     // correctly:
@@ -183,9 +183,20 @@ export async function withTrampolineEnv<T>(
         // which isn't able to handle the blank environment variables we
         // need when using GIT_CONFIG_*.
         //
+        // We also set maintenance.strategy=gc by default because Git 2.54+
+        // changed the default strategy to 'geometric', which triggers
+        // aggressive repacks (including full repacks without gc's memory-capped
+        // big-pack protection) as soon as packfiles violate a 2:1 size ratio.
+        // On Windows, daemonize() is unsupported so auto-maintenance runs
+        // synchronously in the foreground during fetch/commit/merge, causing
+        // multi-minute hangs and high CPU/RAM usage. Placing it before
+        // existingGitEnvConfig allows explicit GIT_CONFIG_PARAMETERS overrides.
+        //
         // See https://github.com/desktop/desktop/issues/18945
+        // See https://github.com/desktop/desktop/issues/23115
+        // See https://github.com/desktop/desktop/issues/23361
         // See https://github.com/git/git/blob/ed155187b429a/config.c#L664
-        GIT_CONFIG_PARAMETERS: `${gitEnvConfigPrefix}'credential.helper=' 'credential.helper=desktop'`,
+        GIT_CONFIG_PARAMETERS: `'maintenance.strategy=gc'${gitEnvConfigSegment} 'credential.helper=' 'credential.helper=desktop'`,
 
         GIT_USER_AGENT: await GitUserAgent(),
         ...sshEnv,
