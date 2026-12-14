@@ -460,6 +460,102 @@ describe('OAuth token requests', () => {
     })
   })
 
+  for (const [grant, requestToken] of [
+    ['authorization code', exchangeOAuthToken],
+    ['refresh token', refreshOAuthToken],
+  ] as const) {
+    for (const status of [200, 400]) {
+      it(`surfaces actionable guidance for unverified_user_email during ${grant} exchange with HTTP ${status} without leaking response data`, async t => {
+        t.mock.method(globalThis, 'fetch', async () =>
+          Response.json(
+            {
+              error: 'unverified_user_email',
+              error_description: 'secret-description',
+              error_uri: 'https://example.invalid/secret',
+            },
+            { status }
+          )
+        )
+        await assert.rejects(
+          requestToken('https://github.com', 'secret-credential'),
+          error => {
+            assert.ok(error instanceof Error && 'kind' in error)
+            assert.strictEqual(error.kind, 'otherOAuth')
+            assert.strictEqual(
+              error.message,
+              'Your GitHub account must have a verified primary email address. Please verify your primary email address in your GitHub settings and try again.'
+            )
+            assert.strictEqual('cause' in error, false)
+            assert.ok(!JSON.stringify(error).includes('secret'))
+            return true
+          }
+        )
+      })
+    }
+
+    it(`does not trust unverified_user_email in HTTP 503 during ${grant} exchange`, async t => {
+      t.mock.method(globalThis, 'fetch', async () =>
+        Response.json(
+          {
+            error: 'unverified_user_email',
+            error_description: 'secret-description',
+          },
+          { status: 503 }
+        )
+      )
+      await assert.rejects(
+        requestToken('https://github.com', 'secret-credential'),
+        error => {
+          assert.ok(error instanceof Error && 'kind' in error)
+          assert.strictEqual(error.kind, 'server')
+          assert.strictEqual(error.message, 'The OAuth token request failed.')
+          return true
+        }
+      )
+    })
+  }
+
+  it('surfaces actionable guidance for bad_verification_code during authorization code exchange without leaking response data', async t => {
+    t.mock.method(globalThis, 'fetch', async () =>
+      Response.json({
+        error: 'bad_verification_code',
+        error_description: 'secret-description',
+      })
+    )
+    await assert.rejects(
+      exchangeOAuthToken('https://github.com', 'secret-code'),
+      error => {
+        assert.ok(error instanceof Error && 'kind' in error)
+        assert.strictEqual(error.kind, 'otherOAuth')
+        assert.strictEqual(
+          error.message,
+          'The sign-in authorization code is invalid or has expired. Please try signing in again.'
+        )
+        assert.strictEqual('cause' in error, false)
+        assert.ok(!JSON.stringify(error).includes('secret'))
+        return true
+      }
+    )
+  })
+
+  it('keeps the generic failure message for bad_verification_code during refresh', async t => {
+    t.mock.method(globalThis, 'fetch', async () =>
+      Response.json({
+        error: 'bad_verification_code',
+        error_description: 'secret-description',
+      })
+    )
+    await assert.rejects(
+      refreshOAuthToken('https://github.com', 'secret-refresh'),
+      error => {
+        assert.ok(error instanceof Error && 'kind' in error)
+        assert.strictEqual(error.kind, 'otherOAuth')
+        assert.strictEqual(error.message, 'The OAuth token request failed.')
+        return true
+      }
+    )
+  })
+
   it('rejects non-success HTTP statuses without trusting token fields', async t => {
     t.mock.method(globalThis, 'fetch', async () =>
       Response.json(tokenResponse, { status: 500 })

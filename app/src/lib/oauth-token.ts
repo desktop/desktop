@@ -45,11 +45,15 @@ export type TokenRefreshFailureKind =
 
 /** A sanitized request failure with no response body, URL, or original cause. */
 export class OAuthTokenRequestError extends Error {
-  public constructor(public readonly kind: TokenRefreshFailureKind) {
+  public constructor(
+    public readonly kind: TokenRefreshFailureKind,
+    message?: string
+  ) {
     super(
-      kind === 'timeout'
-        ? 'The OAuth token request timed out.'
-        : 'The OAuth token request failed.'
+      message ??
+        (kind === 'timeout'
+          ? 'The OAuth token request timed out.'
+          : 'The OAuth token request failed.')
     )
   }
 }
@@ -222,6 +226,18 @@ async function requestOAuthToken(
           value.error === 'rate_limit_exceeded'
         ) {
           throw new OAuthTokenRequestError('rateLimited')
+        }
+        if (value.error === 'unverified_user_email') {
+          throw new OAuthTokenRequestError(
+            'otherOAuth',
+            'Your GitHub account must have a verified primary email address. Please verify your primary email address in your GitHub settings and try again.'
+          )
+        }
+        if (!refreshing && value.error === 'bad_verification_code') {
+          throw new OAuthTokenRequestError(
+            'otherOAuth',
+            'The sign-in authorization code is invalid or has expired. Please try signing in again.'
+          )
         }
         throw new OAuthTokenRequestError('otherOAuth')
       }
