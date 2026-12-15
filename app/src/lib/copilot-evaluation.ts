@@ -660,18 +660,32 @@ export async function runCopilotEvaluation(
         const worktree = await worktreeDigest(repositoryPath)
         try {
           if (request.feature === 'commit-message') {
-            const generatedDiff = await getFilesDiffText(repository, files)
-            if (generatedDiff.trim().length === 0) {
+            const timeoutMs = request.timeoutMs ?? 60_000
+            if (
+              !Number.isFinite(timeoutMs) ||
+              timeoutMs <= 0 ||
+              timeoutMs > 2_147_483_647
+            ) {
+              throw new EvaluationRequestError(
+                'Commit message evaluation timeoutMs must be a positive finite number within timer bounds'
+              )
+            }
+            const promptFiles = selectFilesForCommitMessageDiff(files)
+            const promptDiff = await getFilesDiffText(repository, promptFiles)
+            if (promptDiff.trim().length === 0) {
               throw new EvaluationRequestError(
                 'Selected fixture files produced an empty diff'
               )
             }
-            diff = generatedDiff
-            const promptFiles = selectFilesForCommitMessageDiff(files)
-            const promptDiff =
-              promptFiles.length === files.length
-                ? generatedDiff
-                : await getFilesDiffText(repository, promptFiles)
+            if (promptFiles.length === files.length) {
+              diff = promptDiff
+            } else {
+              try {
+                diff = await getFilesDiffText(repository, files)
+              } catch {
+                diff = promptDiff
+              }
+            }
             const cleanedRuleDescriptions = getCleanedEnforcedRuleDescriptions(
               request.commitMessageRules
             )
@@ -710,6 +724,15 @@ export async function runCopilotEvaluation(
             let session: ICopilotPlanningSession | undefined
             const fileSystems: ICopilotInMemorySessionFsProvider[] = []
             let disposed = false
+            const timeoutSignal = AbortSignal.timeout(timeoutMs)
+            const combinedSignal =
+              signal === undefined
+                ? timeoutSignal
+                : AbortSignal.any([signal, timeoutSignal])
+            const cancellationError = () =>
+              timeoutSignal.aborted
+                ? new Error('Commit message evaluation timed out')
+                : new Error('Commit message evaluation cancelled')
             try {
               session = await awaitCancellableCopilotOperation(
                 () =>
@@ -737,18 +760,13 @@ export async function runCopilotEvaluation(
                     },
                   }),
                 {
-                  signal,
-                  cancellationError: () =>
-                    new Error('Commit message evaluation cancelled'),
+                  signal: combinedSignal,
+                  cancellationError,
+                  disposeLateValue: lateSession => {
+                    void lateSession.disconnect().catch(() => undefined)
+                  },
                 }
               )
-              const timeoutSignal = AbortSignal.timeout(
-                request.timeoutMs ?? 60_000
-              )
-              const combinedSignal =
-                signal === undefined
-                  ? timeoutSignal
-                  : AbortSignal.any([signal, timeoutSignal])
               const assistantMessage = await sendCopilotPlanningRequest(
                 session,
                 {
@@ -756,10 +774,7 @@ export async function runCopilotEvaluation(
                   responseSchema: CopilotCommitMessageResponseSchema,
                 },
                 combinedSignal,
-                () =>
-                  timeoutSignal.aborted
-                    ? new Error('Commit message evaluation timed out')
-                    : new Error('Commit message evaluation cancelled')
+                cancellationError
               )
               const rawContent = assistantMessage?.data.content ?? null
               if (turns[turn] !== undefined) {
@@ -778,9 +793,30 @@ export async function runCopilotEvaluation(
               }
               validation = { kind: 'repository' }
             } finally {
-              await session?.disconnect().catch(() => undefined)
-              await client.stop().catch(() => undefined)
-              await client.forceStop().catch(() => undefined)
+              if (combinedSignal.aborted) {
+                await client.forceStop().catch(() => undefined)
+              } else {
+                let cleanupTimer: ReturnType<typeof setTimeout> | undefined
+                try {
+                  await Promise.race([
+                    (async () => {
+                      await session?.disconnect()
+                      await client.stop()
+                    })(),
+                    new Promise<never>((_, reject) => {
+                      cleanupTimer = setTimeout(
+                        () =>
+                          reject(new Error('Commit message cleanup timed out')),
+                        5_000
+                      )
+                    }),
+                  ])
+                } catch {
+                  await client.forceStop().catch(() => undefined)
+                } finally {
+                  clearTimeout(cleanupTimer)
+                }
+              }
               disposed = true
               fileSystems.forEach(fs => fs.dispose())
             }

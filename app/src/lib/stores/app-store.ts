@@ -7840,7 +7840,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
           undefined
         const diff = await getFilesDiffText(
           repository,
-          selectFilesForCommitMessageDiff(filesSelected),
+          commitToAmend
+            ? filesSelected
+            : selectFilesForCommitMessageDiff(filesSelected),
           commitToAmend ? `${commitToAmend}^` : undefined
         )
         if (!diff) {

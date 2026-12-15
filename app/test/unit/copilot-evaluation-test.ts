@@ -801,4 +801,121 @@ describe('Copilot evaluation adapter', () => {
     assert.strictEqual(result.feature, 'commit-message')
     assert.strictEqual(result.turns.length, 1)
   })
+
+  it('filters dependency lockfiles from commit-message prompt diff when non-lockfile files are selected', async () => {
+    const mixedResult = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'offline-fixture',
+      input: {
+        kind: 'repository',
+        baseFiles: {
+          'src/app.ts': 'export const timeout = 1000\n',
+          'package-lock.json': '{"name":"demo","version":"1.0.0"}\n',
+        },
+        files: {
+          'src/app.ts': 'export const timeout = 5000\n',
+          'package-lock.json': '{"name":"demo","version":"1.0.1"}\n',
+        },
+        selection: [{ path: 'src/app.ts' }, { path: 'package-lock.json' }],
+      },
+      transport: {
+        kind: 'fixture',
+        responses: [
+          {
+            type: 'commit-message',
+            title: 'Increase timeout to 5000ms',
+            description: '',
+          },
+        ],
+      },
+    })
+    assert.strictEqual(mixedResult.status, 'ok', mixedResult.error?.message)
+    assert.ok(mixedResult.turns[0].userPrompt.includes('src/app.ts'))
+    assert.ok(!mixedResult.turns[0].userPrompt.includes('package-lock.json'))
+    assert.ok(mixedResult.diff?.includes('package-lock.json'))
+
+    const lockfileOnlyResult = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'offline-fixture',
+      input: {
+        kind: 'repository',
+        baseFiles: {
+          'package-lock.json': '{"name":"demo","version":"1.0.0"}\n',
+        },
+        files: {
+          'package-lock.json': '{"name":"demo","version":"1.0.1"}\n',
+        },
+        selection: [{ path: 'package-lock.json' }],
+      },
+      transport: {
+        kind: 'fixture',
+        responses: [
+          {
+            type: 'commit-message',
+            title: 'Update package-lock.json',
+            description: '',
+          },
+        ],
+      },
+    })
+    assert.strictEqual(
+      lockfileOnlyResult.status,
+      'ok',
+      lockfileOnlyResult.error?.message
+    )
+    assert.ok(
+      lockfileOnlyResult.turns[0].userPrompt.includes('package-lock.json')
+    )
+  })
+
+  it('rejects invalid timeoutMs and analysis input for commit-message evaluation', async () => {
+    const invalidTimeout = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'offline-fixture',
+      timeoutMs: 0,
+      input: repository,
+      transport: {
+        kind: 'fixture',
+        responses: [
+          {
+            type: 'commit-message',
+            title: 'Unused',
+            description: '',
+          },
+        ],
+      },
+    })
+    assert.strictEqual(invalidTimeout.status, 'error')
+    assert.strictEqual(invalidTimeout.error?.code, 'invalid-request')
+    assert.strictEqual(invalidTimeout.turns.length, 0)
+
+    const unsupportedAnalysis = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'offline-fixture',
+      input: {
+        kind: 'analysis',
+        analysis: {
+          snapshotId: 'snap-1',
+          changes: [],
+        },
+      },
+      transport: {
+        kind: 'fixture',
+        responses: [
+          {
+            type: 'commit-message',
+            title: 'Unused',
+            description: '',
+          },
+        ],
+      },
+    })
+    assert.strictEqual(unsupportedAnalysis.status, 'error')
+    assert.strictEqual(unsupportedAnalysis.error?.code, 'invalid-request')
+    assert.strictEqual(unsupportedAnalysis.turns.length, 0)
+  })
 })
