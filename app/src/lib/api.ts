@@ -1377,8 +1377,8 @@ export class API {
   /**
    * Disable Copilot agent merge for a pull request.
    *
-   * Throws an APIError on failure, including a 404, which may mask lack
-   * of access rather than confirm that the enrollment is absent.
+   * Throws an APIError on failure. A 404 can mean that the enrollment is
+   * absent or that the pull request isn't accessible.
    */
   public async disableAgentMergeEnrollment(
     owner: string,

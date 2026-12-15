@@ -474,5 +474,17 @@ describe('API', () => {
           e.apiError?.message === 'Not found.'
       )
     })
+
+    it('throws an APIError when disabling returns an empty 404', async () => {
+      const { api } = createAPI(new Response(null, { status: 404 }))
+
+      await assert.rejects(
+        () => api.disableAgentMergeEnrollment('octo', 'repo', 1),
+        (e: unknown) =>
+          e instanceof APIError &&
+          e.responseStatus === 404 &&
+          e.apiError === null
+      )
+    })
   })
 })
