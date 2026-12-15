@@ -15,10 +15,19 @@ import { DiffSelection, DiffSelectionType, DiffType } from '../models/diff'
 import { planAssistedCommits } from './assisted-commit-planning'
 import {
   AssistedCommitPlanningMode,
-  CopilotAssistedCommitResponse,
   getAssistedCommitClientEnvironment,
 } from './copilot-assisted-commit'
 import { runAssistedCommitPlanningRequest } from './copilot-assisted-commit-request'
+import {
+  buildCommitMessageSystemPrompt,
+  buildCommitMessageUserPrompt,
+  CopilotCommitMessageResponseSchema,
+  parseCopilotCommitMessage,
+} from './copilot-commit-message'
+import {
+  generateCommitMessagePromptTags,
+  getCleanedEnforcedRuleDescriptions,
+} from './copilot-prompt'
 import { getCopilotInMemorySessionFsConfig } from './copilot-in-memory-session-fs-provider'
 import {
   awaitCancellableCopilotOperation,
@@ -26,10 +35,11 @@ import {
   getCopilotPlanningClient,
   ICopilotPlanningClient,
   ICopilotPlanningSession,
+  sendCopilotPlanningRequest,
 } from './copilot-operation'
 import { git } from './git/core'
 import { withLocalGitEnvironment } from './git/execution-environment'
-import { getWorkingDirectoryDiff } from './git/diff'
+import { getFilesDiffText, getWorkingDirectoryDiff } from './git/diff'
 import { withAssistedCommitSnapshot } from './git/assisted-commit/snapshot'
 
 /** Invalid adapter input, rejected before the affected operation. */
@@ -230,6 +240,11 @@ function fixtureContent(
       },
     })
   }
+  if (response.type === 'commit-message') {
+    throw new EvaluationRequestError(
+      'commit-message fixture response is only valid for commit-message evaluations'
+    )
+  }
   return JSON.stringify({
     result: {
       kind: response.type,
@@ -239,6 +254,33 @@ function fixtureContent(
       description: response.description ?? '',
     },
   })
+}
+
+function commitMessageFixtureContent(
+  request: ICopilotEvaluationRequest,
+  turn: number
+): string {
+  if (request.transport.kind !== 'fixture') {
+    throw new EvaluationRequestError('Expected fixture transport')
+  }
+  const response = request.transport.responses[turn]
+  if (response === undefined) {
+    throw new EvaluationRequestError(
+      `Fixture transport ran out of responses on turn ${turn + 1}`
+    )
+  }
+  if (response.type === 'raw') {
+    return response.content
+  }
+  if (response.type === 'commit-message') {
+    return JSON.stringify({
+      title: response.title,
+      description: response.description ?? '',
+    })
+  }
+  throw new EvaluationRequestError(
+    `Unsupported fixture response type for commit-message: ${response.type}`
+  )
 }
 
 function fixtureClient(content: () => string): ICopilotPlanningClient {
@@ -291,7 +333,7 @@ function fixtureClient(content: () => string): ICopilotPlanningClient {
 
 function observeClient(
   client: ICopilotPlanningClient,
-  mode: AssistedCommitPlanningMode,
+  mode: ICopilotEvaluationTurn['mode'],
   model: string,
   turns: ICopilotEvaluationTurn[]
 ): ICopilotPlanningClient {
@@ -474,7 +516,8 @@ export async function runCopilotEvaluation(
   const started = performance.now()
   const turns: ICopilotEvaluationTurn[] = []
   let analysis: IAssistedCommitAnalysis | undefined
-  let response: CopilotAssistedCommitResponse | undefined
+  let diff: string | undefined
+  let response: ICopilotEvaluationResult['response']
   let validation: ICopilotEvaluationResult['validation']
   let failed = false
   let failure: unknown
@@ -568,6 +611,11 @@ export async function runCopilotEvaluation(
           })
         }
         if (request.input.kind === 'analysis') {
+          if (request.feature !== 'assisted-commit') {
+            throw new EvaluationRequestError(
+              `Analysis input is not supported for feature ${request.feature}`
+            )
+          }
           response = await propose(
             request.input.analysis,
             request.mode ?? 'plan'
@@ -575,7 +623,11 @@ export async function runCopilotEvaluation(
           validation = { kind: 'analysis' }
           return
         }
-        if (request.mode !== undefined && request.mode !== 'plan') {
+        if (
+          request.feature === 'assisted-commit' &&
+          request.mode !== undefined &&
+          request.mode !== 'plan'
+        ) {
           throw new EvaluationRequestError(
             'Repository orchestration owns fallback planning modes'
           )
@@ -599,30 +651,140 @@ export async function runCopilotEvaluation(
         const headBytes = await readFile(join(repositoryPath, '.git', 'HEAD'))
         const indexPath = join(repositoryPath, '.git', 'index')
         const index = await readFile(indexPath)
+        const indexTree = await native(['write-tree'])
         const worktree = await worktreeDigest(repositoryPath)
         try {
-          await withAssistedCommitSnapshot(
-            repository,
-            {
-              files,
-              trailers: [],
-              skipCommitHooks: false,
-              signOffCommits: false,
-              allowEmptyCommit: false,
-            },
-            async snapshot => {
-              analysis = snapshot.analysis
-              const checked = await planAssistedCommits(snapshot, propose, {
-                signal,
-              })
-              response = { kind: 'plan', ...checked.plan }
-              validation = {
-                kind: 'repository',
-                selectedTree: snapshot.selectedTree,
-                trees: checked.trees,
-              }
+          if (request.feature === 'commit-message') {
+            const generatedDiff = await getFilesDiffText(repository, files)
+            if (generatedDiff.trim().length === 0) {
+              throw new EvaluationRequestError(
+                'Selected fixture files produced an empty diff'
+              )
             }
-          )
+            diff = generatedDiff
+            const cleanedRuleDescriptions = getCleanedEnforcedRuleDescriptions(
+              request.commitMessageRules
+            )
+            const hasRules = cleanedRuleDescriptions.length > 0
+            const tags = generateCommitMessagePromptTags()
+            const systemPrompt = buildCommitMessageSystemPrompt(hasRules, tags)
+            const userPrompt = buildCommitMessageUserPrompt(
+              generatedDiff,
+              tags,
+              cleanedRuleDescriptions
+            )
+            const turn = turns.length
+            const rawClient =
+              request.transport.kind === 'fixture'
+                ? fixtureClient(() =>
+                    commitMessageFixtureContent(request, turn)
+                  )
+                : (() => {
+                    const sdk = createLiveClient(repositoryPath, home)
+                    return getCopilotPlanningClient(sdk, config =>
+                      sdk.createSession({
+                        ...config,
+                        clientName: 'github/desktop-evals/commit-message',
+                        enableFileHooks: false,
+                        enableConfigDiscovery: false,
+                        enableSkills: false,
+                      })
+                    )
+                  })()
+            const client = observeClient(
+              rawClient,
+              'commit-message',
+              request.model,
+              turns
+            )
+            let session: ICopilotPlanningSession | undefined
+            try {
+              session = await awaitCancellableCopilotOperation(
+                () =>
+                  client.createSession({
+                    model: request.model,
+                    availableTools: [],
+                    coauthorEnabled: false,
+                    enableSessionStore: false,
+                    workingDirectory: repositoryPath,
+                    onPermissionRequest: async () => ({
+                      kind: 'denied-by-rules',
+                    }),
+                    systemMessage: {
+                      mode: 'append',
+                      content: systemPrompt,
+                    },
+                  }),
+                {
+                  signal,
+                  cancellationError: () =>
+                    new Error('Commit message evaluation cancelled'),
+                }
+              )
+              const timeoutSignal = AbortSignal.timeout(
+                request.timeoutMs ?? 60_000
+              )
+              const combinedSignal =
+                signal === undefined
+                  ? timeoutSignal
+                  : AbortSignal.any([signal, timeoutSignal])
+              const assistantMessage = await sendCopilotPlanningRequest(
+                session,
+                {
+                  prompt: userPrompt,
+                  responseSchema: CopilotCommitMessageResponseSchema,
+                },
+                combinedSignal,
+                () =>
+                  timeoutSignal.aborted
+                    ? new Error('Commit message evaluation timed out')
+                    : new Error('Commit message evaluation cancelled')
+              )
+              const rawContent = assistantMessage?.data.content ?? null
+              if (turns[turn] !== undefined) {
+                turns[turn] = { ...turns[turn], content: rawContent }
+              }
+              if (rawContent === null || rawContent.trim().length === 0) {
+                throw new Error(
+                  'Commit message evaluation returned empty output'
+                )
+              }
+              const parsed = parseCopilotCommitMessage(rawContent)
+              response = {
+                kind: 'commit-message',
+                title: parsed.title,
+                description: parsed.description,
+              }
+              validation = { kind: 'repository' }
+            } finally {
+              await session?.disconnect().catch(() => undefined)
+              await client.stop().catch(() => undefined)
+              await client.forceStop().catch(() => undefined)
+            }
+          } else {
+            await withAssistedCommitSnapshot(
+              repository,
+              {
+                files,
+                trailers: [],
+                skipCommitHooks: false,
+                signOffCommits: false,
+                allowEmptyCommit: false,
+              },
+              async snapshot => {
+                analysis = snapshot.analysis
+                const checked = await planAssistedCommits(snapshot, propose, {
+                  signal,
+                })
+                response = { kind: 'plan', ...checked.plan }
+                validation = {
+                  kind: 'repository',
+                  selectedTree: snapshot.selectedTree,
+                  trees: checked.trees,
+                }
+              }
+            )
+          }
         } finally {
           validation = {
             ...validation,
@@ -632,7 +794,10 @@ export async function runCopilotEvaluation(
               headBytes.equals(
                 await readFile(join(repositoryPath, '.git', 'HEAD'))
               ),
-            preservedIndex: index.equals(await readFile(indexPath)),
+            preservedIndex:
+              request.feature === 'commit-message'
+                ? indexTree === (await native(['write-tree']))
+                : index.equals(await readFile(indexPath)),
             preservedWorktree:
               worktree === (await worktreeDigest(repositoryPath)),
           }
@@ -667,10 +832,11 @@ export async function runCopilotEvaluation(
   const token = resolveExplicitToken()
   return {
     protocolVersion: 1,
-    feature: 'assisted-commit',
+    feature: request.feature,
     transport: request.transport.kind,
     status: failed ? 'error' : 'ok',
     analysis,
+    diff,
     response,
     validation,
     turns,

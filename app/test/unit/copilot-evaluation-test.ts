@@ -10,6 +10,7 @@ import {
   runCopilotEvaluation,
 } from '../../src/lib/copilot-evaluation'
 import { CopilotAssistedCommitResponseSchema } from '../../src/lib/copilot-assisted-commit'
+import { CopilotCommitMessageResponseSchema } from '../../src/lib/copilot-commit-message'
 import { isolateGitConfig } from '../helpers/git-config'
 import { createTempDirectory } from '../helpers/temp'
 import { deferred } from '../helpers/copilot-assisted-commit'
@@ -722,5 +723,82 @@ describe('Copilot evaluation adapter', () => {
       assert.strictEqual(result.status, 'error')
       assert.strictEqual(result.error?.code, 'invalid-request')
     }
+  })
+
+  it('runs commit-message evaluation with partial hunks and enforced rules', async () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `line ${i}\n`)
+    const changed = [...lines]
+    changed[1] = 'selected change\n'
+    changed[25] = 'UNSELECTED_HUNK_SENTINEL\n'
+    const result = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'offline-fixture',
+      input: {
+        kind: 'repository',
+        baseFiles: { 'file.txt': lines.join(''), other: 'old\n' },
+        files: {
+          'file.txt': changed.join(''),
+          other: 'UNSELECTED_FILE_SENTINEL\n',
+        },
+        selection: [{ path: 'file.txt', hunks: [0] }],
+      },
+      commitMessageRules: [
+        { enforced: true, humanDescription: 'Start with fix: ' },
+        { enforced: false, humanDescription: 'IGNORED_UNENFORCED_RULE' },
+      ],
+      transport: {
+        kind: 'fixture',
+        responses: [
+          {
+            type: 'commit-message',
+            title: 'fix: update selected hunk',
+            description: '',
+          },
+        ],
+      },
+    })
+    assert.strictEqual(result.status, 'ok', result.error?.message)
+    assert.strictEqual(result.feature, 'commit-message')
+    assert.strictEqual(result.response?.kind, 'commit-message')
+    assert.strictEqual(result.response.title, 'fix: update selected hunk')
+    assert.strictEqual(result.response.description, '')
+    assert.ok(result.diff?.includes('+selected change'))
+    assert.ok(!result.diff?.includes('UNSELECTED_'))
+    assert.strictEqual(result.turns.length, 1)
+    assert.strictEqual(result.turns[0].mode, 'commit-message')
+    assert.deepStrictEqual(
+      result.turns[0].responseSchema,
+      CopilotCommitMessageResponseSchema
+    )
+    assert.ok(result.turns[0].userPrompt.includes('Start with fix:'))
+    assert.ok(!result.turns[0].userPrompt.includes('IGNORED_UNENFORCED_RULE'))
+    assert.deepStrictEqual(result.validation, {
+      kind: 'repository',
+      preservedHead: true,
+      preservedIndex: true,
+      preservedWorktree: true,
+    })
+  })
+
+  it('rejects markdown-wrapped commit-message responses', async () => {
+    const result = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'offline-fixture',
+      input: repository,
+      transport: {
+        kind: 'fixture',
+        responses: [
+          {
+            type: 'raw',
+            content: '```json\n{"title":"Bad","description":""}\n```',
+          },
+        ],
+      },
+    })
+    assert.strictEqual(result.status, 'error')
+    assert.strictEqual(result.feature, 'commit-message')
+    assert.strictEqual(result.turns.length, 1)
   })
 })
