@@ -447,5 +447,32 @@ describe('API', () => {
         (e: unknown) => e instanceof APIError && e.responseStatus === 404
       )
     })
+
+    it('disables enrollment without parsing a 204 response', async () => {
+      const { api, requests } = createAPI(new Response(null, { status: 204 }))
+
+      await api.disableAgentMergeEnrollment('octo', 'repo', 1)
+
+      assert.deepStrictEqual(requests, [
+        {
+          method: 'DELETE',
+          path: '/agents/repos/octo/repo/pulls/1/agent-merge',
+        },
+      ])
+    })
+
+    it('throws an APIError when disabling returns 404', async () => {
+      const { api } = createAPI(
+        new Response(JSON.stringify({ message: 'Not found.' }), { status: 404 })
+      )
+
+      await assert.rejects(
+        () => api.disableAgentMergeEnrollment('octo', 'repo', 1),
+        (e: unknown) =>
+          e instanceof APIError &&
+          e.responseStatus === 404 &&
+          e.apiError?.message === 'Not found.'
+      )
+    })
   })
 })

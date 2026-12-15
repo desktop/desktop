@@ -1375,6 +1375,26 @@ export class API {
   }
 
   /**
+   * Disable Copilot agent merge for a pull request.
+   *
+   * Throws an APIError on failure, including a 404, which may mask lack
+   * of access rather than confirm that the enrollment is absent.
+   */
+  public async disableAgentMergeEnrollment(
+    owner: string,
+    name: string,
+    prNumber: number
+  ): Promise<void> {
+    const response = await this.ghRequest(
+      'DELETE',
+      getAgentMergePath(owner, name, prNumber)
+    )
+    if (!response.ok) {
+      await parsedResponse<unknown>(response)
+    }
+  }
+
+  /**
    * Fetch a single pull request review in the given repository
    */
   public async fetchPullRequestReview(
