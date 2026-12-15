@@ -201,7 +201,8 @@ export async function showFolderContents(
   }
 }
 
-export const openExternal = invokeProxy('open-external', 1)
+/** Opens an HTTP(S) URL, validated by the main process, in the default browser. */
+export const openInBrowser = invokeProxy('open-in-browser', 1)
 export const moveItemToTrash = invokeProxy('move-to-trash', 1)
 
 const writeClipboardTextProxy = invokeProxy('write-clipboard-text', 1)

@@ -77,7 +77,7 @@ async function createAuthentication(
     disposeUpdates.dispose()
     signInStore.reset()
   })
-  const openExternal = t.mock.method(shell, 'openExternal', async () => true)
+  const openInBrowser = t.mock.method(shell, 'openInBrowser', async () => true)
   const fetchMock = t.mock.method(
     globalThis,
     'fetch',
@@ -164,7 +164,7 @@ async function createAuthentication(
     revoked,
     action,
     fetchMock,
-    openExternal,
+    openInBrowser,
   }
 }
 
@@ -428,7 +428,7 @@ describe('OAuth sign-in integration', { timeout: 10_000 }, () => {
       const harness = await createAuthentication(t, {
         featureFlag: async () => Response.json({ enabled }),
       })
-      const path = harness.openExternal.mock.calls[0].arguments[0]
+      const path = harness.openInBrowser.mock.calls[0].arguments[0]
       assert.ok(path)
       const url = new URL(path)
       assert.strictEqual(
@@ -444,7 +444,7 @@ describe('OAuth sign-in integration', { timeout: 10_000 }, () => {
         throw new Error('Central unavailable')
       },
     })
-    const path = harness.openExternal.mock.calls[0].arguments[0]
+    const path = harness.openInBrowser.mock.calls[0].arguments[0]
     assert.ok(path)
     const url = new URL(path)
     assert.deepStrictEqual(url.searchParams.get('scope')?.split(' '), [
@@ -470,9 +470,9 @@ describe('OAuth sign-in integration', { timeout: 10_000 }, () => {
         started.resolve()
         return response.promise
       })
-      const openExternal = t.mock.method(
+      const openInBrowser = t.mock.method(
         shell,
-        'openExternal',
+        'openInBrowser',
         async () => true
       )
       store.beginDotComSignIn()
@@ -487,7 +487,7 @@ describe('OAuth sign-in integration', { timeout: 10_000 }, () => {
       response.resolve(Response.json({ enabled: true }))
       await pending
       assert.strictEqual(store.getState(), state)
-      assert.strictEqual(openExternal.mock.callCount(), 0)
+      assert.strictEqual(openInBrowser.mock.callCount(), 0)
     })
   }
 

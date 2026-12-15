@@ -44,7 +44,7 @@ export class EditorError extends React.Component<IEditorErrorProps, {}> {
   }
 
   private onExternalLink = () => {
-    shell.openExternal(suggestedExternalEditor.url)
+    shell.openInBrowser(suggestedExternalEditor.url)
   }
 
   private onShowPreferencesDialog = (

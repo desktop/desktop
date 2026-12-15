@@ -13,12 +13,12 @@ import {
 import { fireEvent, render, screen } from '../../helpers/ui/render'
 
 const mutableShell = shell as {
-  openExternal: (path: string) => Promise<boolean>
+  openInBrowser: (url: string) => Promise<boolean>
 }
-const originalOpenExternal = mutableShell.openExternal
+const originalOpenInBrowser = mutableShell.openInBrowser
 
 afterEach(() => {
-  mutableShell.openExternal = originalOpenExternal
+  mutableShell.openInBrowser = originalOpenInBrowser
 })
 
 function createDOMRect(width: number): DOMRect {
@@ -110,7 +110,7 @@ describe('path text and link button surfaces', () => {
     let callbackClicks = 0
     let hoverCount = 0
 
-    mutableShell.openExternal = async (url: string) => {
+    mutableShell.openInBrowser = async (url: string) => {
       openedUrls.push(url)
       return true
     }
@@ -153,5 +153,20 @@ describe('path text and link button surfaces', () => {
     assert.equal(hoverCount, 1)
     assert.deepEqual(openedUrls, ['https://example.com/docs'])
     assert.equal(callbackClicks, 1)
+  })
+
+  it('does not expose non-browser destinations as anchor hrefs', () => {
+    render(
+      <>
+        <LinkButton uri="https-test://example.test">Custom protocol</LinkButton>
+        <LinkButton uri="file:///tmp/document.txt">Local document</LinkButton>
+      </>
+    )
+
+    for (const name of ['Custom protocol', 'Local document']) {
+      const link = screen.getByRole('link', { name })
+      assert.equal(link.getAttribute('href'), '')
+      assert.equal(fireEvent.click(link), false)
+    }
   })
 })

@@ -85,7 +85,7 @@ describe('IPC channel contract', () => {
     'confirm-reveal-directory',
     'show-contextual-menu',
     'is-window-focused',
-    'open-external',
+    'open-in-browser',
     'is-in-application-folder',
     'move-to-applications-folder',
     'check-for-updates',
@@ -150,7 +150,7 @@ describe('IPC channel contract', () => {
     it('includes critical request-response channels', () => {
       const critical: ReadonlyArray<keyof RequestResponseChannels> = [
         'get-path',
-        'open-external',
+        'open-in-browser',
         'show-save-dialog',
         'show-open-dialog',
         'should-use-dark-colors',

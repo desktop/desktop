@@ -3,6 +3,22 @@
 GitHub Desktop supports launching an available shell found on the user's
 machine, to work with Git repositories outside of Desktop.
 
+## Browser links and native integrations
+
+Use `shell.openInBrowser` from `app/src/lib/app-shell.ts` for web links,
+including `LinkButton` destinations. Its `open-in-browser` IPC channel parses
+and validates the destination in the main process before opening it. Only
+absolute HTTP and HTTPS URLs without credentials, whitespace, or control
+characters are accepted. Invalid destinations are logged and return `false`;
+they are never retried as file paths or application protocols.
+
+Opening a local file remains an explicit operation through `openFile` and
+`shell.openPath`, with the caller responsible for validating the path and action.
+Editor, terminal, and other application integrations should use their dedicated
+launchers instead of encoding a launch request as a browser link. Do not expose
+a generic protocol-launch IPC channel or call Electron's `shell.openExternal`
+outside the validated main-process browser helper.
+
 ### My favourite shell XYZ isn't supported!
 
 This is the checklist of things that it needs to support:

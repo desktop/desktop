@@ -1,4 +1,24 @@
 import { shell } from 'electron'
+import { parseHTTPURL } from '../lib/http-url'
+
+/** Opens a web URL in the user's default browser. */
+export async function openInBrowser(url: string): Promise<boolean> {
+  const parsedURL = parseHTTPURL(url)
+  if (parsedURL === null) {
+    log.warn('Refusing to open an invalid browser URL')
+    return false
+  }
+
+  log.info(`opening in browser: ${parsedURL.href}`)
+  try {
+    // eslint-disable-next-line no-restricted-properties
+    await shell.openExternal(parsedURL.href)
+    return true
+  } catch (error) {
+    log.error('Failed to open URL in browser', error)
+    return false
+  }
+}
 
 /**
  * Wraps the inbuilt shell.openItem path to address a focus issue that affects macOS.

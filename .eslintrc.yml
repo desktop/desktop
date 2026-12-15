@@ -160,6 +160,12 @@ rules:
     - error
     - global
   no-buffer-constructor: error
+  no-restricted-properties:
+    - error
+    - property: openExternal
+      message:
+        Use openInBrowser for web URLs or the dedicated file/application
+        integration.
   no-restricted-imports:
     - error
     - paths:

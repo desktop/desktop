@@ -5,14 +5,15 @@ import { Repository } from '../models/repository'
 import {
   showItemInFolder,
   showFolderContents,
-  openExternal,
+  openInBrowser,
   moveItemToTrash,
 } from '../ui/main-process-proxy'
 
 export interface IAppShell {
   readonly moveItemToTrash: (path: string) => Promise<void>
   readonly beep: () => void
-  readonly openExternal: (path: string) => Promise<boolean>
+  /** Opens an absolute HTTP(S) URL without credentials in the default browser. */
+  readonly openInBrowser: (url: string) => Promise<boolean>
   /**
    * Reveals the specified file using the operating
    * system default application.
@@ -46,7 +47,7 @@ export const shell: IAppShell = {
   // https://github.com/electron/electron/issues/29598
   moveItemToTrash,
   beep: electronShell.beep,
-  openExternal,
+  openInBrowser,
   showItemInFolder,
   showFolderContents,
   openPath: electronShell.openPath,
