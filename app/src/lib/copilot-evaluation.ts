@@ -23,6 +23,7 @@ import {
   buildCommitMessageUserPrompt,
   CopilotCommitMessageResponseSchema,
   parseCopilotCommitMessage,
+  selectFilesForCommitMessageDiff,
 } from './copilot-commit-message'
 import {
   generateCommitMessagePromptTags,
@@ -666,6 +667,11 @@ export async function runCopilotEvaluation(
               )
             }
             diff = generatedDiff
+            const promptFiles = selectFilesForCommitMessageDiff(files)
+            const promptDiff =
+              promptFiles.length === files.length
+                ? generatedDiff
+                : await getFilesDiffText(repository, promptFiles)
             const cleanedRuleDescriptions = getCleanedEnforcedRuleDescriptions(
               request.commitMessageRules
             )
@@ -673,7 +679,7 @@ export async function runCopilotEvaluation(
             const tags = generateCommitMessagePromptTags()
             const systemPrompt = buildCommitMessageSystemPrompt(hasRules, tags)
             const userPrompt = buildCommitMessageUserPrompt(
-              generatedDiff,
+              promptDiff,
               tags,
               cleanedRuleDescriptions
             )

@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { parseCopilotCommitMessage } from '../../src/lib/copilot-commit-message'
+import {
+  isDependencyLockfilePath,
+  parseCopilotCommitMessage,
+  selectFilesForCommitMessageDiff,
+} from '../../src/lib/copilot-commit-message'
 
 describe('parseCopilotCommitMessage', () => {
   it('parses object payloads', () => {
@@ -52,5 +56,31 @@ describe('parseCopilotCommitMessage', () => {
           'Copilot returned an invalid commit message payload: expected an object',
       })
     }
+  })
+})
+
+describe('selectFilesForCommitMessageDiff', () => {
+  it('recognizes dependency lockfiles case-insensitively and in subdirectories', () => {
+    assert.equal(isDependencyLockfilePath('package-lock.json'), true)
+    assert.equal(isDependencyLockfilePath('packages/web/yarn.lock'), true)
+    assert.equal(isDependencyLockfilePath('rust\\Cargo.lock'), true)
+    assert.equal(isDependencyLockfilePath('src/display-name.ts'), false)
+    assert.equal(isDependencyLockfilePath('package.json'), false)
+  })
+
+  it('excludes lockfiles when non-lockfile changes are also selected', () => {
+    const files = [
+      { path: 'package-lock.json' },
+      { path: 'src/display-name.ts' },
+      { path: 'apps/web/pnpm-lock.yaml' },
+    ]
+    assert.deepEqual(selectFilesForCommitMessageDiff(files), [
+      { path: 'src/display-name.ts' },
+    ])
+  })
+
+  it('retains lockfiles when only lockfiles are selected', () => {
+    const files = [{ path: 'package-lock.json' }, { path: 'app/yarn.lock' }]
+    assert.deepEqual(selectFilesForCommitMessageDiff(files), files)
   })
 })

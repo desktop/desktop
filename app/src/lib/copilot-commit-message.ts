@@ -2,6 +2,52 @@ import type { CopilotResponseSchema } from './copilot-operation'
 import { ICommitMessagePromptTags } from './copilot-prompt'
 import { isRecord } from './is-record'
 
+const DependencyLockfileBasenames = new Set([
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'yarn.lock',
+  'pnpm-lock.yaml',
+  'bun.lock',
+  'bun.lockb',
+  'cargo.lock',
+  'poetry.lock',
+  'pipfile.lock',
+  'uv.lock',
+  'gemfile.lock',
+  'composer.lock',
+  'go.sum',
+  'podfile.lock',
+  'package.resolved',
+  'flake.lock',
+  'mix.lock',
+  'pubspec.lock',
+  'gradle.lockfile',
+  'packages.lock.json',
+])
+
+/**
+ * Returns whether the given repository-relative path points to a known
+ * dependency manager lockfile.
+ */
+export function isDependencyLockfilePath(filePath: string): boolean {
+  const normalized = filePath.replace(/\\/g, '/')
+  const basename = normalized.slice(normalized.lastIndexOf('/') + 1)
+  return DependencyLockfileBasenames.has(basename.toLowerCase())
+}
+
+/**
+ * Excludes dependency lockfiles from the commit-message diff when non-lockfile
+ * changes are also selected, keeping lockfiles when they are the only changes.
+ */
+export function selectFilesForCommitMessageDiff<
+  T extends { readonly path: string }
+>(files: ReadonlyArray<T>): ReadonlyArray<T> {
+  const nonLockfiles = files.filter(
+    file => !isDependencyLockfilePath(file.path)
+  )
+  return nonLockfiles.length > 0 ? nonLockfiles : files
+}
+
 /** Per-run generation contract; an empty description represents an omitted body. */
 export const CopilotCommitMessageResponseSchema: CopilotResponseSchema = {
   type: 'object',
@@ -22,36 +68,37 @@ short, useful commit messages, with a title and a description.
 
 A changeset is given in the git diff output format, affecting one or multiple files.
 
-The commit title MUST be 50 characters or fewer (aim for 48 or fewer to leave
-margin, unless an enforced rule explicitly requires a longer length) and should
-accurately identify the specific subject from the diff content itself (not just
-filenames).
+Before summarizing, filter dependency lockfiles (such as package-lock.json,
+yarn.lock, pnpm-lock.yaml, Cargo.lock, poetry.lock):
+- If the diff includes ANY other file, completely drop all lockfile hunks from
+  your summary. Never mention lockfiles, their package names, or their version
+  numbers anywhere in "title" or "description" (do not even say a lockfile was
+  updated or ignored).
+- Otherwise (when every file in the diff is a lockfile), summarize only the
+  lockfile update and include the updated package name(s) and new version
+  number(s) from the diff without implying manifest changes or inventing
+  reasons.
 
-For any multi-file or behavioral change (including logic paired with tests or
-docs), ALWAYS write a concise, non-empty "description" explaining the concrete
-behavior and the reason/motivation evident in the diff or docs: include key
-counts, bounds, caps, defaults, fallbacks, return values, and unchanged scope
-where relevant, without listing filenames or claiming tests were run. Use an
-empty string ("") for "description" ONLY when the changeset is truly tiny and
-self-contained (such as a single-line fix, deleting one doc, or a lockfile-only
-bump) so the title alone captures everything and no rule or instruction requires
-a body—never restate the title.
+The commit title MUST be 50 characters or fewer (aim for 45 or fewer to stay
+safely under the 50-character limit, unless an enforced rule explicitly requires
+a longer length) and should accurately identify the specific subject from the
+diff content itself (not just filenames).
+
+Never leave "description" empty when the diff touches 2 or more non-lockfile
+files or adds/changes non-trivial behavior (including logic paired with tests or
+docs). In those cases, write a concise, non-empty explanation of the concrete
+behavior and motivation evident in the diff or docs (key counts, bounds, caps,
+defaults, fallbacks, return values, and unchanged scope where relevant, without
+listing filenames or claiming tests were run). Use "" for "description" only for
+a tiny, single-file edit whose title alone captures everything and where no rule
+or instruction requires a body—never restate the title.
 
 By default, do not add a Co-authored-by: Copilot trailer or otherwise attribute
 the commit to Copilot, unless other instructions otherwise indicated directly this should happen. Commit authorship
-belongs to the developer unless other instructions say otherwise.
-
-Be brief and concise.
-
-Lockfile rule:
-- If the diff includes ANY non-lockfile changes, completely ignore lockfiles
-  from dependency managers (such as package-lock.json, yarn.lock,
-  pnpm-lock.yaml, Cargo.lock, poetry.lock, etc.): do NOT mention lockfiles,
-  dependency updates, package names, or version numbers from lockfiles anywhere
-  in the title or description.
-- If lockfiles are the ONLY changes in the diff, name the updated package(s) and
-  the new resolved/locked version clearly as a lockfile update without implying
-  manifest changes or inventing reasons.
+belongs to the developer unless other instructions say otherwise. When other
+instructions require a commit trailer (such as "Co-authored-by: ..."), place it
+on its own line at the end of "description" (preceded by a blank line if there
+is other text in "description").
 
 Your response must be a JSON object with the attributes "title" and "description"
 containing the commit title and commit description. Do not use markdown to wrap
