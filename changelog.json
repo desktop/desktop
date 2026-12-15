@@ -1,5 +1,20 @@
 {
   "releases": {
+    "4.0.1-beta1": [
+      "[Fixed] Keep browser sign-in from hanging when GitHub Enterprise returns an OAuth error, showing the error instead - #23290",
+      "[Fixed] Git hooks using PowerShell on Windows now preserve PATHEXT so Git LFS and command shims resolve correctly - #23251. Thanks @aakifsaf!",
+      "[Fixed] Show a clear, actionable message in the Sign in dialog when GitHub rejects sign-in due to an unverified or expired account email - #23360",
+      "[Fixed] Stop a crash when opening a toolbar dropdown, such as Branch or Worktree, that currently has no selectable content - #23359",
+      "[Fixed] Update the bundled Git to resolve multi-minute hangs and high CPU/memory use during fetch, commit, and merge caused by background Git maintenance - #23373",
+      "[Fixed] Correctly keep file reveal and Copilot conflict-resolution actions scoped to the intended directory instead of also matching sibling folders with similar names - #23322",
+      "[Improved] Use consistent guardrails on Windows for opening restricted files (such as .exe, .cmd, .bat, .sh, and .lnk) across binary diffs, file lists, and conflict views, revealing them in Explorer instead - #23309",
+      "[Improved] Reveal binary diff files in Finder or Explorer instead of opening them with their default program, and reveal macOS Terminal profiles instead of launching them - #23325",
+      "[Improved] Support short-lived OAuth tokens when signing in to GitHub Enterprise Server 3.23 and later - #23332",
+      "[Improved] Show the full owner/repo name in the repository account dialog so you can tell repositories with the same name apart - #23329",
+      "[Improved] Clarify that Copilot groups selected changes into one or more commits, rather than implying every selection will be split - #23333",
+      "[Improved] Use consistent \"grouping changes into one or more commits\" wording across the Copilot commit mode picker and progress UI - #23336",
+      "[Improved] Clarify how the commit name and email you configure affect repositories assigned to an account - #23317"
+    ],
     "4.0.0": [
       "[New] Use Copilot to group selected changes into commits and write a message for each - #22971",
       "[New] Configure a separate commit name and email for each repository's assigned account without changing other Git applications - #23229",
