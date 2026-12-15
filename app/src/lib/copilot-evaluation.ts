@@ -793,32 +793,50 @@ export async function runCopilotEvaluation(
               }
               validation = { kind: 'repository' }
             } finally {
-              if (combinedSignal.aborted) {
-                await client.forceStop().catch(() => undefined)
-              } else {
-                let cleanupTimer: ReturnType<typeof setTimeout> | undefined
-                try {
-                  await Promise.race([
-                    (async () => {
-                      await session?.disconnect()
-                      await client.stop()
-                    })(),
-                    new Promise<never>((_, reject) => {
-                      cleanupTimer = setTimeout(
-                        () =>
-                          reject(new Error('Commit message cleanup timed out')),
-                        5_000
+              try {
+                if (combinedSignal.aborted) {
+                  await client.forceStop()
+                } else {
+                  let cleanupTimer: ReturnType<typeof setTimeout> | undefined
+                  try {
+                    await Promise.race([
+                      (async () => {
+                        await session?.disconnect()
+                        const errors = await client.stop()
+                        if (errors.length > 0) {
+                          throw new AggregateError(
+                            errors,
+                            'Copilot runtime cleanup failed'
+                          )
+                        }
+                      })(),
+                      new Promise<never>((_, reject) => {
+                        cleanupTimer = setTimeout(
+                          () =>
+                            reject(
+                              new Error('Commit message cleanup timed out')
+                            ),
+                          5_000
+                        )
+                      }),
+                    ])
+                  } catch (cleanupError) {
+                    try {
+                      await client.forceStop()
+                    } catch (forceStopError) {
+                      throw new AggregateError(
+                        [cleanupError, forceStopError],
+                        'Copilot runtime cleanup and force stop failed'
                       )
-                    }),
-                  ])
-                } catch {
-                  await client.forceStop().catch(() => undefined)
-                } finally {
-                  clearTimeout(cleanupTimer)
+                    }
+                  } finally {
+                    clearTimeout(cleanupTimer)
+                  }
                 }
+              } finally {
+                disposed = true
+                fileSystems.forEach(fs => fs.dispose())
               }
-              disposed = true
-              fileSystems.forEach(fs => fs.dispose())
             }
           } else {
             await withAssistedCommitSnapshot(
