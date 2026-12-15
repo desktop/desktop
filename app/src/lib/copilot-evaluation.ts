@@ -720,7 +720,7 @@ export async function runCopilotEvaluation(
                     enableSessionStore: false,
                     workingDirectory: repositoryPath,
                     onPermissionRequest: async () => ({
-                      kind: 'denied-by-rules',
+                      kind: 'reject',
                     }),
                     systemMessage: {
                       mode: 'append',

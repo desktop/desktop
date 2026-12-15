@@ -99,6 +99,7 @@ export {
   getCleanedEnforcedRuleDescriptions,
   getEnforcedRuleDescriptions,
 } from '../copilot-prompt'
+export type { ICommitMessagePromptTags } from '../copilot-prompt'
 
 /**
  * Provider configuration forwarded to the Copilot SDK when generating a
