@@ -186,6 +186,7 @@ npm run prettier -- --write
 - **Use the Dispatcher**: Route state-changing interactions through the `Dispatcher` to the `AppStore`
 - **Avoid direct AppStore manipulation**: Methods in AppStore should be called via Dispatcher
 - **Leverage TypeScript**: Use type system for compile-time verification of exhaustiveness and correctness
+- **Feature flags**: When adding a feature flag, never describe the specific flag in `docs/technical/feature-flagging.md`
 
 ## Contributing
 
