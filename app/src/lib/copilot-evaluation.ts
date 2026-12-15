@@ -28,7 +28,11 @@ import {
   generateCommitMessagePromptTags,
   getCleanedEnforcedRuleDescriptions,
 } from './copilot-prompt'
-import { getCopilotInMemorySessionFsConfig } from './copilot-in-memory-session-fs-provider'
+import {
+  createCopilotInMemorySessionFsProvider,
+  getCopilotInMemorySessionFsConfig,
+  ICopilotInMemorySessionFsProvider,
+} from './copilot-in-memory-session-fs-provider'
 import {
   awaitCancellableCopilotOperation,
   CopilotResponseEvent,
@@ -698,6 +702,8 @@ export async function runCopilotEvaluation(
               turns
             )
             let session: ICopilotPlanningSession | undefined
+            const fileSystems: ICopilotInMemorySessionFsProvider[] = []
+            let disposed = false
             try {
               session = await awaitCancellableCopilotOperation(
                 () =>
@@ -713,6 +719,15 @@ export async function runCopilotEvaluation(
                     systemMessage: {
                       mode: 'append',
                       content: systemPrompt,
+                    },
+                    createSessionFsProvider: () => {
+                      const fs = createCopilotInMemorySessionFsProvider()
+                      if (disposed) {
+                        fs.dispose()
+                      } else {
+                        fileSystems.push(fs)
+                      }
+                      return fs
                     },
                   }),
                 {
@@ -760,6 +775,8 @@ export async function runCopilotEvaluation(
               await session?.disconnect().catch(() => undefined)
               await client.stop().catch(() => undefined)
               await client.forceStop().catch(() => undefined)
+              disposed = true
+              fileSystems.forEach(fs => fs.dispose())
             }
           } else {
             await withAssistedCommitSnapshot(
