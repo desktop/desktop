@@ -52,6 +52,7 @@ import {
   showNotification,
 } from 'desktop-notifications'
 import { initializeDesktopNotifications } from './notifications'
+import { openNotificationSettings } from './notification-settings'
 import parseCommandLineArgs from 'minimist'
 import { CLIAction } from '../lib/cli-action'
 
@@ -610,6 +611,7 @@ app.on('ready', () => {
   })
 
   ipcMain.handle('open-in-browser', (_, url) => openInBrowser(url))
+  ipcMain.handle('open-notification-settings', () => openNotificationSettings())
 
   /**
    * An event sent by the renderer asking for the app's architecture

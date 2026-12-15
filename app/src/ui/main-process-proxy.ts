@@ -468,6 +468,12 @@ export const requestNotificationsPermission = invokeProxy(
   0
 )
 
+/** Opens the operating system's notification settings using a fixed destination. */
+export const openNotificationSettings = invokeProxy(
+  'open-notification-settings',
+  0
+)
+
 /** Tell the main process to (un)install the CLI on Windows */
 export const installWindowsCLI = sendProxy('install-windows-cli', 0)
 export const uninstallWindowsCLI = sendProxy('uninstall-windows-cli', 0)

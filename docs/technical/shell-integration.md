@@ -17,7 +17,10 @@ Opening a local file remains an explicit operation through `openFile` and
 Editor, terminal, and other application integrations should use their dedicated
 launchers instead of encoding a launch request as a browser link. Do not expose
 a generic protocol-launch IPC channel or call Electron's `shell.openExternal`
-outside the validated main-process browser helper.
+outside the validated main-process browser helper or a dedicated native action.
+For example, `openNotificationSettings` uses a no-argument IPC request and selects
+the operating system's settings destination in the main process. It cannot be
+used to open a renderer-supplied protocol URL.
 
 ### My favourite shell XYZ isn't supported!
 

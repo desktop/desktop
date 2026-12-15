@@ -102,6 +102,7 @@ describe('IPC channel contract', () => {
     'show-notification',
     'get-notifications-permission',
     'request-notifications-permission',
+    'open-notification-settings',
   ] as const
 
   describe('RequestChannels', () => {
