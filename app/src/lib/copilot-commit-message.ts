@@ -25,10 +25,7 @@ A changeset is given in the git diff output format, affecting one or multiple fi
 The commit title MUST be 50 characters or fewer (aim for 48 or fewer to leave
 margin, unless an enforced rule explicitly requires a longer length) and should
 accurately identify the specific subject from the diff content itself (not just
-filenames). Always start the title—or the summary immediately after any required
-prefix (such as "[ID] fix(scope): ")—with a capitalized imperative verb
-(for example, "Fix..." or "[ID] fix(scope): Match..."), unless repository rules
-or instructions explicitly request lowercase.
+filenames).
 
 For any multi-file or behavioral change (including logic paired with tests or
 docs), ALWAYS write a concise, non-empty "description" explaining the concrete
