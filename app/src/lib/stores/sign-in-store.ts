@@ -299,7 +299,7 @@ export class SignInStore extends TypedBaseStore<SignInState | null> {
           onAuthError: reject,
         },
       })
-      shell.openExternal(
+      shell.openInBrowser(
         getOAuthAuthorizationURL(
           endpoint,
           csrfToken,

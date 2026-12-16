@@ -13,12 +13,12 @@ import {
 import { fireEvent, render, screen } from '../../helpers/ui/render'
 
 const mutableShell = shell as {
-  openExternal: (path: string) => Promise<boolean>
+  openInBrowser: (url: string) => Promise<boolean>
 }
-const originalOpenExternal = mutableShell.openExternal
+const originalOpenInBrowser = mutableShell.openInBrowser
 
 afterEach(() => {
-  mutableShell.openExternal = originalOpenExternal
+  mutableShell.openInBrowser = originalOpenInBrowser
 })
 
 function createDOMRect(width: number): DOMRect {
@@ -110,7 +110,7 @@ describe('path text and link button surfaces', () => {
     let callbackClicks = 0
     let hoverCount = 0
 
-    mutableShell.openExternal = async (url: string) => {
+    mutableShell.openInBrowser = async (url: string) => {
       openedUrls.push(url)
       return true
     }
@@ -153,5 +153,55 @@ describe('path text and link button surfaces', () => {
     assert.equal(hoverCount, 1)
     assert.deepEqual(openedUrls, ['https://example.com/docs'])
     assert.equal(callbackClicks, 1)
+  })
+
+  it('does not expose non-browser destinations as anchor hrefs', () => {
+    const openedUrls: string[] = []
+    mutableShell.openInBrowser = async url => {
+      openedUrls.push(url)
+      return true
+    }
+    render(
+      <>
+        <LinkButton uri="https-test://example.test">Custom protocol</LinkButton>
+        <LinkButton uri="file:///tmp/document.txt">Local document</LinkButton>
+      </>
+    )
+
+    for (const name of ['Custom protocol', 'Local document']) {
+      const link = screen.getByRole('link', { name })
+      assert.equal(link.getAttribute('href'), '')
+      assert.equal(fireEvent.click(link), false)
+    }
+    assert.deepEqual(openedUrls, [])
+  })
+
+  it('activates callback buttons with Space without changing link keyboard behavior', () => {
+    let clicks = 0
+    const onClick = () => clicks++
+    render(
+      <>
+        <LinkButton onClick={onClick}>Open settings</LinkButton>
+        <LinkButton onClick={onClick} disabled={true}>
+          Disabled action
+        </LinkButton>
+        <LinkButton uri="https://example.com" onClick={onClick}>
+          Browser link
+        </LinkButton>
+      </>
+    )
+    const button = screen.getByRole('button', { name: 'Open settings' })
+    assert.equal(fireEvent.keyDown(button, { key: ' ' }), false)
+    assert.equal(clicks, 0)
+    fireEvent.keyUp(button, { key: ' ' })
+    assert.equal(clicks, 1)
+    for (const target of [
+      screen.getByRole('button', { name: 'Disabled action' }),
+      screen.getByRole('link', { name: 'Browser link' }),
+    ]) {
+      fireEvent.keyDown(target, { key: ' ' })
+      fireEvent.keyUp(target, { key: ' ' })
+    }
+    assert.equal(clicks, 1)
   })
 })

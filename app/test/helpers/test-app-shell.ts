@@ -14,7 +14,7 @@ export const shell: IAppShell = {
   beep: () => {},
   showItemInFolder: (path: string) => {},
   showFolderContents: (path: string) => {},
-  openExternal: (path: string) => {
+  openInBrowser: (url: string) => {
     return Promise.resolve(true)
   },
   openPath: (path: string) => Promise.resolve(''),

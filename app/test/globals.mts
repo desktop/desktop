@@ -45,6 +45,7 @@ Object.assign(globalThis, {
 mock.module('electron', {
   namedExports: {
     shell: {
+      openExternal: async () => {},
       // Consumed through `app-shell`'s `openPath`, which binds this eagerly at
       // import time, so it has to exist here for tests to be able to mock it.
       openPath: async () => '',

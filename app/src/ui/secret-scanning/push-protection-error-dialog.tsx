@@ -25,7 +25,7 @@ export interface ISecretScanResult {
   description: string
   /** The location of the secret, given as a commitSha, file path, and line number */
   locations: ReadonlyArray<ISecretLocation>
-  /** The URL to use to get to GitHub.com's dialog for bypassing blocking the push of the secret  */
+  /** The validated HTTPS URL for the server's Push Protection bypass dialog. */
   bypassURL: string
   /** The user cannot bypass themselves, but can request a bypass */
   requiresApproval: boolean
