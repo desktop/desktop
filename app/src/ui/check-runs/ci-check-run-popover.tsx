@@ -144,12 +144,12 @@ class AgentMergeEnrollmentStatus extends React.PureComponent<
     const { enrollment } = this.state
     const status =
       enrollment === 'loading'
-        ? 'Checking Copilot agent merge enrollment…'
+        ? 'Checking agent merge status…'
         : enrollment === 'error'
-        ? 'Could not load Copilot agent merge enrollment'
+        ? 'Could not load agent merge status'
         : enrollment === null
-        ? 'No Copilot agent merge enrollment found'
-        : 'Copilot is watching this pull request'
+        ? 'Agent merge is not enabled or not available'
+        : 'Agent merge is enabled for this pull request'
     return <span role="status">{status}</span>
   }
 }
