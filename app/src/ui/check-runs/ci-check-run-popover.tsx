@@ -96,6 +96,34 @@ interface ICICheckRunPopoverState {
   readonly loadingActionWorkflows: boolean
 }
 
+function AgentMergeRow() {
+  const [expanded, toggle] = React.useReducer((value: boolean) => !value, false)
+
+  return (
+    <div className="ci-check-run-agent-merge">
+      <Octicon symbol={octicons.copilot} />
+      <span>Copilot can watch this pull request</span>
+      <Button
+        ariaLabel="About agent merge"
+        tooltip="About agent merge"
+        ariaExpanded={expanded}
+        ariaControls={expanded ? 'agent-merge-description' : undefined}
+        onClick={toggle}
+      >
+        <Octicon
+          symbol={expanded ? octicons.chevronUp : octicons.chevronDown}
+        />
+      </Button>
+      {expanded && (
+        <p id="agent-merge-description">
+          With agent merge, Copilot can help fix failing checks and address
+          review feedback as it comes in.
+        </p>
+      )}
+    </div>
+  )
+}
+
 /** The CI Check Runs Popover. */
 export class CICheckRunPopover extends React.PureComponent<
   ICICheckRunPopoverProps,
@@ -486,18 +514,9 @@ export class CICheckRunPopover extends React.PureComponent<
             {pullRequest !== undefined &&
               this.renderPullRequestHeader(pullRequest)}
             {pullRequest !== undefined && isCopilotDesktopEnabled && (
-              <div className="ci-check-run-agent-merge">
-                <Octicon symbol={octicons.copilot} />
-                <span>Copilot can watch this pull request</span>
-                <Button
-                  ariaLabel="Agent merge settings"
-                  tooltip="Agent merge settings"
-                  ariaExpanded={false}
-                  disabled={true}
-                >
-                  <Octicon symbol={octicons.chevronDown} />
-                </Button>
-              </div>
+              <AgentMergeRow
+                key={getPullRequestURL(pullRequest) ?? this.props.prNumber}
+              />
             )}
             {this.renderHeader()}
             {this.renderList()}

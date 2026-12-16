@@ -169,7 +169,7 @@ describe('Current branch pull request button', () => {
   const name = 'Show checks for pull request #42 Update docs'
   const badgeName = '#42 Checks: Successful'
   const copilotMessage = 'Copilot can watch this pull request'
-  const disclosure = { name: 'Agent merge settings' }
+  const disclosure = { name: 'About agent merge' }
 
   const development = __DEV__
   beforeEach(() => {
@@ -203,7 +203,7 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(view.queryByText('Checks Summary'), null)
   })
 
-  it('shows a collapsed Copilot row without opening settings or changing checks', () => {
+  it('expands and collapses the Copilot explanation without changing checks', () => {
     const view = toolbar(pr, successfulChecks, {
       isCopilotDesktopEnabled: true,
     })
@@ -211,10 +211,35 @@ describe('Current branch pull request button', () => {
     const dialog = within(view.getByRole('dialog'))
     assert.ok(dialog.getByText(copilotMessage))
     const toggle = dialog.getByRole('button', disclosure)
-    assert.strictEqual(toggle.getAttribute('aria-disabled'), 'true')
+    const explanation = /Copilot can help fix failing checks/
+    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
+    assert.strictEqual(dialog.queryByText(explanation), null)
+
+    fireEvent.click(toggle)
+    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'true')
+    assert.strictEqual(
+      toggle.getAttribute('aria-controls'),
+      dialog.getByText(explanation).id
+    )
+    assert.ok(dialog.getByText('CI'))
+
     fireEvent.click(toggle)
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
+    assert.strictEqual(dialog.queryByText(explanation), null)
     assert.ok(dialog.getByText('CI'))
+  })
+
+  it('starts collapsed when reopening a PR with no checks', () => {
+    const view = toolbar(pr, null, { isCopilotDesktopEnabled: true })
+    const button = view.getByRole('button', { name })
+    fireEvent.click(button)
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.ok(view.getByRole('button', { ...disclosure, expanded: true }))
+
+    fireEvent.click(button)
+    fireEvent.click(button)
+    assert.ok(view.getByRole('button', { ...disclosure, expanded: false }))
+    assert.ok(view.getByText('Checks will appear here when available'))
   })
 
   it('distinguishes fork refs and links to the base repository PR', () => {
