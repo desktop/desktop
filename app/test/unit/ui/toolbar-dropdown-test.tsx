@@ -194,6 +194,7 @@ describe('Current branch pull request button', () => {
   const loading = 'Checking agent merge status…'
   const watching = 'Agent merge is enabled for this pull request'
   const notFound = 'Agent merge is not enabled or not available'
+  const savedActions = /^Saved actions:/
   const disclosure = { name: 'About agent merge' }
   const disabledAccount = new Account(
     'viewer',
@@ -312,6 +313,7 @@ describe('Current branch pull request button', () => {
     const dialog = within(view.getByRole('dialog'))
     assert.deepStrictEqual(requests, [[enabledAccount, 'owner', 'repo', 42]])
     assert.ok(dialog.getByText(loading))
+    assert.strictEqual(dialog.queryByText(savedActions), null)
     const toggle = dialog.getByRole('button', disclosure)
     const explanation = /Copilot can help fix failing checks/
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
@@ -331,8 +333,34 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(requests.length, 1)
     assert.ok(dialog.getByText('CI'))
     pending.resolve(enrollment)
-    assert.ok(await dialog.findByText(watching))
+    const status = within(dialog.getByRole('status'))
+    assert.ok(await status.findByText(watching))
+    assert.ok(status.getByText('Saved actions: Fix failed Actions workflows'))
+    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
   })
+
+  for (const [actions, summary] of [
+    [
+      ['respond_to_reviewers', 'future_action', 'fix_ci'],
+      "Fix failed Actions workflows, Address review feedback, and actions GitHub Desktop can't show",
+    ],
+    [['future_action'], "actions GitHub Desktop can't show"],
+    [[], 'None'],
+  ] as const) {
+    it(`shows confirmed saved scope for ${
+      actions.join(', ') || 'no actions'
+    }`, async () => {
+      fetchEnrollment = async () => ({
+        ...enrollment,
+        allowed_actions: actions,
+      })
+      const view = toolbar(pr, null, { account: enabledAccount })
+      fireEvent.click(view.getByRole('button', { name }))
+      const status = within(view.getByRole('status'))
+      assert.ok(await status.findByText(`Saved actions: ${summary}`))
+      assert.ok(status.getByText(watching))
+    })
+  }
 
   it('starts collapsed when reopening a PR with no checks', () => {
     const view = toolbar(pr, null, { account: enabledAccount })
@@ -377,14 +405,16 @@ describe('Current branch pull request button', () => {
     )
     assert.deepStrictEqual(requests, [[enabledAccount, 'owner', 'repo', 42]])
     assert.ok(await dialog.findByText(notFound))
+    assert.strictEqual(dialog.queryByText(savedActions), null)
   })
 
-  it('ignores late enrollments after changing PR and account', async () => {
-    const first = deferred<IAPIAgentMergeEnrollment>()
+  it('clears saved scope after changing PR and ignores late enrollments after changing account', async () => {
     const second = deferred<IAPIAgentMergeEnrollment>()
-    fetchEnrollment = () => first.promise
+    const third = deferred<IAPIAgentMergeEnrollment>()
+    fetchEnrollment = async () => enrollment
     const view = toolbar(pr, null, { account: enabledAccount })
     fireEvent.click(view.getByRole('button', { name }))
+    assert.ok(await view.findByText(savedActions))
     const nextPR = new PullRequest(
       pr.created,
       pr.title,
@@ -397,22 +427,30 @@ describe('Current branch pull request button', () => {
     )
     fetchEnrollment = () => second.promise
     view.update(nextPR)
-    first.resolve(enrollment)
-    await new Promise(resolve => setImmediate(resolve))
     assert.ok(view.getByText(loading))
     assert.strictEqual(view.queryByText(watching), null)
+    assert.strictEqual(view.queryByText(savedActions), null)
+
+    fetchEnrollment = () => third.promise
+    view.update(pr)
+    second.resolve(enrollment)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(view.getByText(loading))
+    assert.strictEqual(view.queryByText(savedActions), null)
+
     fetchEnrollment = async () => null
-    view.update(nextPR, otherAccount)
-    assert.strictEqual(view.queryByText(watching), null)
+    view.update(pr, otherAccount)
     assert.deepStrictEqual(requests, [
       [enabledAccount, 'owner', 'repo', 42],
       [enabledAccount, 'owner', 'repo', 43],
-      [otherAccount, 'owner', 'repo', 43],
+      [enabledAccount, 'owner', 'repo', 42],
+      [otherAccount, 'owner', 'repo', 42],
     ])
-    second.resolve(enrollment)
+    third.resolve(enrollment)
     await new Promise(resolve => setImmediate(resolve))
     assert.ok(await view.findByText(notFound))
     assert.strictEqual(view.queryByText(watching), null)
+    assert.strictEqual(view.queryByText(savedActions), null)
   })
 
   it('refreshes once on return and ignores an older response for the same PR', async () => {
@@ -432,6 +470,7 @@ describe('Current branch pull request button', () => {
     first.resolve(enrollment)
     await new Promise(resolve => setImmediate(resolve))
     assert.ok(view.getByText(notFound))
+    assert.strictEqual(view.queryByText(savedActions), null)
     fireEvent.click(button)
     setFocus(false)
     setFocus(true)
@@ -457,20 +496,28 @@ describe('Current branch pull request button', () => {
     ])
   })
 
-  it('shows an enrollment read failure without hiding checks and retries on focus', async () => {
+  it('clears saved scope on refresh, shows a read failure, and retries on focus', async () => {
+    fetchEnrollment = async () => enrollment
+    const view = toolbar(pr, successfulChecks, { account: enabledAccount })
+    fireEvent.click(view.getByRole('button', { name }))
+    assert.ok(await view.findByText(savedActions))
     fetchEnrollment = async () => {
       throw new Error('network failed')
     }
-    const view = toolbar(pr, successfulChecks, { account: enabledAccount })
-    fireEvent.click(view.getByRole('button', { name }))
+    setFocus(false)
+    setFocus(true)
+    assert.ok(view.getByText(loading))
+    assert.strictEqual(view.queryByText(savedActions), null)
     assert.ok(await view.findByText('Could not load agent merge status'))
+    assert.strictEqual(view.queryByText(savedActions), null)
     assert.ok(view.getByText('CI'))
     fetchEnrollment = async () => enrollment
     setFocus(false)
     setFocus(true)
     assert.ok(view.getByText(loading))
     assert.ok(await view.findByText(watching))
-    assert.strictEqual(requests.length, 2)
+    assert.ok(view.getByText(savedActions))
+    assert.strictEqual(requests.length, 3)
   })
 
   it('does not read enrollment with an account for another endpoint', () => {
