@@ -1472,10 +1472,11 @@ async function main() {
             }
             if (!bodyText) {
               const srcdoc = iframe.getAttribute('srcdoc') ?? ''
-              bodyText = srcdoc
-                .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-                .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-                .replace(/<[^>]+>/g, ' ')
+              const doc = new DOMParser().parseFromString(srcdoc, 'text/html')
+              for (const el of doc.querySelectorAll('script, style')) {
+                el.remove()
+              }
+              bodyText = doc.body?.textContent ?? ''
             }
             push(bodyText)
           }
