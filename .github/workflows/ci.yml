@@ -154,6 +154,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           arch: ${{ matrix.arch }}
+          update-submodules: 'false'
       - name: Validate macOS version
         if: runner.os == 'macOS'
         run: npm run validate-macos-version
@@ -318,6 +319,7 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           arch: ${{ matrix.arch }}
+          update-submodules: 'false'
       - name: Prepare testing environment
         run: npm run test:setup
         env:
@@ -373,6 +375,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           arch: ${{ matrix.arch }}
           install-ffmpeg: 'true'
+          update-submodules: 'false'
       - name: Validate notarization API-key secrets
         if:
           runner.os == 'macOS' && contains(fromJSON('["production", "beta",

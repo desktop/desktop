@@ -12,6 +12,10 @@ inputs:
     description: Whether to install ffmpeg on Windows.
     required: false
     default: 'false'
+  update-submodules:
+    description: Update submodules unless checkout already did so for this ref.
+    required: false
+    default: 'true'
 
 runs:
   using: composite
@@ -32,6 +36,11 @@ runs:
         } catch {
           Write-Warning "Could not add Windows Defender exclusions: $_"
         }
+
+    - name: Update submodules for the current checkout
+      if: ${{ inputs.update-submodules != 'false' }}
+      shell: bash
+      run: git submodule update --init --recursive
 
     - name: Use Node.js ${{ inputs.node-version }}
       uses: actions/setup-node@v6
