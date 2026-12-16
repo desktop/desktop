@@ -198,9 +198,10 @@ describe('Current branch pull request button', () => {
   const notFound = 'Agent merge is not enabled or not available'
   const permissionsLoading = 'Checking agent merge permissions…'
   const permissionsUnavailable = 'Agent merge permissions unavailable'
-  const permissions = 'Permissions: Enable allowed; disable not allowed.'
+  const permissionsPrefix = 'GitHub-reported permissions (not eligibility):'
+  const permissions = `${permissionsPrefix} enable allowed; disable not allowed.`
   const savedActions = /saved actions/i
-  const disclosure = { name: 'Agent merge settings' }
+  const disclosure = { name: 'Agent merge details' }
   const checklist = { name: 'Actions (read-only)' }
   const disabledAccount = new Account(
     'viewer',
@@ -605,12 +606,88 @@ describe('Current branch pull request button', () => {
     await new Promise(resolve => setImmediate(resolve))
     assert.strictEqual(view.queryByRole('button', disclosure), null)
 
+    const recovered = deferred<IAPIAgentMergeEnrollment>()
+    fetchEnrollment = () => recovered.promise
     fetchCapabilities = async () => capabilities
     setFocus(false)
     setFocus(true)
     assert.ok(await view.findByText(permissions))
+    assert.ok(view.getByText(loading))
+    assert.strictEqual(view.queryByText(savedActions), null)
     assert.ok(view.getByRole('button', { ...disclosure, expanded: true }))
+    recovered.resolve(enrollment)
+    assert.ok(await view.findByText(savedActions))
     assert.ok(view.getByRole('group', checklist).matches(':disabled'))
+  })
+
+  it('keeps explicit permissions on blur and renders no write controls', async () => {
+    const interactive = (view: ReturnType<typeof render>) =>
+      Array.from(
+        view.container.querySelectorAll<HTMLElement>(
+          'button, input, select, textarea, a[href]'
+        )
+      ).filter(element => !element.matches(':disabled'))
+    const pending = deferred<IAPIAgentMergeCapabilities>()
+    fetchEnrollment = async () => enrollment
+    fetchCapabilities = () => pending.promise
+    const view = render(
+      <AgentMergeRow account={enabledAccount} pullRequest={pr} />
+    )
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.ok(await view.findByText(savedActions))
+    assert.ok(view.getByText(permissionsLoading))
+    assert.deepStrictEqual(interactive(view), [
+      view.getByRole('button', disclosure),
+    ])
+
+    pending.resolve({
+      ...capabilities,
+      viewerCanDisableAgentMerge: true,
+    })
+    const granted = `${permissionsPrefix} enable allowed; disable allowed.`
+    assert.ok(await view.findByText(granted))
+    setFocus(false)
+    assert.ok(view.getByText(granted))
+    assert.strictEqual(view.queryByText(permissionsUnavailable), null)
+    assert.deepStrictEqual(interactive(view), [
+      view.getByRole('button', disclosure),
+    ])
+
+    fetchCapabilities = async () => {
+      throw new Error('GraphQL access unavailable')
+    }
+    setFocus(true)
+    assert.ok(await view.findByText(permissionsUnavailable))
+    assert.deepStrictEqual(interactive(view), [
+      view.getByRole('button', disclosure),
+    ])
+  })
+
+  it('ignores a stale capability read after a reused row changes only PR', async () => {
+    const stale = deferred<IAPIAgentMergeCapabilities>()
+    fetchCapabilities = () => stale.promise
+    const view = render(
+      <AgentMergeRow account={enabledAccount} pullRequest={pr} />
+    )
+    const nextPR = new PullRequest(
+      pr.created,
+      pr.title,
+      43,
+      pr.head,
+      pr.base,
+      pr.author,
+      pr.draft,
+      pr.body
+    )
+    fetchCapabilities = async () => capabilities
+    view.rerender(
+      <AgentMergeRow account={enabledAccount} pullRequest={nextPR} />
+    )
+    assert.ok(await view.findByText(permissions))
+    stale.resolve({ ...capabilities, viewerCanSeeAgentMerge: false })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(view.getByText(permissions))
+    assert.ok(view.getByRole('button', disclosure))
   })
 
   it('ignores a stale denial from a different account and reports null permissions as unknown', async () => {
@@ -625,7 +702,7 @@ describe('Current branch pull request button', () => {
       viewerCanEnableAgentMerge: null,
     })
     view.update(pr, otherAccount)
-    const summary = 'Permissions: Enable unknown; disable not allowed.'
+    const summary = `${permissionsPrefix} enable unknown; disable not allowed.`
     assert.ok(await view.findByText(summary))
     pending.resolve({ ...capabilities, viewerCanSeeAgentMerge: false })
     await new Promise(resolve => setImmediate(resolve))

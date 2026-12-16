@@ -132,7 +132,7 @@ export class AgentMergeRow extends React.PureComponent<
 
   public readonly state: IAgentMergeRowState = {
     enrollment: 'loading',
-    capabilities: 'unavailable',
+    capabilities: 'loading',
     visibilityDenied: false,
     expanded: false,
   }
@@ -149,6 +149,7 @@ export class AgentMergeRow extends React.PureComponent<
       this.invalidateRead()
       this.setState({
         enrollment: 'loading',
+        capabilities: 'loading',
         visibilityDenied: false,
         expanded: false,
       })
@@ -165,7 +166,6 @@ export class AgentMergeRow extends React.PureComponent<
 
   private invalidateRead = () => {
     this.activeRead = null
-    this.setState({ capabilities: 'unavailable' })
   }
 
   private refresh = () => {
@@ -181,7 +181,11 @@ export class AgentMergeRow extends React.PureComponent<
 
     const read = Symbol()
     this.activeRead = read
-    this.setState({ capabilities: 'loading' })
+    // Recovering from a denial must not reveal saved scope until REST confirms it.
+    this.setState(s => ({
+      capabilities: 'loading',
+      enrollment: s.visibilityDenied ? 'loading' : s.enrollment,
+    }))
     const { account, pullRequest } = this.props
     const { owner, name } = pullRequest.base.gitHubRepository
     const prNumber = pullRequest.pullRequestNumber
@@ -286,7 +290,7 @@ function getAgentMergePermissionSummary(
 
   const describe = (permission: boolean | null) =>
     permission === null ? 'unknown' : permission ? 'allowed' : 'not allowed'
-  return `Permissions: Enable ${describe(
+  return `GitHub-reported permissions (not eligibility): enable ${describe(
     capabilities.viewerCanEnableAgentMerge
   )}; disable ${describe(capabilities.viewerCanDisableAgentMerge)}.`
 }
@@ -302,8 +306,8 @@ function renderAgentMergeRow(
       <Octicon symbol={octicons.copilot} />
       {status}
       <Button
-        ariaLabel="Agent merge settings"
-        tooltip="Agent merge settings"
+        ariaLabel="Agent merge details"
+        tooltip="Agent merge details"
         ariaExpanded={expanded}
         ariaControls={expanded ? 'agent-merge-settings' : undefined}
         onClick={toggle}
