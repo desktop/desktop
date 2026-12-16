@@ -116,6 +116,11 @@ interface IAgentMergeRowState {
   readonly expanded: boolean
 }
 
+const agentMergeIdentity = ({ account, pullRequest }: IAgentMergeRowProps) =>
+  `${getAccountKey(account)}/${account.id}/${
+    pullRequest.base.gitHubRepository.fullName
+  }/${pullRequest.pullRequestNumber}`
+
 /** Read-only Agent Merge status for the current pull request. */
 export class AgentMergeRow extends React.PureComponent<
   IAgentMergeRowProps,
@@ -140,6 +145,14 @@ export class AgentMergeRow extends React.PureComponent<
     window.addEventListener('blur', this.invalidateRead)
     document.addEventListener('visibilitychange', this.refresh)
     this.refresh()
+  }
+
+  public componentDidUpdate(prevProps: IAgentMergeRowProps) {
+    if (agentMergeIdentity(prevProps) !== agentMergeIdentity(this.props)) {
+      this.invalidateRead()
+      this.setState({ enrollment: 'loading' })
+      this.refresh()
+    }
   }
 
   public componentWillUnmount() {
@@ -688,9 +701,7 @@ export class CICheckRunPopover extends React.PureComponent<
               this.renderPullRequestHeader(pullRequest)}
             {showAgentMerge && (
               <AgentMergeRow
-                key={`${getAccountKey(account)}/${account.id}/${
-                  baseRepository.fullName
-                }/${pullRequest.pullRequestNumber}`}
+                key={agentMergeIdentity({ account, pullRequest })}
                 account={account}
                 pullRequest={pullRequest}
               />
