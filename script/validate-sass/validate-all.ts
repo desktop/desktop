@@ -1,5 +1,5 @@
 import * as path from 'path'
-import * as glob from 'glob'
+import { glob } from 'fs/promises'
 import { listUnencodedSassVariables, SassVariable } from './validate-file'
 
 export async function verifyInjectedSassVariables(
@@ -13,12 +13,13 @@ export async function verifyInjectedSassVariables(
 
   const root = path.dirname(outRoot)
 
-  const allStyleSheets = path.join(outRoot, '*.css')
-  const stylesheets = glob.sync(allStyleSheets)
+  const stylesheets = new Array<string>()
 
   const unencodedVariables = new Array<SassVariable>()
 
-  for (const stylesheet of stylesheets) {
+  for await (const name of glob('*.css', { cwd: outRoot })) {
+    const stylesheet = path.join(outRoot, name)
+    stylesheets.push(stylesheet)
     const relativePath = path.relative(root, stylesheet)
     console.log(`  Checking stylesheet: ${relativePath}…`)
     const result = await listUnencodedSassVariables(stylesheet)
