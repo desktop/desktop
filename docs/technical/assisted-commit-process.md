@@ -53,7 +53,7 @@ flowchart TD
 
 ## Propose commit groups and messages
 
-The planner receives only the analysis view, not private snapshot handles or authority to perform Git operations. Supplied units are indivisible: the planner cannot invent finer hunks, author patches, include unselected content, or edit working-tree files. It proposes one or more commits, or one whole-selection message when it cannot split confidently. There is no model-selected refusal outcome; Desktop still rejects malformed responses and invalid plans.
+The planner receives only the analysis view, not private snapshot handles or authority to perform Git operations. Atomic units are indivisible; `text-hunk` units may be assigned whole in `changeIds` or partitioned by 1-based changed-line ranges in `partialChanges` (covering `1..changedLineCount` exactly once). The planner cannot author arbitrary patches, include unselected content, or edit working-tree files. It proposes one or more commits, or one whole-selection message when it cannot split confidently. There is no model-selected refusal outcome; Desktop still rejects malformed responses and invalid plans.
 
 ```mermaid
 flowchart TD

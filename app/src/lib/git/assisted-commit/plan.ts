@@ -1,5 +1,7 @@
 import { join } from 'path'
 import {
+  IAssistedCommitLineRange,
+  IAssistedCommitPartialChange,
   IAssistedCommitPlan,
   IAssistedCommitPlanCommit,
   IAssistedCommitSingleCommit,
@@ -89,12 +91,26 @@ function parsePlan(
   if (groups.length === 0) {
     return invalidPlan('Commit plan must contain at least one commit')
   }
-  const known = new Set(data.snapshot.analysis.changes.map(change => change.id))
-  const owned = new Set<string>()
+  const changeById = new Map(
+    data.snapshot.analysis.changes.map(change => [change.id, change])
+  )
+  const hunkLineCounts = new Map<string, number>()
+  for (const file of data.files) {
+    for (const hunk of file.hunks) {
+      hunkLineCounts.set(hunk.id, hunk.changedLineCount)
+    }
+  }
+  const ownedWhole = new Set<string>()
+  const ownedPartialLines = new Map<string, Set<number>>()
   const commits: IAssistedCommitPlanCommit[] = []
-  const emptySelection = known.size === 0 && data.request.allowEmptyCommit
+  const emptySelection = changeById.size === 0 && data.request.allowEmptyCommit
   for (const group of groups) {
-    const commit = checkedObject(group, ['title', 'description', 'changeIds'])
+    const commit = checkedObject(group, [
+      'title',
+      'description',
+      'changeIds',
+      'partialChanges',
+    ])
     if (
       typeof commit.title !== 'string' ||
       commit.title.trim().length === 0 ||
@@ -112,19 +128,92 @@ function parsePlan(
       )
     }
     const ids = checkedArray(commit.changeIds)
-    if (ids.length === 0 && !(emptySelection && groups.length === 1)) {
+    const rawPartials =
+      commit.partialChanges === undefined
+        ? []
+        : checkedArray(commit.partialChanges)
+    if (
+      ids.length === 0 &&
+      rawPartials.length === 0 &&
+      !(emptySelection && groups.length === 1)
+    ) {
       return invalidPlan('A commit group cannot be empty')
     }
     const changeIds: string[] = []
     for (const id of ids) {
-      if (typeof id !== 'string' || !known.has(id)) {
+      if (typeof id !== 'string' || !changeById.has(id)) {
         return invalidPlan('Commit plan contains an unknown selected change ID')
       }
-      if (owned.has(id)) {
+      if (ownedWhole.has(id) || ownedPartialLines.has(id)) {
         return invalidPlan('A selected change ID occurs more than once')
       }
-      owned.add(id)
+      ownedWhole.add(id)
       changeIds.push(id)
+    }
+    const partialChanges: IAssistedCommitPartialChange[] = []
+    const commitPartialIds = new Set<string>()
+    for (const entry of rawPartials) {
+      const partial = checkedObject(entry, ['changeId', 'lineRanges'])
+      const changeId = partial.changeId
+      if (typeof changeId !== 'string' || !changeById.has(changeId)) {
+        return invalidPlan('Commit plan contains an unknown selected change ID')
+      }
+      const lineCount = hunkLineCounts.get(changeId)
+      if (lineCount === undefined) {
+        return invalidPlan(
+          'Partial line ranges are only supported for text-hunk changes'
+        )
+      }
+      if (ownedWhole.has(changeId) || commitPartialIds.has(changeId)) {
+        return invalidPlan(
+          'A selected change ID cannot be duplicated or combined with partial line ranges'
+        )
+      }
+      commitPartialIds.add(changeId)
+      const rawRanges = checkedArray(partial.lineRanges)
+      if (rawRanges.length === 0) {
+        return invalidPlan(
+          'A partial change must include at least one line range'
+        )
+      }
+      let ownedLines = ownedPartialLines.get(changeId)
+      if (ownedLines === undefined) {
+        ownedLines = new Set<number>()
+        ownedPartialLines.set(changeId, ownedLines)
+      }
+      const lineRanges: IAssistedCommitLineRange[] = []
+      for (const rawRange of rawRanges) {
+        const range = checkedObject(rawRange, ['start', 'end'])
+        const { start, end } = range
+        if (
+          typeof start !== 'number' ||
+          typeof end !== 'number' ||
+          !Number.isInteger(start) ||
+          !Number.isInteger(end) ||
+          start < 1 ||
+          end < start ||
+          end > lineCount
+        ) {
+          return invalidPlan(
+            'Partial line ranges must be valid 1-based inclusive integer bounds'
+          )
+        }
+        for (let line = start; line <= end; line++) {
+          if (ownedLines.has(line)) {
+            return invalidPlan(
+              'A selected changed line occurs more than once across commits'
+            )
+          }
+          ownedLines.add(line)
+        }
+        lineRanges.push(Object.freeze({ start, end }))
+      }
+      partialChanges.push(
+        Object.freeze({
+          changeId,
+          lineRanges: Object.freeze(lineRanges),
+        })
+      )
     }
     commits.push(
       Object.freeze({
@@ -133,11 +222,25 @@ function parsePlan(
           ? { description: commit.description }
           : {}),
         changeIds: Object.freeze(changeIds),
+        ...(partialChanges.length > 0
+          ? { partialChanges: Object.freeze(partialChanges) }
+          : {}),
       })
     )
   }
-  if (owned.size !== known.size) {
-    return invalidPlan('Commit plan omits selected change IDs')
+  for (const [id] of changeById) {
+    if (ownedWhole.has(id)) {
+      continue
+    }
+    const lineCount = hunkLineCounts.get(id)
+    const ownedLines = ownedPartialLines.get(id)
+    if (
+      lineCount === undefined ||
+      ownedLines === undefined ||
+      ownedLines.size !== lineCount
+    ) {
+      return invalidPlan('Commit plan omits selected change IDs')
+    }
   }
   return Object.freeze({
     snapshotId: data.snapshot.id,
@@ -147,13 +250,32 @@ function parsePlan(
 
 function cumulativeContent(
   file: IFrozenFile,
-  selectedIds: ReadonlySet<string>
+  selectedIds: ReadonlySet<string>,
+  selectedLines: ReadonlyMap<string, ReadonlySet<number>>
 ): Buffer {
   const lines = splitByteLines(file.baseBytes)
   const buffers: Buffer[] = []
   let cursor = 0
+  let trailingUnterminatedPartialLine = false
+  const appendBuffer = (chunk: Buffer, fromPartialHunk: boolean) => {
+    if (chunk.length === 0) {
+      return
+    }
+    if (trailingUnterminatedPartialLine) {
+      throw new AssistedCommitError(
+        'unsafe-plan',
+        'Partial hunk boundary would concatenate an unterminated line with following content',
+        { diagnostic: 'plan-rejected' }
+      )
+    }
+    buffers.push(chunk)
+    trailingUnterminatedPartialLine =
+      fromPartialHunk && chunk[chunk.length - 1] !== 0x0a
+  }
   for (const hunk of file.hunks) {
-    if (!selectedIds.has(hunk.id)) {
+    const whole = selectedIds.has(hunk.id)
+    const owned = selectedLines.get(hunk.id)
+    if (!whole && (owned === undefined || owned.size === 0)) {
       continue
     }
     if (hunk.start < cursor || hunk.end > lines.length) {
@@ -163,19 +285,32 @@ function cumulativeContent(
         { diagnostic: 'plan-rejected' }
       )
     }
-    buffers.push(
-      Buffer.concat(lines.slice(cursor, hunk.start)),
-      hunk.replacement
-    )
+    appendBuffer(Buffer.concat(lines.slice(cursor, hunk.start)), false)
+    if (whole) {
+      appendBuffer(hunk.replacement, false)
+    } else if (owned !== undefined) {
+      for (const line of hunk.lines) {
+        if (line.type === 'context') {
+          appendBuffer(line.bytes, true)
+        } else if (line.type === 'add') {
+          if (owned.has(line.changeLineIndex)) {
+            appendBuffer(line.bytes, true)
+          }
+        } else if (!owned.has(line.changeLineIndex)) {
+          appendBuffer(line.bytes, true)
+        }
+      }
+    }
     cursor = hunk.end
   }
-  buffers.push(Buffer.concat(lines.slice(cursor)))
+  appendBuffer(Buffer.concat(lines.slice(cursor)), false)
   return Buffer.concat(buffers)
 }
 
 async function materializeTree(
   data: IAssistedCommitData,
   selectedIds: ReadonlySet<string>,
+  selectedLines: ReadonlyMap<string, ReadonlySet<number>>,
   indexPath: string
 ): Promise<string> {
   const entries = []
@@ -184,7 +319,11 @@ async function materializeTree(
       if (selectedIds.has(file.atomicId)) {
         entries.push(...fileTreeUpdates(file))
       }
-    } else if (file.hunks.some(h => selectedIds.has(h.id))) {
+    } else if (
+      file.hunks.some(
+        h => selectedIds.has(h.id) || (selectedLines.get(h.id)?.size ?? 0) > 0
+      )
+    ) {
       if (file.selected === null) {
         throw new AssistedCommitError(
           'unsafe-plan',
@@ -192,7 +331,10 @@ async function materializeTree(
           { diagnostic: 'plan-rejected' }
         )
       }
-      const sha = await hashBlob(data, cumulativeContent(file, selectedIds))
+      const sha = await hashBlob(
+        data,
+        cumulativeContent(file, selectedIds, selectedLines)
+      )
       entries.push({ path: file.file.path, entry: { ...file.selected, sha } })
     }
   }
@@ -262,15 +404,29 @@ export async function validateAssistedCommitPlan(
     await verifySelectedFiles(data)
     const trees: string[] = []
     const selectedIds = new Set<string>()
+    const selectedLines = new Map<string, Set<number>>()
     let previous = data.baseTree
     for (const [index, commit] of plan.commits.entries()) {
       checkAssistedCommitCancellation(options.signal)
       commit.changeIds.forEach(id => selectedIds.add(id))
+      for (const partial of commit.partialChanges ?? []) {
+        let lines = selectedLines.get(partial.changeId)
+        if (lines === undefined) {
+          lines = new Set<number>()
+          selectedLines.set(partial.changeId, lines)
+        }
+        for (const range of partial.lineRanges) {
+          for (let line = range.start; line <= range.end; line++) {
+            lines.add(line)
+          }
+        }
+      }
       let tree: string
       try {
         tree = await materializeTree(
           data,
           selectedIds,
+          selectedLines,
           join(data.temporaryDirectory, `plan-index-${index}`)
         )
       } catch (error) {

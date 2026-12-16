@@ -20,7 +20,8 @@ export function extractSecretScanningResults(
 
     const { description, details } = match.groups
     if (!details.includes('locations:')) {
-      continue
+      log.warn('Unable to parse Push Protection secret locations')
+      return []
     }
     const bypassURL = details.match(
       /^[ \t]*(?<url>[a-z][a-z0-9+.-]*:\/\/[^\r\n]*?) *$/im

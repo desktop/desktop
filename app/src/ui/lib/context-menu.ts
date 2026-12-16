@@ -1,4 +1,3 @@
-const RestrictedFileExtensions = ['.cmd', '.exe', '.bat', '.sh']
 export const CopyFilePathLabel = __DARWIN__
   ? 'Copy File Path'
   : 'Copy file path'
@@ -30,10 +29,3 @@ export const TrashNameLabel = __WIN32__ ? 'Recycle Bin' : 'Trash'
 export const OpenWithDefaultProgramLabel = __DARWIN__
   ? 'Open with Default Program'
   : 'Open with default program'
-
-export function isSafeFileExtension(extension: string): boolean {
-  if (__WIN32__) {
-    return RestrictedFileExtensions.indexOf(extension.toLowerCase()) === -1
-  }
-  return true
-}

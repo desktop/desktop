@@ -58,6 +58,18 @@ describe('extracting Push Protection results', () => {
     assert.deepEqual(extractSecretScanningResults(invalid + valid), [])
   })
 
+  it('rejects all results when a secret block has no locations section', () => {
+    const valid = remoteMessage('https://example.test/unblock/1')
+    const incomplete = remoteMessage('https://example.test/unblock/2').replace(
+      ' locations:',
+      ''
+    )
+
+    for (const message of [valid + incomplete, incomplete + valid]) {
+      assert.deepEqual(extractSecretScanningResults(message), [])
+    }
+  })
+
   it('keeps multiple secrets and their locations separate', () => {
     const secrets = extractSecretScanningResults(
       remoteMessage('https://example.test/unblock/1') +

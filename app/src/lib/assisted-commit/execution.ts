@@ -369,9 +369,15 @@ export async function recordAssistedCommitStats(
     throw new Error('Completed assisted commit run has no validated plan')
   }
   for (const commit of plan.plan.commits) {
+    const partialIds = new Set(
+      (commit.partialChanges ?? []).map(partial => partial.changeId)
+    )
     const paths = new Set(
       snapshot.analysis.changes
-        .filter(change => commit.changeIds.includes(change.id))
+        .filter(
+          change =>
+            commit.changeIds.includes(change.id) || partialIds.has(change.id)
+        )
         .map(change => change.path)
     )
     const partialSelection = run.request.files.some(

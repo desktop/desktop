@@ -59,6 +59,9 @@ interface IDiffProps {
   /** The diff that should be rendered */
   readonly diff: IDiff
 
+  /** Whether the currently displayed diff is stale while another loads. */
+  readonly isLoadingDiff: boolean
+
   /**
    * Contents of the old and new files related to the current text diff.
    */
@@ -78,12 +81,6 @@ interface IDiffProps {
 
   /** Whether or not to show the diff check marks indicating inclusion in a commit */
   readonly showDiffCheckMarks: boolean
-
-  /**
-   * Called when the user requests to open a binary file in an the
-   * system-assigned application for said file type.
-   */
-  readonly onOpenBinaryFile: (fullPath: string) => void
 
   /** Called when the user requests to open a submodule. */
   readonly onOpenSubmodule?: (fullPath: string) => void
@@ -278,7 +275,7 @@ export class Diff extends React.Component<IDiffProps, IDiffState> {
       <BinaryFile
         path={this.props.file.path}
         repository={this.props.repository}
-        onOpenBinaryFile={this.props.onOpenBinaryFile}
+        disabled={this.props.isLoadingDiff}
       />
     )
   }

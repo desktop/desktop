@@ -73,7 +73,7 @@ type CommitMessageTestInstance = {
   ) => Promise<void>
 }
 
-function createAccount() {
+function createAccount(features?: ReadonlyArray<string>) {
   return new Account(
     'mona',
     'https://api.github.com',
@@ -84,7 +84,8 @@ function createAccount() {
     'Mona Lisa',
     'free',
     'https://copilot-proxy.githubusercontent.com',
-    true
+    true,
+    features
   )
 }
 
@@ -592,31 +593,18 @@ describe('CommitMessage', () => {
       assert.strictEqual(requests.length, 0)
     })
 
-    it('does not offer assisted commit modes for an opted-in account without preview features', () => {
-      const account = createAccount()
+    it('offers assisted commit modes for a production account in the rollout', t => {
+      const previousChannel = __RELEASE_CHANNEL__
+      Object.assign(globalThis, { __RELEASE_CHANNEL__: 'production' })
+      t.after(() => {
+        Object.assign(globalThis, { __RELEASE_CHANNEL__: previousChannel })
+      })
       const { rerender } = renderWithCommitModes()
       delete process.env[PreviewFeaturesEnv]
       rerender({
-        accounts: [
-          new Account(
-            account.login,
-            account.endpoint,
-            account.token,
-            account.emails,
-            account.avatarURL,
-            account.id,
-            account.name,
-            account.plan,
-            account.copilotEndpoint,
-            true,
-            ['desktop_copilot_assisted_commits']
-          ),
-        ],
+        accounts: [createAccount(['desktop_copilot_assisted_commits'])],
       })
-      assert.equal(
-        screen.queryByRole('button', { name: 'Choose how to commit' }),
-        null
-      )
+      assert.ok(screen.getByRole('button', { name: 'Choose how to commit' }))
     })
 
     it('does not offer commit modes when the feature is disabled', () => {
@@ -896,11 +884,14 @@ describe('CommitMessage', () => {
       fireEvent.click(
         screen.getByRole('button', { name: 'Choose how to commit' })
       )
-      assert.strictEqual(
-        screen
-          .getByRole('menuitemradio', { name: /Commit with Copilot/ })
-          .getAttribute('aria-checked'),
-        'true'
+      const copilotModeOption = screen.getByRole('menuitemradio', {
+        name: /Commit with Copilot/,
+      })
+      assert.strictEqual(copilotModeOption.getAttribute('aria-checked'), 'true')
+      assert.ok(
+        screen.getByText(
+          'Copilot groups the selected changes into one or more commits and writes a message for each.'
+        )
       )
 
       fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })

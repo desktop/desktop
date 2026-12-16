@@ -2,6 +2,8 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert'
 import {
   endpointSatisfies,
+  supportsShortLivedTokens,
+  updateEndpointVersion,
   VersionConstraint,
 } from '../../src/lib/endpoint-capabilities'
 import { SemVer, parse } from 'semver'
@@ -62,6 +64,35 @@ describe('endpoint-capabilities', () => {
         ),
         true
       )
+    })
+  })
+
+  describe('supportsShortLivedTokens', () => {
+    it('supports github.com and ghe.com', () => {
+      assert.equal(supportsShortLivedTokens(getDotComAPIEndpoint()), true)
+      assert.equal(
+        supportsShortLivedTokens('https://api.customer.ghe.com'),
+        true
+      )
+    })
+
+    it('supports GHES 3.23.0 and newer, and rejects older or unknown versions', () => {
+      assert.equal(
+        supportsShortLivedTokens('https://unknown-ghes.example.com/api/v3'),
+        false
+      )
+
+      const older = 'https://ghes-322.example.com/api/v3'
+      updateEndpointVersion(older, '3.22.9')
+      assert.equal(supportsShortLivedTokens(older), false)
+
+      const minimum = 'https://ghes-323.example.com/api/v3'
+      updateEndpointVersion(minimum, '3.23.0')
+      assert.equal(supportsShortLivedTokens(minimum), true)
+
+      const newer = 'https://ghes-324.example.com/api/v3'
+      updateEndpointVersion(newer, '3.24.1')
+      assert.equal(supportsShortLivedTokens(newer), true)
     })
   })
 })

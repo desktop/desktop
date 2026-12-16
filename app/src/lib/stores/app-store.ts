@@ -5035,6 +5035,19 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   /** This shouldn't be called directly. See `Dispatcher`. */
   public async _showFoldout(foldout: Foldout): Promise<void> {
+    if (
+      (foldout.type === FoldoutType.Branch ||
+        foldout.type === FoldoutType.Worktree) &&
+      this.selectedRepository instanceof Repository &&
+      (isAssistedCommitRepositoryLocked(
+        this.repositoryStateCache.get(this.selectedRepository).changesState
+          .assistedCommit
+      ) ||
+        isRepositoryAffectedByAssistedCommit(this.selectedRepository.path))
+    ) {
+      return
+    }
+
     this.currentFoldout = foldout
 
     // Showing the worktree foldout makes the worktree dropdown visible even

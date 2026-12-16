@@ -292,7 +292,8 @@ export class CopilotCommitPanel extends React.Component<
         <>
           <div className="title working">Copilot is on it…</div>
           <div className="description">
-            Splitting your changes into commits and writing their messages.
+            Grouping your changes into one or more commits and writing a message
+            for each.
           </div>
         </>
       )
@@ -311,10 +312,10 @@ export class CopilotCommitPanel extends React.Component<
 
     const description =
       filesSelectedCount === 0
-        ? 'Select the changes you want to commit and Copilot will split them into commits and write their messages.'
-        : `Copilot will split the ${filesSelectedCount} selected ${
+        ? 'Select the changes you want to commit and Copilot will group them into one or more commits and write a message for each.'
+        : `Copilot will group the ${filesSelectedCount} selected ${
             filesSelectedCount === 1 ? 'file' : 'files'
-          } into commits and write their messages.`
+          } into one or more commits and write a message for each.`
 
     return (
       <>
@@ -373,7 +374,7 @@ export class CopilotCommitPanel extends React.Component<
                 this.props.runState.kind !== 'idle'
               ? getRunStatus(this.props.runState)
               : this.props.isWorking
-              ? 'Copilot is splitting your changes into commits'
+              ? 'Copilot is grouping your changes into one or more commits'
               : null
           }
         />

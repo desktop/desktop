@@ -9,6 +9,7 @@ import { assistedCommitErrorCauses } from '../../src/lib/assisted-commit-run'
 import { ErrorWithMetadata } from '../../src/lib/error-with-metadata'
 import { CopilotAssistedCommitError } from '../../src/lib/copilot-assisted-commit'
 import { CopilotError } from '../../src/lib/copilot-error'
+import { CopilotSessionError } from '../../src/lib/copilot-operation'
 import { AccountRequiresSignInError } from '../../src/lib/credential-sessions'
 import {
   AssistedCommitError,
@@ -166,7 +167,137 @@ describe('assisted commit processing metrics', () => {
         'copilotAssistedCommitErrorCount',
         'copilotAssistedCommitErrorOtherCount',
         measure,
+        'copilotAssistedCommitOtherUnknownCount',
       ])
+    }
+  })
+
+  it('records exactly one bounded sub-reason for invalid-request failures', async () => {
+    const cases: ReadonlyArray<readonly [unknown, AssistedCommitMeasure]> = [
+      [
+        new CopilotAssistedCommitError('prompt-too-large', 'Too large'),
+        'copilotAssistedCommitInvalidRequestPromptTooLargeCount',
+      ],
+      [
+        new AssistedCommitError('unsafe-selection', 'No delta', {
+          diagnostic: 'no-commit-delta',
+        }),
+        'copilotAssistedCommitInvalidRequestNoCommitDeltaCount',
+      ],
+      [
+        new AssistedCommitError('unsafe-selection', 'Partial mismatch', {
+          diagnostic: 'partial-conversion',
+        }),
+        'copilotAssistedCommitInvalidRequestPartialConversionCount',
+      ],
+      [
+        new AssistedCommitError('unsafe-selection', 'Submodule', {
+          diagnostic: 'submodule-or-conflict',
+        }),
+        'copilotAssistedCommitInvalidRequestSubmoduleOrConflictCount',
+      ],
+      [
+        new AssistedCommitError('unsafe-selection', 'Config key', {
+          diagnostic: 'repo-or-config',
+        }),
+        'copilotAssistedCommitInvalidRequestRepoOrConfigCount',
+      ],
+      [
+        new AssistedCommitError('unsafe-selection', 'Empty', {
+          diagnostic: 'selection-or-file',
+        }),
+        'copilotAssistedCommitInvalidRequestSelectionOrFileCount',
+      ],
+      [
+        new AssistedCommitError('unsafe-selection', 'Untagged fallback'),
+        'copilotAssistedCommitInvalidRequestSelectionOrFileCount',
+      ],
+      [
+        new AssistedCommitError('unsafe-selection', 'Recovered wrapper', {
+          cause: new AssistedCommitError('unsafe-selection', 'Active merge', {
+            diagnostic: 'submodule-or-conflict',
+          }),
+        }),
+        'copilotAssistedCommitInvalidRequestSubmoduleOrConflictCount',
+      ],
+      [
+        new CopilotAssistedCommitError('invalid-request', 'Invalid timeout'),
+        'copilotAssistedCommitInvalidRequestRepoOrConfigCount',
+      ],
+    ]
+    for (const [error, expectedReason] of cases) {
+      const counts = new Map<AssistedCommitMeasure, number>()
+      const metrics = createAssistedCommitMetrics(
+        true,
+        async (key, value = 1) => {
+          counts.set(key, (counts.get(key) ?? 0) + value)
+        }
+      )
+      metrics.failed(error, false)
+      await metrics.flush()
+      const reasons = [...counts].filter(([key]) =>
+        key.startsWith('copilotAssistedCommitInvalidRequest')
+      )
+      assert.deepStrictEqual(reasons, [[expectedReason, 1]])
+    }
+  })
+
+  it('records exactly one bounded sub-reason for other failures using structured metadata only', async () => {
+    const cases: ReadonlyArray<readonly [unknown, AssistedCommitMeasure]> = [
+      [
+        new CopilotSessionError('Rate limited', { statusCode: 429 }),
+        'copilotAssistedCommitOtherRateLimitCount',
+      ],
+      [
+        new CopilotError('Rate limited', 429),
+        'copilotAssistedCommitOtherRateLimitCount',
+      ],
+      [
+        new CopilotSessionError('Bad request', { statusCode: 400 }),
+        'copilotAssistedCommitOtherHttp4xxCount',
+      ],
+      [
+        new CopilotError('Forbidden', 403),
+        'copilotAssistedCommitOtherHttp4xxCount',
+      ],
+      [
+        new CopilotSessionError('Upstream failed', { statusCode: 503 }),
+        'copilotAssistedCommitOtherHttp5xxCount',
+      ],
+      [
+        new CopilotSessionError('Aborted', { errorType: 'session.aborted' }),
+        'copilotAssistedCommitOtherSessionErrorCount',
+      ],
+      [
+        new AggregateError([
+          new CopilotSessionError('Upstream failed', { statusCode: 502 }),
+          new CopilotSessionError('Rate limited', { statusCode: 429 }),
+        ]),
+        'copilotAssistedCommitOtherRateLimitCount',
+      ],
+      [
+        { statusCode: 429, errorType: 'rate_limit' },
+        'copilotAssistedCommitOtherUnknownCount',
+      ],
+      [
+        new Error('429 500 session.error'),
+        'copilotAssistedCommitOtherUnknownCount',
+      ],
+    ]
+    for (const [error, expectedReason] of cases) {
+      const counts = new Map<AssistedCommitMeasure, number>()
+      const metrics = createAssistedCommitMetrics(
+        true,
+        async (key, value = 1) => {
+          counts.set(key, (counts.get(key) ?? 0) + value)
+        }
+      )
+      metrics.failed(error, false)
+      await metrics.flush()
+      const reasons = [...counts].filter(([key]) =>
+        key.startsWith('copilotAssistedCommitOther')
+      )
+      assert.deepStrictEqual(reasons, [[expectedReason, 1]])
     }
   })
 
