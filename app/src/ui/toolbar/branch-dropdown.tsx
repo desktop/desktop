@@ -527,6 +527,7 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
 
     return (
       <CICheckRunPopover
+        pullRequest={this.openedFromPullRequestButton ? pr : undefined}
         prNumber={pr.pullRequestNumber}
         dispatcher={this.props.dispatcher}
         repository={pr.base.gitHubRepository}

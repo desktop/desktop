@@ -31,7 +31,7 @@ import {
   supportsRerunningChecks,
   supportsRerunningIndividualOrFailedChecks,
 } from '../../lib/endpoint-capabilities'
-import { getPullRequestCommitRef } from '../../models/pull-request'
+import { getPullRequestCommitRef, PullRequest } from '../../models/pull-request'
 import { enablePullRequestActions } from '../../lib/feature-flag'
 import { CICheckReRunButton } from './ci-check-re-run-button'
 import groupBy from 'lodash/groupBy'
@@ -71,6 +71,9 @@ interface ICICheckRunPopoverProps {
 
   /** The pull request's number. */
   readonly prNumber: number
+
+  /** Pull request identity to show when opened from the toolbar PR item. */
+  readonly pullRequest?: PullRequest
 
   readonly anchor: HTMLElement | null
 
@@ -424,17 +427,38 @@ export class CICheckRunPopover extends React.PureComponent<
     )
   }
 
+  private renderPullRequestHeader(pr: PullRequest) {
+    return (
+      <h2 id="ci-check-run-pr-title" className="sr-only">
+        Checks for pull request #{pr.pullRequestNumber} {pr.title}
+      </h2>
+    )
+  }
+
   public render() {
+    const { pullRequest } = this.props
+
     return (
       <div className="ci-check-list-popover">
         <Popover
           anchor={this.props.anchor}
           anchorPosition={PopoverAnchorPosition.Bottom}
           decoration={PopoverDecoration.Balloon}
-          ariaLabelledby="ci-check-run-header"
+          ariaLabelledby={
+            pullRequest === undefined
+              ? 'ci-check-run-header'
+              : 'ci-check-run-pr-title'
+          }
+          initialFocusSelector={
+            pullRequest !== undefined
+              ? '.ci-check-run-list-header button:enabled, .ci-check-list-item'
+              : undefined
+          }
           onClickOutside={this.props.closePopover}
         >
           <div className="ci-check-run-list-wrapper">
+            {pullRequest !== undefined &&
+              this.renderPullRequestHeader(pullRequest)}
             {this.renderHeader()}
             {this.renderList()}
           </div>

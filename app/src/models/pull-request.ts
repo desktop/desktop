@@ -42,6 +42,12 @@ export class PullRequest {
   ) {}
 }
 
+/** Returns the URL of the pull request in its base repository. */
+export function getPullRequestURL(pr: PullRequest): string | null {
+  const { htmlURL } = pr.base.gitHubRepository
+  return htmlURL === null ? null : `${htmlURL}/pull/${pr.pullRequestNumber}`
+}
+
 /** The types of pull request suggested next actions */
 export enum PullRequestSuggestedNextAction {
   PreviewPullRequest = 'PreviewPullRequest',

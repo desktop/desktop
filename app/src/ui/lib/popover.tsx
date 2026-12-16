@@ -16,7 +16,7 @@ import {
   Side,
   size,
 } from '@floating-ui/core'
-import { assertNever } from '../../lib/fatal-error'
+import { assertNever, forceUnwrap } from '../../lib/fatal-error'
 import { isMacOSSequoia, isMacOSSonoma, isMacOSVentura } from '../../lib/get-os'
 
 /**
@@ -88,6 +88,8 @@ interface IPopoverProps {
   readonly ariaLabelledby?: string
   readonly ariaDescribedBy?: string
   readonly trapFocus?: boolean // Default: true
+  /** Prefer an element within the popover on open, or focus the dialog itself. */
+  readonly initialFocusSelector?: string
   readonly decoration?: PopoverDecoration // Default: none
 
   /** Maximum height decided by clients of Popover */
@@ -111,10 +113,19 @@ export class Popover extends React.Component<IPopoverProps, IPopoverState> {
   public constructor(props: IPopoverProps) {
     super(props)
 
+    const { initialFocusSelector: selector } = props
+    const initialFocus = selector
+      ? () => {
+          const dialog = forceUnwrap('No popover', this.containerDivRef.current)
+          return dialog.querySelector<HTMLElement>(selector) ?? dialog
+        }
+      : undefined
     this.focusTrapOptions = {
       allowOutsideClick: true,
       escapeDeactivates: true,
       onDeactivate: this.props.onMousedownOutside ?? this.props.onClickOutside,
+      initialFocus,
+      fallbackFocus: initialFocus,
     }
 
     this.state = { position: null }
@@ -366,6 +377,9 @@ export class Popover extends React.Component<IPopoverProps, IPopoverState> {
         ref={this.containerDivRef}
         {...this.getAriaAttributes()}
         role={isDialog === false ? undefined : 'dialog'}
+        tabIndex={
+          this.props.initialFocusSelector === undefined ? undefined : -1
+        }
       >
         <div
           className="popover-content"
