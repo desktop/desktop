@@ -57,6 +57,17 @@ class EvaluationRequestError extends Error {
   public readonly code = 'invalid-request'
 }
 
+/** Coded evaluation error surfaced to callers (e.g., cancellation or timeout). */
+class EvaluationError extends Error {
+  public readonly code: 'cancelled' | 'timed-out'
+
+  public constructor(code: 'cancelled' | 'timed-out', message: string) {
+    super(message)
+    this.name = 'EvaluationError'
+    this.code = code
+  }
+}
+
 function assertEvaluationPath(path: string): void {
   if (
     path.length === 0 ||
@@ -738,8 +749,14 @@ export async function runCopilotEvaluation(
             const timer = setTimeout(() => deadline.abort(), timeoutMs)
             const cancellationError = () =>
               signal?.aborted
-                ? new Error('Commit message evaluation cancelled')
-                : new Error('Commit message evaluation timed out')
+                ? new EvaluationError(
+                    'cancelled',
+                    'Commit message evaluation cancelled'
+                  )
+                : new EvaluationError(
+                    'timed-out',
+                    'Commit message evaluation timed out'
+                  )
             let commitFailed = false
             try {
               let reasoningEffort: ReasoningEffort | undefined

@@ -1060,7 +1060,41 @@ describe('Copilot evaluation adapter', () => {
     )
 
     assert.strictEqual(result.status, 'error')
+    assert.strictEqual(result.error?.code, 'cancelled')
     assert.match(result.error?.message ?? '', /cancelled/i)
+  })
+
+  it('reports timed-out error code when commit-message evaluation exceeds timeoutMs', async t => {
+    const previous = process.env.COPILOT_GITHUB_TOKEN
+    process.env.COPILOT_GITHUB_TOKEN = 'synthetic-evaluation-token'
+    t.after(() => {
+      if (previous === undefined) {
+        delete process.env.COPILOT_GITHUB_TOKEN
+      } else {
+        process.env.COPILOT_GITHUB_TOKEN = previous
+      }
+    })
+    t.mock.method(CopilotClient.prototype, 'start', async () => {})
+    t.mock.method(CopilotClient.prototype, 'listModels', async () => [])
+    t.mock.method(CopilotClient.prototype, 'createSession', async () => ({
+      on: () => () => {},
+      send: async () => 'req-1',
+      disconnect: async () => {},
+    }))
+    t.mock.method(CopilotClient.prototype, 'forceStop', async () => {})
+
+    const result = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'gpt-5.6-sol',
+      timeoutMs: 25,
+      input: repository,
+      transport: { kind: 'copilot' },
+    })
+
+    assert.strictEqual(result.status, 'error')
+    assert.strictEqual(result.error?.code, 'timed-out')
+    assert.match(result.error?.message ?? '', /timed out/i)
   })
 
   it('does not fail a successful commit-message generation when teardown exceeds timeoutMs', async t => {
