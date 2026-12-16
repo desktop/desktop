@@ -326,6 +326,22 @@ jobs:
         run:
           ${{ matrix.shard != '' && format('npm run test:unit --
           --test-shard={0}', matrix.shard) || 'npm run test:unit' }}
+  unit-tests-result:
+    name: Unit Tests
+    needs: unit-tests
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require all unit test shards to pass
+        shell: bash
+        env:
+          UNIT_TESTS_RESULT: ${{ needs.unit-tests.result }}
+        run: |
+          if [[ "$UNIT_TESTS_RESULT" != success ]]; then
+            echo "::error::Unit test matrix result: $UNIT_TESTS_RESULT"
+            exit 1
+          fi
   e2e-smoke:
     name: E2E Smoke ${{ matrix.friendlyName }} ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
