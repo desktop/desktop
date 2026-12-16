@@ -353,6 +353,33 @@ function getCostDetailsValue(container: HTMLElement, label: string): string {
 }
 
 describe('CopilotPreferences', () => {
+  it('pins the opt-out link below the scrollable settings while models load', () => {
+    const view = render(
+      <CopilotPreferences
+        {...defaults()}
+        accounts={[makeAccount()]}
+        copilotModelsByAccount={new Map()}
+      />
+    )
+
+    assert.ok(screen.getByText('Loading available models…'))
+    const optOutLink = screen.getByRole('link', {
+      name: 'How to disable Copilot in GitHub Desktop',
+    })
+    assert.strictEqual(
+      optOutLink.getAttribute('href'),
+      'https://gh.io/disable-copilot-in-github-desktop'
+    )
+    const settingsScroll = view.container.querySelector(
+      '.copilot-settings-scroll'
+    )
+    assert.ok(settingsScroll instanceof HTMLElement)
+    const footer = view.container.querySelector('.copilot-tab-footer')
+    assert.ok(footer instanceof HTMLElement)
+    assert.strictEqual(footer.contains(optOutLink), true)
+    assert.strictEqual(settingsScroll.nextElementSibling, footer)
+  })
+
   it('shows sign-in call to action when no account is available', () => {
     let called = 0
 
@@ -491,6 +518,12 @@ describe('CopilotPreferences', () => {
         'A Copilot license is available for your account, but "Copilot in GitHub Desktop" is disabled in your Copilot feature settings.'
       )
     )
+    assert.strictEqual(
+      screen.queryByRole('link', {
+        name: 'How to disable Copilot in GitHub Desktop',
+      }),
+      null
+    )
 
     fireEvent.click(
       screen.getByRole('button', { name: 'Open Copilot feature settings' })
@@ -532,6 +565,11 @@ describe('CopilotPreferences', () => {
     assert.ok(screen.getByText('https://octocorp.ghe.com/'))
     assert.strictEqual(screen.queryByText('@mona'), null)
     assert.strictEqual(screen.queryByText('View Copilot plans'), null)
+    assert.ok(
+      screen.getByRole('link', {
+        name: 'How to disable Copilot in GitHub Desktop',
+      })
+    )
   })
 
   it('renders Snapshot cards instead of model settings for multiple Copilot accounts', () => {
@@ -563,6 +601,17 @@ describe('CopilotPreferences', () => {
     assert.ok(screen.getByText('@mona'))
     assert.ok(screen.getByText('@octo (Octo Cat)'))
     assert.ok(screen.getByText('https://octocorp.ghe.com/'))
+    const optOutLink = screen.getByRole('link', {
+      name: 'How to disable Copilot in GitHub Desktop',
+    })
+    const settingsScroll = view.container.querySelector(
+      '.copilot-settings-scroll'
+    )
+    assert.ok(settingsScroll instanceof HTMLElement)
+    const footer = view.container.querySelector('.copilot-tab-footer')
+    assert.ok(footer instanceof HTMLElement)
+    assert.strictEqual(footer.contains(optOutLink), true)
+    assert.strictEqual(settingsScroll.nextElementSibling, footer)
     assert.strictEqual(
       view.container.querySelector('.copilot-model-picker'),
       null

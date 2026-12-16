@@ -25,6 +25,7 @@ import { SnapshotCard } from './snapshot-card'
 import type { Model } from '../../lib/copilot/types'
 
 interface ICopilotUserSettingsProps {
+  readonly footer?: JSX.Element
   readonly account: Account
   readonly selectedCopilotModels: CopilotModelSelections
   readonly copilotModels: ReadonlyArray<Model> | null
@@ -88,6 +89,7 @@ export class CopilotUserSettings extends React.Component<ICopilotUserSettingsPro
           {this.renderUsage()}
           <div className="copilot-section">{content}</div>
         </div>
+        {this.props.footer}
       </div>
     )
   }
