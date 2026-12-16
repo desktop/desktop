@@ -113,6 +113,8 @@ interface IAgentMergeRowProps {
 
 interface IAgentMergeRowState {
   readonly enrollment: IAPIAgentMergeEnrollment | null | 'loading' | 'error'
+  readonly capabilities: IAPIAgentMergeCapabilities | 'loading' | 'unavailable'
+  readonly visibilityDenied: boolean
   readonly expanded: boolean
 }
 
@@ -122,22 +124,17 @@ const agentMergeIdentity = ({ account, pullRequest }: IAgentMergeRowProps) =>
   }/${pullRequest.pullRequestNumber}`
 
 /** Read-only Agent Merge status for the current pull request. */
-export class AgentMergeRow extends React.PureComponent<
+class AgentMergeRow extends React.PureComponent<
   IAgentMergeRowProps,
   IAgentMergeRowState
 > {
   private activeRead: symbol | null = null
-  private capabilities: IAPIAgentMergeCapabilities | 'loading' | 'unavailable' =
-    'loading'
 
   public readonly state: IAgentMergeRowState = {
     enrollment: 'loading',
+    capabilities: 'unavailable',
+    visibilityDenied: false,
     expanded: false,
-  }
-
-  /** Latest capability read, kept separate from the rendered REST status. */
-  public get viewerCapabilities() {
-    return this.capabilities
   }
 
   public componentDidMount() {
@@ -159,12 +156,12 @@ export class AgentMergeRow extends React.PureComponent<
     window.removeEventListener('focus', this.refresh)
     window.removeEventListener('blur', this.invalidateRead)
     document.removeEventListener('visibilitychange', this.refresh)
-    this.invalidateRead()
+    this.activeRead = null
   }
 
   private invalidateRead = () => {
     this.activeRead = null
-    this.capabilities = 'unavailable'
+    this.setState({ capabilities: 'unavailable' })
   }
 
   private refresh = () => {
@@ -180,8 +177,7 @@ export class AgentMergeRow extends React.PureComponent<
 
     const read = Symbol()
     this.activeRead = read
-    this.capabilities = 'loading'
-    this.setState({ enrollment: 'loading' })
+    this.setState({ capabilities: 'loading' })
     const { account, pullRequest } = this.props
     const { owner, name } = pullRequest.base.gitHubRepository
     const prNumber = pullRequest.pullRequestNumber
@@ -205,7 +201,15 @@ export class AgentMergeRow extends React.PureComponent<
       })
       .then(capabilities => {
         if (this.activeRead === read) {
-          this.capabilities = capabilities
+          this.setState(({ visibilityDenied }) => ({
+            capabilities,
+            // Only a new explicit visibility decision supersedes a denial.
+            visibilityDenied:
+              typeof capabilities === 'string' ||
+              capabilities.viewerCanSeeAgentMerge === null
+                ? visibilityDenied
+                : !capabilities.viewerCanSeeAgentMerge,
+          }))
         }
       })
   }
@@ -213,7 +217,11 @@ export class AgentMergeRow extends React.PureComponent<
   private toggle = () => this.setState(s => ({ expanded: !s.expanded }))
 
   public render() {
-    const { enrollment, expanded } = this.state
+    const { enrollment, capabilities, visibilityDenied, expanded } = this.state
+    if (visibilityDenied) {
+      return null
+    }
+
     const status =
       enrollment === 'loading'
         ? 'Checking agent merge status…'
@@ -225,7 +233,10 @@ export class AgentMergeRow extends React.PureComponent<
     const saved = typeof enrollment === 'string' ? null : enrollment
     return renderAgentMergeRow(
       <div>
-        <span role="status">{status}</span>
+        <div role="status">
+          <div>{status}</div>
+          <div>{getAgentMergePermissionSummary(capabilities)}</div>
+        </div>
         {saved !== null && this.renderSavedActions(saved)}
       </div>,
       expanded,
@@ -254,6 +265,26 @@ export class AgentMergeRow extends React.PureComponent<
       </p>
     )
   }
+}
+
+function getAgentMergePermissionSummary(
+  capabilities: IAgentMergeRowState['capabilities']
+) {
+  if (capabilities === 'loading') {
+    return 'Checking agent merge permissions…'
+  }
+  if (
+    capabilities === 'unavailable' ||
+    capabilities.viewerCanSeeAgentMerge === null
+  ) {
+    return 'Agent merge permissions unavailable'
+  }
+
+  const describe = (permission: boolean | null) =>
+    permission === null ? 'unknown' : permission ? 'allowed' : 'not allowed'
+  return `Permissions: Enable ${describe(
+    capabilities.viewerCanEnableAgentMerge
+  )}; disable ${describe(capabilities.viewerCanDisableAgentMerge)}.`
 }
 
 function renderAgentMergeRow(
