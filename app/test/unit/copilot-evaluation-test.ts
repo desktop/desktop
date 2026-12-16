@@ -1063,6 +1063,73 @@ describe('Copilot evaluation adapter', () => {
     assert.match(result.error?.message ?? '', /cancelled/i)
   })
 
+  it('does not fail a successful commit-message generation when teardown exceeds timeoutMs', async t => {
+    const previous = process.env.COPILOT_GITHUB_TOKEN
+    process.env.COPILOT_GITHUB_TOKEN = 'synthetic-evaluation-token'
+    t.after(() => {
+      if (previous === undefined) {
+        delete process.env.COPILOT_GITHUB_TOKEN
+      } else {
+        process.env.COPILOT_GITHUB_TOKEN = previous
+      }
+    })
+    const handlers = new Set<(event: any) => void>()
+    t.mock.method(CopilotClient.prototype, 'start', async () => {})
+    t.mock.method(CopilotClient.prototype, 'listModels', async () => [])
+    t.mock.method(CopilotClient.prototype, 'createSession', async () => ({
+      on: (handler: (event: any) => void) => {
+        handlers.add(handler)
+        return () => handlers.delete(handler)
+      },
+      send: async () => {
+        queueMicrotask(() => {
+          handlers.forEach(handler => {
+            handler({
+              type: 'assistant.message',
+              id: 'msg-1',
+              parentId: null,
+              timestamp: new Date().toISOString(),
+              data: {
+                messageId: 'msg-1',
+                originatingMessageId: 'req-1',
+                content: '{"title":"Update file","description":""}',
+              },
+            })
+            handler({
+              type: 'session.idle',
+              id: 'idle-1',
+              parentId: null,
+              timestamp: new Date().toISOString(),
+              ephemeral: true,
+              data: {},
+            })
+          })
+        })
+        return 'req-1'
+      },
+      disconnect: async () => {
+        await new Promise(resolve => setTimeout(resolve, 120))
+      },
+    }))
+    t.mock.method(CopilotClient.prototype, 'stop', async () => [])
+
+    const result = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'gpt-5.6-sol',
+      timeoutMs: 50,
+      input: repository,
+      transport: { kind: 'copilot' },
+    })
+
+    assert.strictEqual(result.status, 'ok', result.error?.message)
+    assert.deepStrictEqual(result.response, {
+      kind: 'commit-message',
+      title: 'Update file',
+      description: '',
+    })
+  })
+
   it('resolves lowest supported reasoning effort for live commit-message evaluations', async t => {
     const previous = process.env.COPILOT_GITHUB_TOKEN
     process.env.COPILOT_GITHUB_TOKEN = 'synthetic-evaluation-token'

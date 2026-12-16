@@ -730,15 +730,16 @@ export async function runCopilotEvaluation(
             let session: ICopilotPlanningSession | undefined
             const fileSystems: ICopilotInMemorySessionFsProvider[] = []
             let disposed = false
-            const timeoutSignal = AbortSignal.timeout(timeoutMs)
+            const deadline = new AbortController()
             const combinedSignal =
               signal === undefined
-                ? timeoutSignal
-                : AbortSignal.any([signal, timeoutSignal])
+                ? deadline.signal
+                : AbortSignal.any([signal, deadline.signal])
+            const timer = setTimeout(() => deadline.abort(), timeoutMs)
             const cancellationError = () =>
-              timeoutSignal.aborted
-                ? new Error('Commit message evaluation timed out')
-                : new Error('Commit message evaluation cancelled')
+              signal?.aborted
+                ? new Error('Commit message evaluation cancelled')
+                : new Error('Commit message evaluation timed out')
             let commitFailed = false
             try {
               let reasoningEffort: ReasoningEffort | undefined
@@ -833,6 +834,7 @@ export async function runCopilotEvaluation(
               commitFailed = true
               throw combinedSignal.aborted ? cancellationError() : error
             } finally {
+              clearTimeout(timer)
               try {
                 await disposeCopilotPlanningClient(
                   client,
