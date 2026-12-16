@@ -1,8 +1,9 @@
-import { describe, it } from 'node:test'
+import { describe, it, afterEach } from 'node:test'
 import assert from 'node:assert'
 import {
   parseReleaseEntries,
   getReleaseSummary,
+  getChangelogURL,
   getChangeLog,
   generateReleaseSummary,
 } from '../../src/lib/release-notes'
@@ -140,6 +141,79 @@ describe('release-notes', () => {
       assert(result.datePublished.includes('2017'))
       assert.equal(result.bugfixes.length, 4)
       assert.equal(result.enhancements.length, 4)
+    })
+  })
+
+  describe('getChangelogURL', () => {
+    const globalAny = globalThis as Record<string, unknown>
+    const prevE2E = globalAny.__E2E__
+    const prevDesktopE2E = process.env.DESKTOP_E2E
+    const prevChangelogURL = process.env.DESKTOP_E2E_CHANGELOG_URL
+    const prevUpdatesURL = process.env.DESKTOP_E2E_UPDATES_URL
+
+    afterEach(() => {
+      globalAny.__E2E__ = prevE2E
+      if (prevDesktopE2E === undefined) {
+        delete process.env.DESKTOP_E2E
+      } else {
+        process.env.DESKTOP_E2E = prevDesktopE2E
+      }
+      if (prevChangelogURL === undefined) {
+        delete process.env.DESKTOP_E2E_CHANGELOG_URL
+      } else {
+        process.env.DESKTOP_E2E_CHANGELOG_URL = prevChangelogURL
+      }
+      if (prevUpdatesURL === undefined) {
+        delete process.env.DESKTOP_E2E_UPDATES_URL
+      } else {
+        process.env.DESKTOP_E2E_UPDATES_URL = prevUpdatesURL
+      }
+    })
+
+    it('returns __CHANGELOG_URL__ when not in E2E mode', () => {
+      globalAny.__E2E__ = false
+      process.env.DESKTOP_E2E = '1'
+      process.env.DESKTOP_E2E_CHANGELOG_URL = 'http://127.0.0.1:9999/notes.json'
+      process.env.DESKTOP_E2E_UPDATES_URL = 'http://127.0.0.1:9999/updates'
+
+      assert.equal(getChangelogURL(), __CHANGELOG_URL__)
+    })
+
+    it('returns __CHANGELOG_URL__ when DESKTOP_E2E is not 1', () => {
+      globalAny.__E2E__ = true
+      delete process.env.DESKTOP_E2E
+      process.env.DESKTOP_E2E_UPDATES_URL = 'http://127.0.0.1:9999/updates'
+
+      assert.equal(getChangelogURL(), __CHANGELOG_URL__)
+    })
+
+    it('prefers trimmed DESKTOP_E2E_CHANGELOG_URL in E2E mode', () => {
+      globalAny.__E2E__ = true
+      process.env.DESKTOP_E2E = '1'
+      process.env.DESKTOP_E2E_CHANGELOG_URL =
+        '  http://127.0.0.1:9999/custom.json  '
+      process.env.DESKTOP_E2E_UPDATES_URL = 'http://127.0.0.1:9999/updates'
+
+      assert.equal(getChangelogURL(), 'http://127.0.0.1:9999/custom.json')
+    })
+
+    it('derives /changelog.json from DESKTOP_E2E_UPDATES_URL when changelog override is blank', () => {
+      globalAny.__E2E__ = true
+      process.env.DESKTOP_E2E = '1'
+      process.env.DESKTOP_E2E_CHANGELOG_URL = '   '
+      process.env.DESKTOP_E2E_UPDATES_URL =
+        ' http://127.0.0.1:9999/updates/latest '
+
+      assert.equal(getChangelogURL(), 'http://127.0.0.1:9999/changelog.json')
+    })
+
+    it('falls back to __CHANGELOG_URL__ in E2E mode when overrides are unset', () => {
+      globalAny.__E2E__ = true
+      process.env.DESKTOP_E2E = '1'
+      delete process.env.DESKTOP_E2E_CHANGELOG_URL
+      delete process.env.DESKTOP_E2E_UPDATES_URL
+
+      assert.equal(getChangelogURL(), __CHANGELOG_URL__)
     })
   })
 
