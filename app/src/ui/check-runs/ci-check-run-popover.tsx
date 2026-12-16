@@ -31,7 +31,11 @@ import {
   supportsRerunningChecks,
   supportsRerunningIndividualOrFailedChecks,
 } from '../../lib/endpoint-capabilities'
-import { getPullRequestCommitRef, PullRequest } from '../../models/pull-request'
+import {
+  getPullRequestCommitRef,
+  getPullRequestURL,
+  PullRequest,
+} from '../../models/pull-request'
 import { Button } from '../lib/button'
 import { enablePullRequestActions } from '../../lib/feature-flag'
 import { CICheckReRunButton } from './ci-check-re-run-button'
@@ -90,6 +94,36 @@ interface ICICheckRunPopoverState {
   readonly checkRuns: ReadonlyArray<IRefCheck>
   readonly checkRunSummary: string
   readonly loadingActionWorkflows: boolean
+}
+
+function AgentMergeRow() {
+  const [expanded, toggle] = React.useReducer((value: boolean) => !value, false)
+
+  return (
+    <div className="ci-check-run-agent-merge">
+      <span className="copilot-slot">
+        <Octicon symbol={octicons.copilot} />
+      </span>
+      <span>Copilot can watch this pull request</span>
+      <Button
+        ariaLabel="About agent merge"
+        tooltip="About agent merge"
+        ariaExpanded={expanded}
+        ariaControls={expanded ? 'agent-merge-description' : undefined}
+        onClick={toggle}
+      >
+        <Octicon
+          symbol={expanded ? octicons.chevronUp : octicons.chevronDown}
+        />
+      </Button>
+      {expanded && (
+        <p id="agent-merge-description">
+          With agent merge, Copilot can help fix failing checks and address
+          review feedback as it comes in.
+        </p>
+      )}
+    </div>
+  )
 }
 
 /** The CI Check Runs Popover. */
@@ -497,20 +531,9 @@ export class CICheckRunPopover extends React.PureComponent<
               this.renderPullRequestHeader(pullRequest)}
             {this.renderHeader()}
             {pullRequest !== undefined && isCopilotDesktopEnabled && (
-              <div className="ci-check-run-agent-merge">
-                <span className="copilot-slot">
-                  <Octicon symbol={octicons.copilot} />
-                </span>
-                <span>Copilot can watch this pull request</span>
-                <Button
-                  ariaLabel="Agent merge settings"
-                  tooltip="Agent merge settings"
-                  ariaExpanded={false}
-                  disabled={true}
-                >
-                  <Octicon symbol={octicons.chevronDown} />
-                </Button>
-              </div>
+              <AgentMergeRow
+                key={getPullRequestURL(pullRequest) ?? this.props.prNumber}
+              />
             )}
             {pullRequest === undefined && this.renderList()}
           </div>
