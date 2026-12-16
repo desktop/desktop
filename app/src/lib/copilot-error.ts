@@ -39,6 +39,10 @@ export class CopilotError extends Error {
     this.retryAfterValue = options.retryAfter
   }
 
+  public get httpStatusCode(): number {
+    return this.statusCode
+  }
+
   public get isPaymentRequiredError(): boolean {
     return this.statusCode === HttpStatusCode.PaymentRequired
   }

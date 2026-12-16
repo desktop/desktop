@@ -1,25 +1,21 @@
 import * as React from 'react'
-import * as Path from 'path'
 
 import { Repository } from '../../models/repository'
+import { revealInFileManager } from '../../lib/app-shell'
 
 import { LinkButton } from '../lib/link-button'
+import { RevealInFileManagerLabel } from '../lib/context-menu'
 
 interface IBinaryFileProps {
   readonly repository: Repository
   readonly path: string
-  /**
-   * Called when the user requests to open a binary file in an the
-   * system-assigned application for said file type.
-   */
-  readonly onOpenBinaryFile: (fullPath: string) => void
+  readonly disabled?: boolean
 }
 
 /** represents the default view for a file that we cannot render a diff for */
 export class BinaryFile extends React.Component<IBinaryFileProps, {}> {
-  private open = () => {
-    const fullPath = Path.join(this.props.repository.path, this.props.path)
-    this.props.onOpenBinaryFile(fullPath)
+  private reveal = () => {
+    revealInFileManager(this.props.repository, this.props.path)
   }
 
   public render() {
@@ -27,8 +23,8 @@ export class BinaryFile extends React.Component<IBinaryFileProps, {}> {
       <div className="panel binary" id="diff">
         <div className="image-header">This binary file has changed.</div>
         <div className="image-header">
-          <LinkButton onClick={this.open}>
-            Open file in external program.
+          <LinkButton onClick={this.reveal} disabled={this.props.disabled}>
+            {RevealInFileManagerLabel}
           </LinkButton>
         </div>
       </div>

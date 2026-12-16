@@ -118,7 +118,11 @@ describe('CopilotCommitPanel', () => {
   it('asks the user to select changes when none are selected', () => {
     render(<CopilotCommitPanel filesSelectedCount={0} isWorking={false} />)
 
-    assert.ok(screen.getByText(/Select the changes you want to commit/))
+    assert.ok(
+      screen.getByText(
+        'Select the changes you want to commit and Copilot will group them into one or more commits and write a message for each.'
+      )
+    )
   })
 
   it('renders optional controls inside the panel without changing its caption', () => {
@@ -149,12 +153,20 @@ describe('CopilotCommitPanel', () => {
       <CopilotCommitPanel filesSelectedCount={3} isWorking={false} />
     )
 
-    assert.ok(screen.getByText(/split the 3 selected files into commits/))
+    assert.ok(
+      screen.getByText(
+        'Copilot will group the 3 selected files into one or more commits and write a message for each.'
+      )
+    )
 
     view.rerender(
       <CopilotCommitPanel filesSelectedCount={1} isWorking={false} />
     )
-    assert.ok(screen.getByText(/split the 1 selected file into commits/))
+    assert.ok(
+      screen.getByText(
+        'Copilot will group the 1 selected file into one or more commits and write a message for each.'
+      )
+    )
   })
 
   it('describes an empty commit without claiming to analyze nonexistent changes', () => {
@@ -267,6 +279,15 @@ describe('CopilotCommitPanel', () => {
     assert.ok(panel?.classList.contains('working'))
     assert.ok(view.container.querySelector('.copilot-sprite-thinking'))
     assert.ok(screen.getByText('Copilot is on it…'))
+    assert.ok(
+      screen.getByText(
+        'Grouping your changes into one or more commits and writing a message for each.'
+      )
+    )
+    assert.strictEqual(
+      view.container.querySelector('[aria-live="polite"]')?.textContent,
+      'Copilot is grouping your changes into one or more commits'
+    )
 
     view.rerender(
       <CopilotCommitPanel filesSelectedCount={1} isWorking={false} />

@@ -116,17 +116,17 @@ the next variable). The adapter never reads Desktop secure storage or discovers
 a logged-in CLI account. The selected model is sent unchanged, with the
 production built-in reasoning default left unset.
 
-Live evaluation sessions use `github/desktop-evals:assisted-commit` feature
-attribution; application sessions retain `github/desktop:assisted-commit`. By
-default both use the `copilot-desktop` integration ID, so `copilot-desktop`
-usage metrics must filter by feature attribution to separate evaluations from
-user activity. Evaluation callers authenticating with a token bound to another
-integration (such as GitHub Actions `github.token` with
-`copilot-requests: write`) can opt in by setting
-`DESKTOP_EVAL_COPILOT_INTEGRATION_ID` (for example `agentic-workflows`); blank
-or unset values default to `copilot-desktop`, and ambient
-`GITHUB_COPILOT_INTEGRATION_ID` values are ignored. When overridden, evaluation
-usage is attributed to that integration instead of `copilot-desktop`.
+Live evaluation sessions use `github/desktop-evals/assisted-commit` feature
+attribution; application sessions retain `github/desktop/assisted-commit`. By
+default live evaluations use the `copilot-desktop-dev` integration ID to keep
+evaluation traffic separate from production `copilot-desktop` metrics.
+Evaluation callers authenticating with a token bound to another integration
+(such as GitHub Actions `github.token` with `copilot-requests: write`) can opt
+in by setting `DESKTOP_EVAL_COPILOT_INTEGRATION_ID` (for example
+`agentic-workflows`); blank or unset values default to `copilot-desktop-dev`,
+and ambient `GITHUB_COPILOT_INTEGRATION_ID` values are ignored. When
+overridden, evaluation usage is attributed to that integration instead of
+`copilot-desktop-dev`.
 
 The runtime uses a fresh Copilot home and in-memory session storage.
 `instructions.global` and `instructions.repository` supply the intended

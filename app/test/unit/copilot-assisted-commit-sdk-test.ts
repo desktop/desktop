@@ -295,7 +295,17 @@ describe('production structured output with the shipped SDK/runtime and a local 
         }
         const response =
           feature === 'assisted'
-            ? { result: { ...plan, title: '', description: '' } }
+            ? {
+                result: {
+                  ...plan,
+                  commits: plan.commits.map(commit => ({
+                    ...commit,
+                    partialChanges: [],
+                  })),
+                  title: '',
+                  description: '',
+                },
+              }
             : feature === 'message'
             ? message
             : resolution
@@ -435,10 +445,10 @@ describe('production structured output with the shipped SDK/runtime and a local 
         assert.strictEqual(
           createSession.mock.calls[0].arguments[0].clientName,
           feature === 'assisted'
-            ? 'github/desktop:assisted-commit'
+            ? 'github/desktop/assisted-commit'
             : feature === 'message'
-            ? 'github/desktop:commit-message-generation'
-            : 'github/desktop:conflict-resolution'
+            ? 'github/desktop/commit-message-generation'
+            : 'github/desktop/conflict-resolution'
         )
       })
     }
@@ -841,7 +851,17 @@ describe('assisted planner actual SDK instruction and model-tool contract', () =
         },
       ],
     }
-    const model = new SyntheticModel({ result: response })
+    const model = new SyntheticModel({
+      result: {
+        ...response,
+        commits: response.commits.map(commit => ({
+          ...commit,
+          partialChanges: [],
+        })),
+        title: '',
+        description: '',
+      },
+    })
     const client = new CopilotClient({
       connection: RuntimeConnection.forStdio(),
       workingDirectory: repositoryPath,

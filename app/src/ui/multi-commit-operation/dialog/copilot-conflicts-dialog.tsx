@@ -34,6 +34,7 @@ import {
   RevealInFileManagerLabel,
 } from '../../lib/context-menu'
 import { openFile } from '../../lib/open-file'
+import { getDefaultFileAction } from '../../lib/default-file-action'
 import { revealInFileManager } from '../../../lib/app-shell'
 import { CopilotConflictsResolutionSummary } from './copilot-conflicts-resolution-summary'
 import { PopupType } from '../../../models/popup'
@@ -226,6 +227,7 @@ export class CopilotConflictsDialog extends React.Component<
       {
         label: OpenWithDefaultProgramLabel,
         action: () => openFile(absolutePath, dispatcher),
+        enabled: getDefaultFileAction(absolutePath) === 'open',
       },
       {
         label: RevealInFileManagerLabel,

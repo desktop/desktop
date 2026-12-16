@@ -364,6 +364,11 @@ export class SignInStore extends TypedBaseStore<SignInState | null> {
     }
 
     const { endpoint, expectedLogin, oauthState } = this.state
+    if ('error' in action) {
+      oauthState.onAuthError(new Error(action.errorDescription ?? action.error))
+      return
+    }
+
     if (this.resolvingOAuthState === oauthState.state) {
       return
     }

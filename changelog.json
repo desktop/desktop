@@ -1,5 +1,22 @@
 {
   "releases": {
+    "4.0.0": [
+      "[New] Use Copilot to group selected changes into commits and write a message for each - #22971",
+      "[New] Configure a separate commit name and email for each repository's assigned account without changing other Git applications - #23229",
+      "[New] Optionally use Desktop-managed account identities as Git authorship defaults in external applications - #23250",
+      "[Added] Choose which repositories use an account from the Accounts settings - #376",
+      "[Added] Choose an account when creating a new repository - #23255",
+      "[Fixed] Checking for updates no longer gets stuck if fetching release notes fails - #23258",
+      "[Fixed] Keep new commits visible without duplicate history rows after committing on a short branch - #23234",
+      "[Improved] On Windows, show restricted files, including shortcuts, in Explorer instead of opening them - #23309",
+      "[Improved] Reveal files from binary diffs in Finder or Explorer instead of opening them in their default app - #23325",
+      "[Improved] Worktree dropdown items now display a tooltip with the full worktree name, path, and branch or commit - #23279",
+      "[Improved] Prompt before trusting GitHub's SSH host key instead of accepting it automatically - #23239",
+      "[Improved] Navigate lists on macOS with Ctrl+P and Ctrl+N - #21434. Thanks @jackfreem!"
+    ],
+    "3.7.3-beta2": [
+      "[Improved] Allow Copilot assisted commits to split a single diff hunk across multiple commits when it contains unrelated changes, instead of forcing them into one commit - #23293"
+    ],
     "3.7.3-beta1": [
       "[Fixed] Copilot assisted commit mode now appears immediately after startup account refresh without requiring user interaction - #23286",
       "[Fixed] Copilot assisted commits no longer deadlock during recovery when external Git processes transiently lock `index.lock` or refresh index stat-cache metadata - #23280",

@@ -13,6 +13,7 @@ export interface IEvaluationAnalysis {
     readonly kind: 'text-hunk' | 'atomic'
     readonly path: string
     readonly oldPath?: string
+    readonly changedLineCount?: number
     readonly diff: string
   }>
 }
@@ -27,6 +28,13 @@ type CopilotAssistedCommitResponse =
         readonly title: string
         readonly description?: string
         readonly changeIds: ReadonlyArray<string>
+        readonly partialChanges?: ReadonlyArray<{
+          readonly changeId: string
+          readonly lineRanges: ReadonlyArray<{
+            readonly start: number
+            readonly end: number
+          }>
+        }>
       }>
     }
   | {
@@ -58,6 +66,15 @@ export type EvaluationFixtureResponse =
         readonly description?: string
         /** Omitted means every selected unit, otherwise all units on these paths. */
         readonly paths?: ReadonlyArray<string>
+        readonly partialPaths?: ReadonlyArray<{
+          readonly path: string
+          /** Optional 0-based hunk index within changes for `path`. */
+          readonly hunkIndex?: number
+          readonly lineRanges: ReadonlyArray<{
+            readonly start: number
+            readonly end: number
+          }>
+        }>
       }>
     }
   | {
