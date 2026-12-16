@@ -77,7 +77,7 @@ async function killPidTree(pid) {
   while (Date.now() < deadline && tree.some(isPidAlive)) {
     await new Promise(r => setTimeout(r, 200))
   }
-  for (const p of collectPidTree(pid)) {
+  for (const p of new Set([...tree, ...collectPidTree(pid)])) {
     if (isPidAlive(p)) {
       try {
         process.kill(p, 'SIGKILL')
