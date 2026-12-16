@@ -2482,10 +2482,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     // The selected repository could have changed while we were refreshing.
-    if (
-      !(this.selectedRepository instanceof Repository) ||
-      this.selectedRepository.id !== repository.id
-    ) {
+    if (this.selectedRepository !== repository) {
       return null
     }
 
@@ -5775,36 +5772,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
   private adoptRepository(repository: Repository) {
     this.gitStoreCache.setRepository(repository)
 
-    const isSelected =
-      this.selectedRepository instanceof Repository &&
-      this.selectedRepository.id === repository.id
-
-    if (isSelected) {
-      this.selectedRepository = repository
-      this.notificationsStore.selectRepository(repository)
-    }
-
     const key = getRepositoryStateKey(repository)
     const association = getRepositoryAssociation(repository)
     const previous = this.repositoryAssociations.get(key)
     this.repositoryAssociations.set(key, association)
     this.assistedCommits.context.abortUnauthorized()
 
-    if (previous === undefined) {
-      if (
-        isSelected &&
-        isRepositoryWithGitHubRepository(repository) &&
-        repository.login !== null
-      ) {
-        this._refreshPullRequests(repository)
-        this.updateBranchProtectionsFromAPI(repository)
-        this._refreshIssues(repository)
-        this.emitUpdate()
-      }
-      return
-    }
-
-    if (previous === association) {
+    if (previous === undefined || previous === association) {
       return
     }
 
@@ -5821,17 +5795,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
         isLoadingPullRequests: false,
       }))
       this.clearBranchProtectionState(repository)
-    }
-
-    if (
-      isSelected &&
-      isRepositoryWithGitHubRepository(repository) &&
-      repository.login !== null
-    ) {
-      this._refreshPullRequests(repository)
-      this.updateBranchProtectionsFromAPI(repository)
-      this._refreshIssues(repository)
-      this.emitUpdate()
     }
   }
 
