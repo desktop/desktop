@@ -516,10 +516,11 @@ export class AppWindow {
             'auto-updater-error',
             err
           )
-          return err
         }
       } catch (e) {
-        return e
+        const err = e instanceof Error ? e : new Error(String(e))
+        this.isDownloadingUpdate = false
+        ipcWebContents.send(this.window.webContents, 'auto-updater-error', err)
       }
       return undefined
     }
