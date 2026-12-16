@@ -38,6 +38,10 @@
     &.branch-toolbar-button {
       width: 100%;
     }
+    &.pull-request-button {
+      flex: 0 100 260px;
+      min-width: 110px;
+    }
     &.revert-progress {
       width: 100%;
     }
@@ -45,6 +49,12 @@
       width: 39px;
       flex-shrink: 0;
     }
+  }
+
+  // Let the other items shrink once the PR button reaches its minimum width.
+  &:has(> .pull-request-button) > .resizable-component {
+    flex-shrink: 1;
+    min-width: 110px !important; // Override the inline resize constraint.
   }
 }
 
