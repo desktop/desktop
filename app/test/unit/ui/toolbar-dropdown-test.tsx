@@ -194,7 +194,7 @@ describe('Current branch pull request button', () => {
   const loading = 'Checking agent merge status…'
   const watching = 'Agent merge is enabled for this pull request'
   const notFound = 'Agent merge is not enabled or not available'
-  const savedActions = /^Saved actions:/
+  const savedActions = /saved actions/i
   const disclosure = { name: 'About agent merge' }
   const disabledAccount = new Account(
     'viewer',
@@ -333,19 +333,24 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(requests.length, 1)
     assert.ok(dialog.getByText('CI'))
     pending.resolve(enrollment)
-    const status = within(dialog.getByRole('status'))
-    assert.ok(await status.findByText(watching))
-    assert.ok(status.getByText('Saved actions: Fix failed Actions workflows'))
+    const status = dialog.getByRole('status')
+    assert.ok(await within(status).findByText(watching))
+    const summary = dialog.getByText(
+      'Saved actions: Fix failed Actions workflows.'
+    )
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
+    assert.strictEqual(dialog.queryByText(explanation), null)
+    assert.ok(status.parentElement?.contains(summary))
+    assert.strictEqual(status.contains(summary), false)
   })
 
   for (const [actions, summary] of [
     [
       ['respond_to_reviewers', 'future_action', 'fix_ci'],
-      "Fix failed Actions workflows, Address review feedback, and actions GitHub Desktop can't show",
+      "Saved actions: Fix failed Actions workflows and Address review feedback. Other saved actions aren't shown in GitHub Desktop.",
     ],
-    [['future_action'], "actions GitHub Desktop can't show"],
-    [[], 'None'],
+    [['future_action'], "GitHub Desktop can't show the saved actions."],
+    [[], 'Saved actions: None.'],
   ] as const) {
     it(`shows confirmed saved scope for ${
       actions.join(', ') || 'no actions'
@@ -356,9 +361,8 @@ describe('Current branch pull request button', () => {
       })
       const view = toolbar(pr, null, { account: enabledAccount })
       fireEvent.click(view.getByRole('button', { name }))
-      const status = within(view.getByRole('status'))
-      assert.ok(await status.findByText(`Saved actions: ${summary}`))
-      assert.ok(status.getByText(watching))
+      assert.ok(await view.findByText(summary))
+      assert.ok(within(view.getByRole('status')).getByText(watching))
     })
   }
 
