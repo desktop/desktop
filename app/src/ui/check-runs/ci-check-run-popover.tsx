@@ -120,7 +120,7 @@ const agentMergeIdentity = ({ account, pullRequest }: IAgentMergeRowProps) =>
   }/${pullRequest.pullRequestNumber}`
 
 /** Read-only Agent Merge status for the current pull request. */
-class AgentMergeRow extends React.PureComponent<
+export class AgentMergeRow extends React.PureComponent<
   IAgentMergeRowProps,
   IAgentMergeRowState
 > {
@@ -143,7 +143,11 @@ class AgentMergeRow extends React.PureComponent<
   public componentDidUpdate(prevProps: IAgentMergeRowProps) {
     if (agentMergeIdentity(prevProps) !== agentMergeIdentity(this.props)) {
       this.invalidateRead()
-      this.setState({ enrollment: 'loading' })
+      this.setState({
+        enrollment: 'loading',
+        visibilityDenied: false,
+        expanded: false,
+      })
       this.refresh()
     }
   }
