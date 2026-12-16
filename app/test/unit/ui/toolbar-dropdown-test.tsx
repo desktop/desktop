@@ -1,10 +1,15 @@
 import assert from 'node:assert'
-import { describe, it } from 'node:test'
+import { afterEach, beforeEach, describe, it } from 'node:test'
 import * as React from 'react'
 import { ToolbarDropdown } from '../../../src/ui/toolbar/dropdown'
 import { BranchDropdown } from '../../../src/ui/toolbar/branch-dropdown'
 import { WorktreeDropdown } from '../../../src/ui/toolbar/worktree-dropdown'
 import { Repository } from '../../../src/models/repository'
+import { GitHubRepository } from '../../../src/models/github-repository'
+import { Owner } from '../../../src/models/owner'
+import { PullRequest, PullRequestRef } from '../../../src/models/pull-request'
+import { Disposable } from 'event-kit'
+import { createMockDispatcher } from '../../helpers/mock-dispatcher'
 import { TipState } from '../../../src/models/tip'
 import { Branch, BranchType } from '../../../src/models/branch'
 import { BranchesTab } from '../../../src/models/branches-tab'
@@ -83,6 +88,93 @@ function createMinimalRepositoryState(
     checkoutProgress: null,
   } as unknown as IRepositoryState
 }
+
+describe('Current branch pull request button', () => {
+  const remote = new GitHubRepository(
+    'repo',
+    new Owner('owner', 'https://api.github.com', 1),
+    1
+  )
+  const pr = new PullRequest(
+    new Date(),
+    'Update docs',
+    42,
+    new PullRequestRef('feature', 'abc', remote),
+    new PullRequestRef('main', 'def', remote),
+    'author',
+    false,
+    ''
+  )
+
+  function toolbar(currentPullRequest: PullRequest | null) {
+    const repository = new Repository('/tmp/test-repo', 1, remote, false)
+    const repositoryState = createMinimalRepositoryState({ kind: 'idle' })
+    function Toolbar() {
+      const [open, setOpen] = React.useState(false)
+      return (
+        <BranchDropdown
+          dispatcher={createMockDispatcher({
+            closeFoldout: async () => {},
+            tryGetCommitStatus: () => null,
+            subscribeToCommitStatus: () => new Disposable(),
+            setShowCIStatusPopover: setOpen,
+          })}
+          repository={repository}
+          repositoryState={repositoryState}
+          branchDropdownWidth={{ value: 250, min: 150, max: 400 }}
+          isOpen={false}
+          onDropDownStateChanged={() => {}}
+          selectedTab={BranchesTab.Branches}
+          pullRequests={[pr]}
+          currentPullRequest={currentPullRequest}
+          isLoadingPullRequests={false}
+          shouldNudge={false}
+          showCIStatusPopover={open}
+          emoji={new Map()}
+          enableFocusTrap={true}
+          underlineLinks={false}
+        />
+      )
+    }
+    return render(<Toolbar />)
+  }
+
+  const name = 'Show checks for pull request #42 Update docs'
+
+  const development = __DEV__
+  beforeEach(() => {
+    Object.assign(globalThis, { __DEV__: true })
+  })
+  afterEach(() => {
+    Object.assign(globalThis, { __DEV__: development })
+  })
+
+  it('opens and closes Checks for the current pull request', () => {
+    const view = toolbar(pr)
+    const button = view.getByRole('button', { name })
+    fireEvent.click(button)
+    assert.ok(view.getByText('Checks Summary'))
+    assert.ok(view.getByText('Checks will appear here when available'))
+    fireEvent.click(button)
+    assert.strictEqual(view.queryByText('Checks Summary'), null)
+  })
+
+  it('does not show a button for a PR on another branch', () => {
+    assert.strictEqual(toolbar(null).queryByRole('button', { name }), null)
+  })
+
+  it('keeps only the branch badge outside development and preview builds', t => {
+    const env = process.env
+    t.after(() => {
+      process.env = env
+    })
+    process.env = { ...env, GITHUB_DESKTOP_PREVIEW_FEATURES: '0' }
+    Object.assign(globalThis, { __DEV__: false })
+    const view = toolbar(pr)
+    assert.strictEqual(view.queryByRole('button', { name }), null)
+    assert.ok(view.getByText('#42'))
+  })
+})
 
 describe('ToolbarDropdown focus trap', () => {
   it('does not throw when dropdownContentRenderer returns null while open', () => {
