@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterEach, beforeEach, describe, it } from 'node:test'
+import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 import * as React from 'react'
 import { ToolbarDropdown } from '../../../src/ui/toolbar/dropdown'
 import { BranchDropdown } from '../../../src/ui/toolbar/branch-dropdown'
@@ -16,7 +16,15 @@ import { BranchesTab } from '../../../src/models/branches-tab'
 import { IRepositoryState } from '../../../src/lib/app-state'
 import { Dispatcher } from '../../../src/ui/dispatcher'
 import { fireEvent, render, waitFor, within } from '../../helpers/ui/render'
-import { APICheckConclusion, APICheckStatus } from '../../../src/lib/api'
+import {
+  API,
+  APICheckConclusion,
+  APICheckStatus,
+  IAPIAgentMergeEnrollment,
+} from '../../../src/lib/api'
+import { Account } from '../../../src/models/account'
+import { createMockAPI } from '../../helpers/mock-api'
+import { deferred } from '../../helpers/copilot-assisted-commit'
 import { ICombinedRefCheck } from '../../../src/lib/ci-checks/ci-checks'
 
 function createTestBranch(name = 'main'): Branch {
@@ -131,11 +139,17 @@ describe('Current branch pull request button', () => {
   function toolbar(
     currentPullRequest: PullRequest | null,
     checks: ICombinedRefCheck | null = null,
-    { initiallyOpen = false, isCopilotDesktopEnabled = false } = {}
+    { initiallyOpen = false, account = disabledAccount } = {}
   ) {
     const repository = new Repository('/tmp/test-repo', 1, remote, false)
     const repositoryState = createMinimalRepositoryState({ kind: 'idle' })
-    function Toolbar() {
+    function Toolbar({
+      currentPullRequest,
+      account,
+    }: {
+      readonly currentPullRequest: PullRequest | null
+      readonly account: Account
+    }) {
       const [open, setOpen] = React.useState(initiallyOpen)
       return (
         <BranchDropdown
@@ -156,26 +170,94 @@ describe('Current branch pull request button', () => {
           isLoadingPullRequests={false}
           shouldNudge={false}
           showCIStatusPopover={open}
-          isCopilotDesktopEnabled={isCopilotDesktopEnabled}
+          account={account}
           emoji={new Map()}
           enableFocusTrap={true}
           underlineLinks={false}
         />
       )
     }
-    return render(<Toolbar />)
+    const view = render(
+      <Toolbar currentPullRequest={currentPullRequest} account={account} />
+    )
+    return {
+      ...view,
+      update: (nextPR: PullRequest, nextAccount = account) =>
+        view.rerender(
+          <Toolbar currentPullRequest={nextPR} account={nextAccount} />
+        ),
+    }
   }
 
   const name = 'Show checks for pull request #42 Update docs'
   const badgeName = '#42 Checks: Successful'
-  const copilotMessage = 'Copilot can watch this pull request'
+  const loading = 'Checking Copilot agent merge enrollment…'
+  const watching = 'Copilot is watching this pull request'
+  const notFound = 'No Copilot agent merge enrollment found'
   const disclosure = { name: 'About agent merge' }
+  const disabledAccount = new Account(
+    'viewer',
+    remote.endpoint,
+    '',
+    [],
+    '',
+    1,
+    '',
+    undefined,
+    undefined,
+    false
+  )
+  const enabledAccount = new Account(
+    'viewer',
+    remote.endpoint,
+    '',
+    [],
+    '',
+    1,
+    '',
+    undefined,
+    undefined,
+    true
+  )
+  const otherAccount = new Account(
+    'other',
+    remote.endpoint,
+    '',
+    [],
+    '',
+    2,
+    '',
+    undefined,
+    undefined,
+    true
+  )
+  const enrollment: IAPIAgentMergeEnrollment = {
+    allowed_actions: ['fix_ci'],
+    created_at: '',
+    updated_at: '',
+    user: { id: 1 },
+  }
+  const requests: Array<readonly [Account, string, string, number]> = []
+  let fetchEnrollment: () => Promise<IAPIAgentMergeEnrollment | null>
+  let restoreAPI: () => void
 
   const development = __DEV__
   beforeEach(() => {
     Object.assign(globalThis, { __DEV__: true })
+    requests.length = 0
+    fetchEnrollment = async () => null
+    const fromAccount = mock.method(API, 'fromAccount', (account: Account) =>
+      createMockAPI({
+        fetchAgentMergeEnrollment: (owner, name, prNumber) => {
+          requests.push([account, owner, name, prNumber])
+          return fetchEnrollment()
+        },
+      })
+    )
+    restoreAPI = () => fromAccount.mock.restore()
   })
   afterEach(() => {
+    restoreAPI()
     Object.assign(globalThis, { __DEV__: development })
   })
 
@@ -196,20 +278,24 @@ describe('Current branch pull request button', () => {
       'https://github.com/owner/repo/pull/42'
     )
     assert.ok(dialog.getByText('Checks Summary'))
-    assert.strictEqual(dialog.queryByText(copilotMessage), null)
+    assert.strictEqual(requests.length, 0)
     assert.strictEqual(dialog.queryByRole('button', disclosure), null)
     assert.ok(dialog.getByText('Checks will appear here when available'))
     fireEvent.click(button)
     assert.strictEqual(view.queryByText('Checks Summary'), null)
   })
 
-  it('expands and collapses the Copilot explanation without changing checks', () => {
+  it('reads enrollment only after opening Checks and keeps the explanation usable', async () => {
+    const pending = deferred<IAPIAgentMergeEnrollment>()
+    fetchEnrollment = () => pending.promise
     const view = toolbar(pr, successfulChecks, {
-      isCopilotDesktopEnabled: true,
+      account: enabledAccount,
     })
+    assert.strictEqual(requests.length, 0)
     fireEvent.click(view.getByRole('button', { name }))
     const dialog = within(view.getByRole('dialog'))
-    assert.ok(dialog.getByText(copilotMessage))
+    assert.deepStrictEqual(requests, [[enabledAccount, 'owner', 'repo', 42]])
+    assert.ok(dialog.getByText(loading))
     const toggle = dialog.getByRole('button', disclosure)
     const explanation = /Copilot can help fix failing checks/
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
@@ -226,11 +312,14 @@ describe('Current branch pull request button', () => {
     fireEvent.click(toggle)
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
     assert.strictEqual(dialog.queryByText(explanation), null)
+    assert.strictEqual(requests.length, 1)
     assert.ok(dialog.getByText('CI'))
+    pending.resolve(enrollment)
+    assert.ok(await dialog.findByText(watching))
   })
 
   it('starts collapsed when reopening a PR with no checks', () => {
-    const view = toolbar(pr, null, { isCopilotDesktopEnabled: true })
+    const view = toolbar(pr, null, { account: enabledAccount })
     const button = view.getByRole('button', { name })
     fireEvent.click(button)
     fireEvent.click(view.getByRole('button', disclosure))
@@ -240,9 +329,10 @@ describe('Current branch pull request button', () => {
     fireEvent.click(button)
     assert.ok(view.getByRole('button', { ...disclosure, expanded: false }))
     assert.ok(view.getByText('Checks will appear here when available'))
+    assert.strictEqual(requests.length, 2)
   })
 
-  it('distinguishes fork refs and links to the base repository PR', () => {
+  it('distinguishes fork refs and reads the base repository enrollment', async () => {
     const fork = new GitHubRepository(
       'repo',
       new Owner('contributor', remote.endpoint, 2),
@@ -260,7 +350,7 @@ describe('Current branch pull request button', () => {
       pr.draft,
       pr.body
     )
-    const view = toolbar(forkPR)
+    const view = toolbar(forkPR, null, { account: enabledAccount })
     fireEvent.click(view.getByRole('button', { name }))
     const dialog = within(view.getByRole('dialog', { name: '#42 Update docs' }))
     assert.ok(dialog.getByText('owner:main'))
@@ -269,19 +359,69 @@ describe('Current branch pull request button', () => {
       dialog.getByRole('link', { name: 'View on GitHub' }).getAttribute('href'),
       'https://github.com/owner/repo/pull/42'
     )
+    assert.deepStrictEqual(requests, [[enabledAccount, 'owner', 'repo', 42]])
+    assert.ok(await dialog.findByText(notFound))
+  })
+
+  it('ignores late enrollments after changing PR and account', async () => {
+    const first = deferred<IAPIAgentMergeEnrollment>()
+    const second = deferred<IAPIAgentMergeEnrollment>()
+    fetchEnrollment = () => first.promise
+    const view = toolbar(pr, null, { account: enabledAccount })
+    fireEvent.click(view.getByRole('button', { name }))
+    const nextPR = new PullRequest(
+      pr.created,
+      pr.title,
+      43,
+      pr.head,
+      pr.base,
+      pr.author,
+      pr.draft,
+      pr.body
+    )
+    fetchEnrollment = () => second.promise
+    view.update(nextPR)
+    first.resolve(enrollment)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(view.getByText(loading))
+    assert.strictEqual(view.queryByText(watching), null)
+    fetchEnrollment = async () => null
+    view.update(nextPR, otherAccount)
+    assert.strictEqual(view.queryByText(watching), null)
+    assert.deepStrictEqual(requests, [
+      [enabledAccount, 'owner', 'repo', 42],
+      [enabledAccount, 'owner', 'repo', 43],
+      [otherAccount, 'owner', 'repo', 43],
+    ])
+    second.resolve(enrollment)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(await view.findByText(notFound))
+    assert.strictEqual(view.queryByText(watching), null)
+  })
+
+  it('shows an enrollment read failure without hiding checks', async () => {
+    fetchEnrollment = async () => {
+      throw new Error('network failed')
+    }
+    const view = toolbar(pr, successfulChecks, { account: enabledAccount })
+    fireEvent.click(view.getByRole('button', { name }))
+    assert.ok(
+      await view.findByText('Could not load Copilot agent merge enrollment')
+    )
+    assert.ok(view.getByText('CI'))
   })
 
   it('anchors externally opened checks to the standalone button', async () => {
     const view = toolbar(pr, successfulChecks, {
       initiallyOpen: true,
-      isCopilotDesktopEnabled: true,
+      account: enabledAccount,
     })
     assert.ok(!view.queryByRole('button', { name: badgeName }))
     const button = view.getByRole('button', { name })
     assert.strictEqual(button.getAttribute('aria-expanded'), 'true')
     const dialog = within(view.getByRole('dialog'))
     assert.strictEqual(dialog.queryByText('#42 Update docs'), null)
-    assert.strictEqual(dialog.queryByText(copilotMessage), null)
+    assert.strictEqual(requests.length, 0)
     await waitFor(() =>
       assert.ok(view.getByRole('dialog').style.getPropertyValue('left'))
     )
@@ -290,7 +430,7 @@ describe('Current branch pull request button', () => {
 
   it('initially focuses the Checks action rather than the GitHub link', async () => {
     const view = toolbar(pr, successfulChecks, {
-      isCopilotDesktopEnabled: true,
+      account: enabledAccount,
     })
     const button = view.getByRole('button', { name })
     button.focus()
@@ -330,14 +470,14 @@ describe('Current branch pull request button', () => {
     process.env = { ...env, GITHUB_DESKTOP_PREVIEW_FEATURES: '0' }
     Object.assign(globalThis, { __DEV__: false })
     const view = toolbar(pr, successfulChecks, {
-      isCopilotDesktopEnabled: true,
+      account: enabledAccount,
     })
     assert.strictEqual(view.queryByRole('button', { name }), null)
     const badge = view.getByRole('button', { name: badgeName })
     fireEvent.click(badge)
     const dialog = within(view.getByRole('dialog'))
     assert.strictEqual(dialog.queryByText('#42 Update docs'), null)
-    assert.strictEqual(dialog.queryByText(copilotMessage), null)
+    assert.strictEqual(requests.length, 0)
     assert.strictEqual(
       dialog.queryByRole('link', { name: 'View on GitHub' }),
       null
@@ -420,7 +560,7 @@ describe('ToolbarDropdown focus trap', () => {
         isLoadingPullRequests={false}
         shouldNudge={false}
         showCIStatusPopover={false}
-        isCopilotDesktopEnabled={false}
+        account={null}
         emoji={new Map()}
         enableFocusTrap={true}
         underlineLinks={false}
