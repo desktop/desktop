@@ -1,7 +1,7 @@
 /**
  * Renderer-safe replacement for the Copilot SDK's `node:async_hooks` import.
  *
- * Webpack (see `app/webpack.common.ts`) redirects only the Copilot SDK's
+ * esbuild (see `script/bundle.ts`) redirects only the Copilot SDK's
  * `node:async_hooks` imports in the renderer bundle to this module, so the
  * SDK uses this `AsyncLocalStorage` instead of Node's native one.
  *
@@ -92,7 +92,7 @@
  *   Possible future work; the main process was ruled out because SDK work
  *   there would block the UI and an SDK crash would take down the whole app.
  *
- * Remove this module and the webpack replacement once Desktop ships an
+ * Remove this module and the bundler replacement once Desktop ships an
  * Electron whose V8 keeps the non-JavaScript guard in optimized code, or once
  * the SDK no longer runs in the renderer.
  */
