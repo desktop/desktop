@@ -484,28 +484,33 @@ export class AppWindow {
       // macOS or Windows. Probe the local mock update feed directly and emit
       // the corresponding auto-updater IPC events.
       try {
+        this.isDownloadingUpdate = false
         ipcWebContents.send(
           this.window.webContents,
           'auto-updater-checking-for-update'
         )
         const resp = await fetch(url)
         if (resp.status === 204) {
+          this.isDownloadingUpdate = false
           ipcWebContents.send(
             this.window.webContents,
             'auto-updater-update-not-available'
           )
         } else if (resp.ok) {
+          this.isDownloadingUpdate = true
           ipcWebContents.send(
             this.window.webContents,
             'auto-updater-update-available'
           )
           await new Promise(r => setTimeout(r, 2500))
+          this.isDownloadingUpdate = false
           ipcWebContents.send(
             this.window.webContents,
             'auto-updater-update-downloaded'
           )
         } else {
           const err = new Error(`Update server returned ${resp.status}`)
+          this.isDownloadingUpdate = false
           ipcWebContents.send(
             this.window.webContents,
             'auto-updater-error',
