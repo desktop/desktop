@@ -130,12 +130,13 @@ describe('Current branch pull request button', () => {
 
   function toolbar(
     currentPullRequest: PullRequest | null,
-    checks: ICombinedRefCheck | null = null
+    checks: ICombinedRefCheck | null = null,
+    initiallyOpen = false
   ) {
     const repository = new Repository('/tmp/test-repo', 1, remote, false)
     const repositoryState = createMinimalRepositoryState({ kind: 'idle' })
     function Toolbar() {
-      const [open, setOpen] = React.useState(false)
+      const [open, setOpen] = React.useState(initiallyOpen)
       return (
         <BranchDropdown
           dispatcher={createMockDispatcher({
@@ -165,6 +166,7 @@ describe('Current branch pull request button', () => {
   }
 
   const name = 'Show checks for pull request #42 Update docs'
+  const badgeName = '#42 Checks: Successful'
 
   const development = __DEV__
   beforeEach(() => {
@@ -225,16 +227,15 @@ describe('Current branch pull request button', () => {
     )
   })
 
-  it('keeps the existing Checks-only popover when opened by the badge', () => {
-    const view = toolbar(pr, successfulChecks)
-    fireEvent.click(
-      view.getByRole('button', { name: '#42 Checks: Successful' })
-    )
+  it('anchors externally opened checks to the standalone button', async () => {
+    const view = toolbar(pr, successfulChecks, true)
+    assert.ok(!view.queryByRole('button', { name: badgeName }))
+    const button = view.getByRole('button', { name })
+    assert.strictEqual(button.getAttribute('aria-expanded'), 'true')
     const dialog = within(view.getByRole('dialog'))
     assert.strictEqual(dialog.queryByText('#42 Update docs'), null)
-    assert.strictEqual(
-      dialog.queryByRole('link', { name: 'View on GitHub' }),
-      null
+    await waitFor(() =>
+      assert.ok(view.getByRole('dialog').style.getPropertyValue('left'))
     )
     assert.ok(dialog.getByText('CI'))
   })
@@ -256,6 +257,7 @@ describe('Current branch pull request button', () => {
   it('keeps the number, title and check status in one focusable PR button', () => {
     const view = toolbar(pr, successfulChecks)
     const button = view.getByRole('button', { name })
+    assert.ok(!view.queryByRole('button', { name: badgeName }))
     assert.ok(button.textContent?.includes('#42 Update docs'))
     const check = button.querySelector('[aria-label="Checks: Successful"]')
     assert.ok(check)
@@ -265,7 +267,9 @@ describe('Current branch pull request button', () => {
   })
 
   it('does not show a button for a PR on another branch', () => {
-    assert.strictEqual(toolbar(null).queryByRole('button', { name }), null)
+    const view = toolbar(null, successfulChecks)
+    assert.strictEqual(view.queryByRole('button', { name }), null)
+    assert.strictEqual(view.queryByRole('button', { name: badgeName }), null)
   })
 
   it('keeps only the branch badge outside development and preview builds', t => {
@@ -275,9 +279,19 @@ describe('Current branch pull request button', () => {
     })
     process.env = { ...env, GITHUB_DESKTOP_PREVIEW_FEATURES: '0' }
     Object.assign(globalThis, { __DEV__: false })
-    const view = toolbar(pr)
+    const view = toolbar(pr, successfulChecks)
     assert.strictEqual(view.queryByRole('button', { name }), null)
-    assert.ok(view.getByText('#42'))
+    const badge = view.getByRole('button', { name: badgeName })
+    fireEvent.click(badge)
+    const dialog = within(view.getByRole('dialog'))
+    assert.strictEqual(dialog.queryByText('#42 Update docs'), null)
+    assert.strictEqual(
+      dialog.queryByRole('link', { name: 'View on GitHub' }),
+      null
+    )
+    assert.ok(dialog.getByText('CI'))
+    fireEvent.click(badge)
+    assert.strictEqual(view.queryByRole('dialog'), null)
   })
 })
 
