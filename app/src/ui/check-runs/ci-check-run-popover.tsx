@@ -37,6 +37,7 @@ import {
   PullRequest,
 } from '../../models/pull-request'
 import { LinkButton } from '../lib/link-button'
+import { Button } from '../lib/button'
 import { enablePullRequestActions } from '../../lib/feature-flag'
 import { CICheckReRunButton } from './ci-check-re-run-button'
 import groupBy from 'lodash/groupBy'
@@ -79,6 +80,9 @@ interface ICICheckRunPopoverProps {
 
   /** Pull request identity to show when opened from the toolbar PR item. */
   readonly pullRequest?: PullRequest
+
+  /** Whether the repository's account has Copilot enabled in Desktop. */
+  readonly isCopilotDesktopEnabled: boolean
 
   readonly anchor: HTMLElement | null
 
@@ -458,7 +462,7 @@ export class CICheckRunPopover extends React.PureComponent<
   }
 
   public render() {
-    const { pullRequest } = this.props
+    const { pullRequest, isCopilotDesktopEnabled } = this.props
 
     return (
       <div className="ci-check-list-popover">
@@ -481,6 +485,20 @@ export class CICheckRunPopover extends React.PureComponent<
           <div className="ci-check-run-list-wrapper">
             {pullRequest !== undefined &&
               this.renderPullRequestHeader(pullRequest)}
+            {pullRequest !== undefined && isCopilotDesktopEnabled && (
+              <div className="ci-check-run-agent-merge">
+                <Octicon symbol={octicons.copilot} />
+                <span>Copilot can watch this pull request</span>
+                <Button
+                  ariaLabel="Agent merge settings"
+                  tooltip="Agent merge settings"
+                  ariaExpanded={false}
+                  disabled={true}
+                >
+                  <Octicon symbol={octicons.chevronDown} />
+                </Button>
+              </div>
+            )}
             {this.renderHeader()}
             {this.renderList()}
           </div>
