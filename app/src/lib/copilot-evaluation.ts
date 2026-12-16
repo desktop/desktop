@@ -43,6 +43,8 @@ import {
   getCopilotPlanningClient,
   ICopilotPlanningClient,
   ICopilotPlanningSession,
+  ReasoningEffort,
+  resolveLowestReasoningEffortForModel,
   sendCopilotPlanningRequest,
 } from './copilot-operation'
 import { git } from './git/core'
@@ -706,23 +708,24 @@ export async function runCopilotEvaluation(
               cleanedRuleDescriptions
             )
             const turn = turns.length
+            const liveSdk =
+              request.transport.kind === 'copilot'
+                ? createLiveClient(repositoryPath, home)
+                : undefined
             const rawClient =
-              request.transport.kind === 'fixture'
+              liveSdk === undefined
                 ? fixtureClient(() =>
                     commitMessageFixtureContent(request, turn)
                   )
-                : (() => {
-                    const sdk = createLiveClient(repositoryPath, home)
-                    return getCopilotPlanningClient(sdk, config =>
-                      sdk.createSession({
-                        ...config,
-                        clientName: 'github/desktop-evals/commit-message',
-                        enableFileHooks: false,
-                        enableConfigDiscovery: false,
-                        enableSkills: false,
-                      })
-                    )
-                  })()
+                : getCopilotPlanningClient(liveSdk, config =>
+                    liveSdk.createSession({
+                      ...config,
+                      clientName: 'github/desktop-evals/commit-message',
+                      enableFileHooks: false,
+                      enableConfigDiscovery: false,
+                      enableSkills: false,
+                    })
+                  )
             const client = observeClient(
               rawClient,
               'commit-message',
@@ -743,10 +746,40 @@ export async function runCopilotEvaluation(
                 : new Error('Commit message evaluation cancelled')
             let commitFailed = false
             try {
+              let reasoningEffort: ReasoningEffort | undefined
+              if (liveSdk !== undefined) {
+                let models: ReadonlyArray<{
+                  readonly id: string
+                  readonly supportedReasoningEfforts?: ReadonlyArray<string>
+                }> = []
+                try {
+                  models = await awaitCancellableCopilotOperation(
+                    async () => {
+                      await liveSdk.start()
+                      combinedSignal.throwIfAborted()
+                      return liveSdk.listModels()
+                    },
+                    {
+                      signal: combinedSignal,
+                      cancellationError,
+                    }
+                  )
+                } catch {
+                  if (combinedSignal.aborted) {
+                    throw cancellationError()
+                  }
+                  models = []
+                }
+                reasoningEffort = resolveLowestReasoningEffortForModel(
+                  request.model,
+                  models
+                )
+              }
               session = await awaitCancellableCopilotOperation(
                 () =>
                   client.createSession({
                     model: request.model,
+                    reasoningEffort,
                     availableTools: [],
                     coauthorEnabled: false,
                     enableSessionStore: false,

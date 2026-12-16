@@ -8,6 +8,57 @@ import type {
 } from '@github/copilot-sdk'
 import { getCopilotPaymentRequiredErrorFromSessionError } from './copilot-error'
 
+/** Ordered reasoning effort levels from lowest to highest. */
+export const ReasoningEffortOrder = ['low', 'medium', 'high', 'xhigh'] as const
+
+export type ReasoningEffort = typeof ReasoningEffortOrder[number]
+
+/**
+ * Returns the lowest reasoning effort supported by the given model, or
+ * undefined if the model does not support reasoning effort configuration.
+ */
+export function getLowestReasoningEffort(model: {
+  readonly supportedReasoningEfforts?: ReadonlyArray<string>
+}): ReasoningEffort | undefined {
+  const supported = model.supportedReasoningEfforts
+  if (!supported || supported.length === 0) {
+    return undefined
+  }
+  return ReasoningEffortOrder.find(e => supported.includes(e))
+}
+
+/**
+ * Fallback reasoning effort when model metadata is unavailable.
+ *
+ * The 'auto' model does not support reasoning effort and would fail API validation.
+ */
+export function getDefaultReasoningEffortForModel(
+  modelId: string
+): ReasoningEffort | undefined {
+  if (modelId === 'auto') {
+    return undefined
+  }
+
+  return 'low'
+}
+
+/**
+ * Resolves the lowest supported reasoning effort for a model ID using model
+ * metadata when available, falling back to the model default otherwise.
+ */
+export function resolveLowestReasoningEffortForModel(
+  modelId: string,
+  models: ReadonlyArray<{
+    readonly id: string
+    readonly supportedReasoningEfforts?: ReadonlyArray<string>
+  }>
+): ReasoningEffort | undefined {
+  const resolvedModel = models.find(model => model.id === modelId)
+  return resolvedModel
+    ? getLowestReasoningEffort(resolvedModel)
+    : getDefaultReasoningEffortForModel(modelId)
+}
+
 /** Native response-schema vocabulary shared by the supported strict providers. */
 export type CopilotResponseSchema =
   | {

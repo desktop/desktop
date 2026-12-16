@@ -45,7 +45,10 @@ import {
   getCopilotMessageSession,
   getCopilotPlanningClient,
   getCopilotPlanningSession,
+  getLowestReasoningEffort,
   ICopilotPlanningClient,
+  ReasoningEffort,
+  resolveLowestReasoningEffortForModel,
   sendCopilotMessageRequest,
   sendCopilotPlanningRequest,
 } from '../copilot-operation'
@@ -324,42 +327,17 @@ export function createCopilotTokenProvider(
   }
 }
 
-/** Ordered reasoning effort levels from lowest to highest. */
-export const ReasoningEffortOrder = ['low', 'medium', 'high', 'xhigh'] as const
-
-export type ReasoningEffort = typeof ReasoningEffortOrder[number]
+export {
+  getLowestReasoningEffort,
+  ReasoningEffortOrder,
+} from '../copilot-operation'
+export type { ReasoningEffort } from '../copilot-operation'
 
 /** Formats a reasoning effort for display, e.g. 'xhigh' → 'Extra high'. */
 export function formatReasoningEffort(effort: ReasoningEffort): string {
   return effort === 'xhigh'
     ? 'Extra high'
     : effort.charAt(0).toUpperCase() + effort.slice(1)
-}
-
-/**
- * Returns the lowest reasoning effort supported by the given model, or
- * undefined if the model does not support reasoning effort configuration.
- */
-export function getLowestReasoningEffort(
-  model: Model
-): ReasoningEffort | undefined {
-  const supported = model.supportedReasoningEfforts
-  if (!supported || supported.length === 0) {
-    return undefined
-  }
-  return ReasoningEffortOrder.find(e => supported.includes(e))
-}
-
-function getDefaultReasoningEffortForModel(
-  modelId: string
-): ReasoningEffort | undefined {
-  // The 'auto' model is a special case that doesn't support reasoning effort
-  // and would result in API errors.
-  if (modelId === 'auto') {
-    return undefined
-  }
-
-  return 'low'
 }
 
 /**
@@ -925,9 +903,10 @@ export class CopilotStore extends BaseStore {
       // Use the resolved model's ID, the raw string ID the caller passed, or
       // the default model as a last resort.
       modelId = resolvedModel?.id ?? requestedModelId ?? DefaultCopilotModel
-      reasoningEffort = resolvedModel
-        ? getLowestReasoningEffort(resolvedModel)
-        : getDefaultReasoningEffortForModel(modelId)
+      reasoningEffort = resolveLowestReasoningEffortForModel(
+        modelId,
+        cachedModels
+      )
     }
 
     let client: CopilotClient | null = null

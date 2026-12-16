@@ -931,6 +931,8 @@ describe('Copilot evaluation adapter', () => {
     })
     const disconnectPending = deferred<void>()
     const handlers = new Set<(event: any) => void>()
+    t.mock.method(CopilotClient.prototype, 'start', async () => {})
+    t.mock.method(CopilotClient.prototype, 'listModels', async () => [])
     t.mock.method(CopilotClient.prototype, 'createSession', async () => ({
       on: (handler: (event: any) => void) => {
         handlers.add(handler)
@@ -1007,6 +1009,8 @@ describe('Copilot evaluation adapter', () => {
     })
     const controller = new AbortController()
     const handlers = new Set<(event: any) => void>()
+    t.mock.method(CopilotClient.prototype, 'start', async () => {})
+    t.mock.method(CopilotClient.prototype, 'listModels', async () => [])
     t.mock.method(CopilotClient.prototype, 'createSession', async () => ({
       on: (handler: (event: any) => void) => {
         handlers.add(handler)
@@ -1057,5 +1061,74 @@ describe('Copilot evaluation adapter', () => {
 
     assert.strictEqual(result.status, 'error')
     assert.match(result.error?.message ?? '', /cancelled/i)
+  })
+
+  it('resolves lowest supported reasoning effort for live commit-message evaluations', async t => {
+    const previous = process.env.COPILOT_GITHUB_TOKEN
+    process.env.COPILOT_GITHUB_TOKEN = 'synthetic-evaluation-token'
+    t.after(() => {
+      if (previous === undefined) {
+        delete process.env.COPILOT_GITHUB_TOKEN
+      } else {
+        process.env.COPILOT_GITHUB_TOKEN = previous
+      }
+    })
+
+    t.mock.method(CopilotClient.prototype, 'start', async () => {})
+    t.mock.method(
+      CopilotClient.prototype,
+      'listModels',
+      async () =>
+        [
+          {
+            id: 'model-with-medium-min',
+            name: 'Model With Medium Min',
+            capabilities: { supports: { vision: false }, limits: {} },
+            supportedReasoningEfforts: ['medium', 'high'],
+          },
+          {
+            id: 'model-without-reasoning',
+            name: 'Model Without Reasoning',
+            capabilities: { supports: { vision: false }, limits: {} },
+          },
+        ] as any
+    )
+    const capturedEfforts: Array<SessionConfig['reasoningEffort']> = []
+    t.mock.method(
+      CopilotClient.prototype,
+      'createSession',
+      async (config: SessionConfig) => {
+        capturedEfforts.push(config.reasoningEffort)
+        throw new Error('Session configuration captured')
+      }
+    )
+    t.mock.method(CopilotClient.prototype, 'stop', async () => [])
+
+    for (const model of [
+      'model-with-medium-min',
+      'model-without-reasoning',
+      'auto',
+      'unknown-model',
+    ]) {
+      const result = await runCopilotEvaluation({
+        protocolVersion: 1,
+        feature: 'commit-message',
+        model,
+        input: repository,
+        transport: { kind: 'copilot' },
+      })
+      assert.strictEqual(result.status, 'error')
+      assert.strictEqual(
+        result.error?.message,
+        'Session configuration captured'
+      )
+    }
+
+    assert.deepStrictEqual(capturedEfforts, [
+      'medium',
+      undefined,
+      undefined,
+      'low',
+    ])
   })
 })
