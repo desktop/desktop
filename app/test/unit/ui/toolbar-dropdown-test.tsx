@@ -590,6 +590,44 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(view.queryByText(savedActions), null)
   })
 
+  it('discards pending reads when a reused row changes PR or account', async () => {
+    const ref = React.createRef<AgentMergeRow>()
+    const stale = deferred<IAPIAgentMergeCapabilities>()
+    const staleEnrollment = deferred<IAPIAgentMergeEnrollment>()
+    fetchCapabilities = () => stale.promise
+    fetchEnrollment = () => staleEnrollment.promise
+    const view = render(
+      <AgentMergeRow ref={ref} account={enabledAccount} pullRequest={pr} />
+    )
+    const nextPR = new PullRequest(
+      pr.created,
+      pr.title,
+      43,
+      pr.head,
+      pr.base,
+      pr.author,
+      pr.draft,
+      pr.body
+    )
+    const next = deferred<IAPIAgentMergeCapabilities>()
+    fetchCapabilities = () => next.promise
+    fetchEnrollment = async () => null
+    view.rerender(
+      <AgentMergeRow ref={ref} account={otherAccount} pullRequest={nextPR} />
+    )
+    assert.deepStrictEqual(capabilityRequests, [
+      [enabledAccount, 'owner', 'repo', 42],
+      [otherAccount, 'owner', 'repo', 43],
+    ])
+    assert.ok(await view.findByText(notFound))
+    stale.resolve(capabilities)
+    staleEnrollment.resolve(enrollment)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.strictEqual(ref.current?.viewerCapabilities, 'loading')
+    assert.strictEqual(ref.current?.state.enrollment, null)
+    assert.strictEqual(view.queryByText(savedActions), null)
+  })
+
   it('drops capability reads when Copilot is disabled while Checks is open', async () => {
     const pending = deferred<IAPIAgentMergeCapabilities>()
     fetchCapabilities = () => pending.promise
