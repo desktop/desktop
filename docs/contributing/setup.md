@@ -14,8 +14,9 @@ Experimental support for building Desktop is also available for these platforms:
 
 ## Verification
 
-Node.js 22.13.0 or newer and npm 11.17.0 or newer are required. Use the
-recommended Node.js version in `.nvmrc` for development.
+Node.js 22.22.2 or newer in the 22.x line, 24.15.0 or newer in the 24.x line,
+or 26.0.0 or newer, and npm 11.17.0 or newer are required. Use the recommended
+Node.js version in `.nvmrc` for development.
 
 Verify you have these commands available in your shell and that the found
 versions look similar to the below output:

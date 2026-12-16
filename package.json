@@ -60,10 +60,13 @@
   },
   "license": "MIT",
   "engines": {
-    "node": ">=22.13.0",
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0",
     "npm": ">= 11.17.0"
   },
   "overrides": {
+    "@electron/rebuild": {
+      "node-gyp": "13.2.0"
+    },
     "@github/markdownlint-github": {
       "markdown-it": "14.3.3"
     },
