@@ -71,7 +71,12 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ env.NODE_VERSION }}
+      - name: Compute dependency cache keys
+        if: hashFiles('script/ci-dependency-cache-key.mjs') != ''
+        id: cache-keys
+        run: node script/ci-dependency-cache-key.mjs >> "$GITHUB_OUTPUT"
       - name: Cache node_modules
+        if: steps.cache-keys.outputs.dependencies-hash != ''
         id: lint-node-modules-cache
         uses: actions/cache@v6
         with:
@@ -79,10 +84,10 @@ jobs:
             node_modules
             app/node_modules
           key:
-            desktop-lint-node-modules-v1-${{ runner.os }}-${{ env.NODE_VERSION
-            }}-${{ hashFiles('package-lock.json', 'app/package-lock.json',
-            'app/.npmrc', '.npmrc', 'vendor/**', 'script/post-install.ts',
-            'script/npm.ts') }}
+            desktop-lint-node-modules-v2-${{ runner.os }}-${{ env.NODE_VERSION
+            }}-${{ steps.cache-keys.outputs.dependencies-hash }}-${{
+            hashFiles('app/.npmrc', '.npmrc', 'vendor/**',
+            'script/post-install.ts', 'script/npm.ts') }}
       - name: Cache npm tarballs
         if: steps.lint-node-modules-cache.outputs.cache-hit != 'true'
         uses: actions/cache@v6
