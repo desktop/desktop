@@ -22,6 +22,19 @@ const emoji = new Map<string, Emoji>([
 
 describe('Tokenizer', () => {
   describe('basic tests', () => {
+    it('terminates URLs at whitespace without consuming the surrounding text', () => {
+      const url = 'https://github.com/desktop/desktop'
+      for (const whitespace of ['\r\n', '\t', '\r', '\u00a0']) {
+        const text = `See ${url}${whitespace}next`
+        const tokenizer = new Tokenizer(emoji)
+        assert.deepStrictEqual(tokenizer.tokenize(text), [
+          { kind: TokenType.Text, text: 'See ' },
+          { kind: TokenType.Link, text: url, url },
+          { kind: TokenType.Text, text: `${whitespace}next` },
+        ])
+      }
+    })
+
     it('preserves plain text string', () => {
       const text = 'this is a string without anything interesting'
       const tokenizer = new Tokenizer(emoji)

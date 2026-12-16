@@ -156,6 +156,11 @@ describe('path text and link button surfaces', () => {
   })
 
   it('does not expose non-browser destinations as anchor hrefs', () => {
+    const openedUrls: string[] = []
+    mutableShell.openInBrowser = async url => {
+      openedUrls.push(url)
+      return true
+    }
     render(
       <>
         <LinkButton uri="https-test://example.test">Custom protocol</LinkButton>
@@ -168,5 +173,35 @@ describe('path text and link button surfaces', () => {
       assert.equal(link.getAttribute('href'), '')
       assert.equal(fireEvent.click(link), false)
     }
+    assert.deepEqual(openedUrls, [])
+  })
+
+  it('activates callback buttons with Space without changing link keyboard behavior', () => {
+    let clicks = 0
+    const onClick = () => clicks++
+    render(
+      <>
+        <LinkButton onClick={onClick}>Open settings</LinkButton>
+        <LinkButton onClick={onClick} disabled={true}>
+          Disabled action
+        </LinkButton>
+        <LinkButton uri="https://example.com" onClick={onClick}>
+          Browser link
+        </LinkButton>
+      </>
+    )
+    const button = screen.getByRole('button', { name: 'Open settings' })
+    assert.equal(fireEvent.keyDown(button, { key: ' ' }), false)
+    assert.equal(clicks, 0)
+    fireEvent.keyUp(button, { key: ' ' })
+    assert.equal(clicks, 1)
+    for (const target of [
+      screen.getByRole('button', { name: 'Disabled action' }),
+      screen.getByRole('link', { name: 'Browser link' }),
+    ]) {
+      fireEvent.keyDown(target, { key: ' ' })
+      fireEvent.keyUp(target, { key: ' ' })
+    }
+    assert.equal(clicks, 1)
   })
 })

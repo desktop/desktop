@@ -608,7 +608,7 @@ export async function discardChangesHandler(
  */
 export async function secretScanningPushProtectionErrorHandler(
   error: Error,
-  dispatcher: Dispatcher
+  dispatcher: Pick<Dispatcher, 'incrementMetric' | 'showPopup'>
 ) {
   const e = asErrorWithMetadata(error)
   if (!e) {
@@ -620,6 +620,8 @@ export async function secretScanningPushProtectionErrorHandler(
     return error
   }
 
+  dispatcher.incrementMetric('pushBlockedBySecretScanningCount')
+
   const remoteMessage = getRemoteMessage(coerceToString(gitError.result.stderr))
   const secrets = extractSecretScanningResults(remoteMessage)
   if (secrets.length === 0) {
@@ -627,7 +629,6 @@ export async function secretScanningPushProtectionErrorHandler(
     return error
   }
 
-  dispatcher.incrementMetric('pushBlockedBySecretScanningCount')
   dispatcher.incrementMetric('secretsDetectedOnPushCount', secrets.length)
 
   dispatcher.showPopup({

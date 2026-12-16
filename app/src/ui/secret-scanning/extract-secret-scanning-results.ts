@@ -8,7 +8,8 @@ import { parseHTTPURL } from '../../lib/http-url'
 export function extractSecretScanningResults(
   remoteMessage: string
 ): ReadonlyArray<ISecretScanResult> {
-  const secretsRegex = /—— (?<description>.*?) —+(?<details>[\s\S]*?)(?=—— |$)/g
+  const secretsRegex =
+    /(?:^|\r?\n)[ \t]*—— (?<description>.*?) —+(?<details>[\s\S]*?)(?=\r?\n[ \t]*—— |$)/g
 
   const matches = [...remoteMessage.matchAll(secretsRegex)]
 
@@ -19,11 +20,13 @@ export function extractSecretScanningResults(
     }
 
     const { description, details } = match.groups
-    if (!details.includes('locations:')) {
+    const locationsIndex = details.indexOf('locations:')
+    if (locationsIndex === -1) {
       log.warn('Unable to parse Push Protection secret locations')
       return []
     }
-    const bypassURL = details.match(
+    const locationDetails = details.slice(locationsIndex + 'locations:'.length)
+    const bypassURL = locationDetails.match(
       /^[ \t]*(?<url>[a-z][a-z0-9+.-]*:\/\/[^\r\n]*?) *$/im
     )?.groups?.url
     const parsedURL = bypassURL === undefined ? null : parseHTTPURL(bypassURL)
@@ -34,7 +37,7 @@ export function extractSecretScanningResults(
 
     const locationsRegex =
       /- commit: (?<commitSha>[a-f0-9]{40})\s+path: (?<path>.*?):(?<lineNumber>\d+)/g
-    const locationMatches = [...details.matchAll(locationsRegex)]
+    const locationMatches = [...locationDetails.matchAll(locationsRegex)]
     if (locationMatches.length === 0) {
       log.warn('Unable to parse Push Protection secret locations')
       return []
