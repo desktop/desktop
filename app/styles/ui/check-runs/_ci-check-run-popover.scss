@@ -32,6 +32,18 @@
     }
   }
 
+  .ci-check-run-agent-merge {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing);
+    padding: var(--spacing);
+    border-bottom: var(--base-border);
+
+    > span {
+      flex: 1;
+    }
+  }
+
   .ci-check-run-list-header {
     background-color: var(--box-alt-background-color);
     border-bottom: var(--base-border);
