@@ -43,6 +43,11 @@ const entries =
     : await findTestFilesIn([join(projectRoot, 'app', 'test', 'unit')])
 const files = selectShardFiles(entries, shard)
 
+if (shard !== null && files.length === 0) {
+  console.log(`No test files in shard ${shard.index}/${shard.total}.`)
+  process.exit(0)
+}
+
 // I would _looooove_ to use the `--env-file` option, but it doesn't override
 // existing environment variables and we need to override some of them.
 const testEnv = parseEnv(await readFile(join(projectRoot, '.test.env'), 'utf8'))
