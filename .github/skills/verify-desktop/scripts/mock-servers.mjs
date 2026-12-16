@@ -483,7 +483,11 @@ export class MockGitHubApiServer {
       return
     }
 
-    if (this.copilotMode === 'split-commits' && allIds.length >= 2) {
+    if (
+      this.copilotMode === 'split-commits' &&
+      parsed.mode !== 'single-commit' &&
+      allIds.length >= 2
+    ) {
       const mid = Math.ceil(allIds.length / 2)
       res.writeHead(200, { 'Content-Type': 'application/json' })
       res.end(
