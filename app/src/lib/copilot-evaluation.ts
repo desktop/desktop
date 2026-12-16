@@ -687,15 +687,10 @@ export async function runCopilotEvaluation(
                 'Selected fixture files produced an empty diff'
               )
             }
-            if (promptFiles.length === files.length) {
-              diff = promptDiff
-            } else {
-              try {
-                diff = await getFilesDiffText(repository, files)
-              } catch {
-                diff = promptDiff
-              }
-            }
+            diff =
+              promptFiles.length === files.length
+                ? promptDiff
+                : await getFilesDiffText(repository, files)
             const cleanedRuleDescriptions = getCleanedEnforcedRuleDescriptions(
               request.commitMessageRules
             )

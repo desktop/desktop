@@ -1131,4 +1131,38 @@ describe('Copilot evaluation adapter', () => {
       'low',
     ])
   })
+
+  it('surfaces full selected diff collection failures instead of substituting promptDiff', async () => {
+    const oversizedLockfile = `${'x'.repeat(1024)}\n`.repeat(11 * 1024)
+    const result = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'offline-fixture',
+      input: {
+        kind: 'repository',
+        baseFiles: {
+          'src/app.ts': 'export const timeout = 1000\n',
+          'package-lock.json': '{}\n',
+        },
+        files: {
+          'src/app.ts': 'export const timeout = 5000\n',
+          'package-lock.json': oversizedLockfile,
+        },
+        selection: [{ path: 'src/app.ts' }, { path: 'package-lock.json' }],
+      },
+      transport: {
+        kind: 'fixture',
+        responses: [
+          {
+            type: 'commit-message',
+            title: 'Increase timeout',
+            description: '',
+          },
+        ],
+      },
+    })
+    assert.strictEqual(result.status, 'error')
+    assert.strictEqual(result.diff, undefined)
+    assert.strictEqual(result.turns.length, 0)
+  })
 })
