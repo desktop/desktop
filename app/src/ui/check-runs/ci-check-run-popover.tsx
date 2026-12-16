@@ -112,32 +112,57 @@ class AgentMergeEnrollmentStatus extends React.PureComponent<
   IAgentMergeRowProps,
   IAgentMergeRowState
 > {
-  private mounted = false
+  private activeRead: Promise<IAPIAgentMergeEnrollment | null> | null = null
   public readonly state: IAgentMergeRowState = { enrollment: 'loading' }
 
   public componentDidMount() {
-    this.mounted = true
+    window.addEventListener('focus', this.updateEnrollment)
+    window.addEventListener('blur', this.invalidateRead)
+    document.addEventListener('visibilitychange', this.updateEnrollment)
+    this.updateEnrollment()
+  }
+
+  public componentWillUnmount() {
+    window.removeEventListener('focus', this.updateEnrollment)
+    window.removeEventListener('blur', this.invalidateRead)
+    document.removeEventListener('visibilitychange', this.updateEnrollment)
+    this.invalidateRead()
+  }
+
+  private invalidateRead = () => {
+    this.activeRead = null
+  }
+
+  private updateEnrollment = () => {
+    if (document.hidden || !document.hasFocus()) {
+      this.invalidateRead()
+      return
+    }
+
+    // Focus and visibility can both signal the same return to the foreground.
+    if (this.activeRead !== null) {
+      return
+    }
+
+    this.setState({ enrollment: 'loading' })
     const { account, pullRequest } = this.props
     const { owner, name } = pullRequest.base.gitHubRepository
-    API.fromAccount(account)
-      .fetchAgentMergeEnrollment(
-        owner.login,
-        name,
-        pullRequest.pullRequestNumber
-      )
+    const read = API.fromAccount(account).fetchAgentMergeEnrollment(
+      owner.login,
+      name,
+      pullRequest.pullRequestNumber
+    )
+    this.activeRead = read
+    read
       .catch<'error'>(error => {
         log.warn('Could not load Copilot agent merge enrollment', error)
         return 'error'
       })
       .then(enrollment => {
-        if (this.mounted) {
+        if (this.activeRead === read) {
           this.setState({ enrollment })
         }
       })
-  }
-
-  public componentWillUnmount() {
-    this.mounted = false
   }
 
   public render() {
