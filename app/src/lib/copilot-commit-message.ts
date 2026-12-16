@@ -35,16 +35,34 @@ export function isDependencyLockfilePath(filePath: string): boolean {
   return DependencyLockfileBasenames.has(basename.toLowerCase())
 }
 
+function isDependencyLockfileChange(file: {
+  readonly path: string
+  readonly status?: { readonly kind: string; readonly oldPath?: string }
+}): boolean {
+  return (
+    isDependencyLockfilePath(file.path) ||
+    (file.status?.oldPath !== undefined &&
+      isDependencyLockfilePath(file.status.oldPath))
+  )
+}
+
 /**
  * Excludes dependency lockfiles from the commit-message diff when non-lockfile
  * changes are also selected, keeping lockfiles when they are the only changes.
+ *
+ * A renamed or copied file is treated as a lockfile change when either its
+ * current path or its previous path (`status.oldPath`) is a lockfile, so
+ * renames crossing the lockfile boundary are excluded symmetrically in both
+ * directions when non-lockfile edits are present and retained when they are
+ * the only selected changes.
  */
 export function selectFilesForCommitMessageDiff<
-  T extends { readonly path: string }
+  T extends {
+    readonly path: string
+    readonly status?: { readonly kind: string; readonly oldPath?: string }
+  }
 >(files: ReadonlyArray<T>): ReadonlyArray<T> {
-  const nonLockfiles = files.filter(
-    file => !isDependencyLockfilePath(file.path)
-  )
+  const nonLockfiles = files.filter(file => !isDependencyLockfileChange(file))
   return nonLockfiles.length > 0 ? nonLockfiles : files
 }
 

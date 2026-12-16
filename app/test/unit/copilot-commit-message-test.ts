@@ -83,4 +83,49 @@ describe('selectFilesForCommitMessageDiff', () => {
     const files = [{ path: 'package-lock.json' }, { path: 'app/yarn.lock' }]
     assert.deepEqual(selectFilesForCommitMessageDiff(files), files)
   })
+
+  it('excludes renames crossing the lockfile boundary in both directions when non-lockfile changes are selected', () => {
+    const readme = { path: 'README.md', status: { kind: 'Modified' } }
+    const fromLockfile = {
+      path: 'yarn.lock.bak',
+      status: { kind: 'Renamed', oldPath: 'yarn.lock' },
+    }
+    const toLockfile = {
+      path: 'yarn.lock',
+      status: { kind: 'Renamed', oldPath: 'yarn.lock.bak' },
+    }
+    const nonLockfileRename = {
+      path: 'src/new.ts',
+      status: { kind: 'Renamed', oldPath: 'src/old.ts' },
+    }
+
+    assert.deepEqual(
+      selectFilesForCommitMessageDiff([readme, fromLockfile, toLockfile]),
+      [readme]
+    )
+    assert.deepEqual(
+      selectFilesForCommitMessageDiff([fromLockfile, nonLockfileRename]),
+      [nonLockfileRename]
+    )
+  })
+
+  it('retains cross-boundary lockfile renames when they are the only selected changes', () => {
+    const fromLockfile = [
+      {
+        path: 'yarn.lock.bak',
+        status: { kind: 'Renamed', oldPath: 'yarn.lock' },
+      },
+    ]
+    const toLockfile = [
+      {
+        path: 'yarn.lock',
+        status: { kind: 'Renamed', oldPath: 'yarn.lock.bak' },
+      },
+    ]
+    assert.deepEqual(
+      selectFilesForCommitMessageDiff(fromLockfile),
+      fromLockfile
+    )
+    assert.deepEqual(selectFilesForCommitMessageDiff(toLockfile), toLockfile)
+  })
 })
