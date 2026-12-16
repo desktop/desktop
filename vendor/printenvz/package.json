@@ -11,11 +11,14 @@
     "rebuild": "node-gyp rebuild"
   },
   "gypfile": true,
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
   "dependencies": {
-    "node-gyp": "^12.1.0"
+    "node-gyp": "^13.2.0"
   },
   "devDependencies": {
-    "node-gyp": "^12.1.0"
+    "node-gyp": "^13.2.0"
   },
   "keywords": ["native", "environment", "variables", "executable"],
   "author": "",
