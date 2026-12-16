@@ -47,7 +47,9 @@ export async function getAvailableEditors(): Promise<
     found = [
       {
         editor: 'Visual Studio Code',
-        path: __WIN32__ ? 'cmd.exe' : '/usr/bin/true',
+        path: __WIN32__
+          ? process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe'
+          : '/usr/bin/true',
       },
     ]
   }
