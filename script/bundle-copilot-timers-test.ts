@@ -4,8 +4,8 @@ import { readFile, writeFile } from 'fs/promises'
 import { createRequire } from 'module'
 import { join } from 'path'
 import { runInNewContext } from 'vm'
-import webpack from 'webpack'
-import { renderer } from '../app/webpack.common'
+import { build } from 'esbuild'
+import { desktopRuntimePlugin } from './bundle'
 import { createTempDirectory } from '../app/test/helpers/temp'
 
 it('runs the Copilot SDK with Electron renderer globals', async t => {
@@ -72,43 +72,16 @@ it('runs the Copilot SDK with Electron renderer globals', async t => {
     }
     `
   )
-  const compiler = webpack({
-    ...renderer,
-    mode: 'production',
-    optimization: { minimize: false },
-    entry,
-    output: {
-      path: join(root, 'out'),
-      filename: 'bundle.js',
-      publicPath: '',
-      globalObject: 'globalThis',
-      library: { type: 'commonjs2' },
-    },
-    resolve: {
-      ...renderer.resolve,
-      modules: [join(__dirname, '../app/node_modules'), 'node_modules'],
-    },
-    externals: ['koffi'],
+  await build({
+    entryPoints: [entry],
+    outfile: join(root, 'out/bundle.js'),
+    bundle: true,
+    format: 'cjs',
+    platform: 'node',
+    nodePaths: [join(__dirname, '../app/node_modules')],
+    external: ['koffi'],
+    plugins: [desktopRuntimePlugin()],
   })
-  assert.ok(compiler)
-  t.after(
-    () =>
-      new Promise<void>((resolve, reject) =>
-        compiler.close(error => (error ? reject(error) : resolve()))
-      )
-  )
-  const stats = await new Promise<webpack.Stats>((resolve, reject) => {
-    compiler.run((error, stats) => {
-      if (error) {
-        reject(error)
-      } else if (stats === undefined) {
-        reject(new Error('Webpack returned no compilation statistics'))
-      } else {
-        resolve(stats)
-      }
-    })
-  })
-  assert.equal(stats.hasErrors(), false, stats.toString('errors-only'))
 
   const timers = new Map<number, NodeJS.Timeout>()
   let nextTimer = 0
@@ -123,6 +96,8 @@ it('runs the Copilot SDK with Electron renderer globals', async t => {
   const rendererRequire = createRequire(join(__dirname, '../app/package.json'))
   const context = {
     module,
+    __filename: join(root, 'out/bundle.js'),
+    __dirname: join(root, 'out'),
     require: (id: string) => {
       const exports = rendererRequire(id)
       if (id === 'node:async_hooks' || id === 'async_hooks') {

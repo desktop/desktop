@@ -3,11 +3,10 @@
 
 import * as cp from 'child_process'
 import frontMatter from 'front-matter'
-import * as os from 'os'
 import * as path from 'path'
 import { getPrintenvzPath } from 'printenvz'
 import { getProxyCommandPath } from 'process-proxy'
-import { externals } from '../app/webpack.common'
+import type { ForgeConfig } from '@electron-forge/shared-types'
 
 interface IChooseALicense {
   readonly title: string
@@ -21,13 +20,6 @@ export interface ILicense {
   readonly featured: boolean
   readonly body: string
   readonly hidden: boolean
-}
-
-type DesktopPackageArch = 'arm64' | 'x64'
-type DesktopPackagePlatform = 'darwin' | 'linux' | 'win32'
-
-interface IDesktopPackagerModule {
-  readonly packager: (options: object) => Promise<ReadonlyArray<string>>
 }
 
 interface IOSXNotarizeOptions {
@@ -46,7 +38,6 @@ import { isGitHubActions } from './build-platforms'
 import {
   getChannel,
   getDistArchitecture,
-  getDistRoot,
   getExecutableName,
   getIconDirectory,
   isPublishable,
@@ -59,7 +50,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  unlinkSync,
   writeFileSync,
 } from 'fs'
 import { updateLicenseDump } from './licenses/update-license-dump'
@@ -67,11 +57,9 @@ import { verifyInjectedSassVariables } from './validate-sass/validate-all'
 import { join } from 'path'
 import assert from 'assert'
 import { copyCopilotDependency } from './copilot'
-import { getNpmCommand } from './npm'
 
 const isPublishableBuild = isPublishable()
 const isDevelopmentBuild = getChannel() === 'development'
-const shouldSkipPackaging = process.env.DESKTOP_SKIP_PACKAGE === '1'
 
 const projectRoot = path.join(__dirname, '..')
 const entitlementsSuffix = isDevelopmentBuild ? '-dev' : ''
@@ -79,117 +67,60 @@ const entitlementsPath = `${projectRoot}/script/entitlements${entitlementsSuffix
 const extendInfoPath = `${projectRoot}/script/info.plist`
 const outRoot = path.join(projectRoot, 'out')
 
-console.log(`Building for ${getChannel()}…`)
-
-console.log('Removing old distribution…')
-rmSync(getDistRoot(), { recursive: true, force: true })
-
-console.log('Copying dependencies…')
-copyDependencies()
-
-console.log('Packaging emoji…')
-copyEmoji()
-
-console.log('Copying static resources…')
-copyStaticResources()
-
-console.log('Parsing license metadata…')
-generateLicenseMetadata(outRoot)
-
-moveAnalysisFiles()
-
-if (isGitHubActions() && process.platform === 'darwin' && isPublishableBuild) {
-  console.log('Setting up keychain…')
-  cp.execSync(path.join(__dirname, 'setup-macos-keychain'))
+/** Assemble Desktop's non-JavaScript runtime resources for Forge. */
+export async function prepareApplication() {
+  copyDependencies()
+  copyEmoji()
+  copyStaticResources()
+  generateLicenseMetadata(outRoot)
+  await allowFailureInDevelopment(
+    'Error verifying the Sass variables in the rendered app.',
+    () => verifyInjectedSassVariables(outRoot)
+  )
+  await allowFailureInDevelopment('Error updating the license dump.', () =>
+    updateLicenseDump(projectRoot, outRoot)
+  )
 }
 
-verifyInjectedSassVariables(outRoot)
-  .catch(err => {
-    console.error(
-      'Error verifying the Sass variables in the rendered app. This is fatal for a published build.'
-    )
-
+async function allowFailureInDevelopment(
+  message: string,
+  action: () => Promise<void>
+) {
+  try {
+    await action()
+  } catch (error) {
+    console.error(`${message} This is fatal for a published build.`)
     if (!isDevelopmentBuild) {
-      process.exit(1)
+      throw error
     }
-  })
-  .then(() => {
-    console.log('Updating our licenses dump…')
-    return updateLicenseDump(projectRoot, outRoot).catch(err => {
-      console.error(
-        'Error updating the license dump. This is fatal for a published build.'
-      )
-      console.error(err)
-
-      if (!isDevelopmentBuild) {
-        process.exit(1)
-      }
-    })
-  })
-  .then(() => {
-    if (shouldSkipPackaging) {
-      console.log('Skipping packaging…')
-      return [outRoot]
-    }
-
-    console.log('Packaging…')
-    return packageApp()
-  })
-  .catch(err => {
-    console.error(err)
-    process.exit(1)
-  })
-  .then(appPaths => {
-    console.log(`Built to ${appPaths}`)
-  })
-
-async function packageApp() {
-  const packagerModuleName = '@electron/packager'
-  const { packager }: IDesktopPackagerModule = await import(packagerModuleName)
-
-  // not sure if this is needed anywhere, so I'm just going to inline it here
-  // for now and see what the future brings...
-  const toPackagePlatform = (
-    platform: NodeJS.Platform
-  ): DesktopPackagePlatform => {
-    if (platform === 'win32' || platform === 'darwin' || platform === 'linux') {
-      return platform
-    }
-    throw new Error(
-      `Unable to convert to platform for electron-packager: '${process.platform}`
-    )
+    console.error(error)
   }
+}
 
-  const toPackageArch = (
-    targetArch: string | undefined
-  ): DesktopPackageArch => {
-    if (targetArch === undefined) {
-      targetArch = os.arch()
-    }
-
-    if (targetArch === 'arm64' || targetArch === 'x64') {
-      return targetArch
-    }
-
-    throw new Error(
-      `Building Desktop for architecture '${targetArch}' is not supported`
-    )
-  }
-
-  // get notarization deets, unless we're not going to publish this
-  const osxNotarize = isPublishableBuild ? getNotarizationOptions() : undefined
-
+/** Set up release signing only when packaging a macOS application. */
+export async function prepareSigning() {
   if (
-    isPublishableBuild &&
     isGitHubActions() &&
     process.platform === 'darwin' &&
-    osxNotarize === undefined
+    isPublishableBuild
   ) {
-    // we can't publish a mac build without these
-    throw new Error(
-      'Unable to retrieve appleApiKey, appleApiKeyId, and/or appleApiIssuer to notarize macOS build'
-    )
+    if (getNotarizationOptions() === undefined) {
+      throw new Error(
+        'Unable to retrieve appleApiKey, appleApiKeyId, and/or appleApiIssuer to notarize macOS build'
+      )
+    }
+    cp.execFileSync(path.join(__dirname, 'setup-macos-keychain'), {
+      stdio: 'inherit',
+    })
   }
+}
+
+/** Preserve Desktop's platform identity, resources, signing and notarization. */
+export function getPackagerConfig(): NonNullable<
+  ForgeConfig['packagerConfig']
+> {
+  // get notarization deets, unless we're not going to publish this
+  const osxNotarize = isPublishableBuild ? getNotarizationOptions() : undefined
 
   const iconPath = getIconDirectory()
   const assetsCarPath = join(iconPath, 'Assets.car')
@@ -198,12 +129,9 @@ async function packageApp() {
     `Unable to find Assets.car at ${assetsCarPath}`
   )
 
-  return packager({
+  return {
     name: getExecutableName(),
-    platform: toPackagePlatform(process.platform),
-    arch: toPackageArch(process.env.TARGET_ARCH),
     asar: false, // TODO: Probably wanna enable this down the road.
-    out: getDistRoot(),
     // Packager probes for a sibling .icon file and requires macOS 26 to compile
     // it. Use a distinct basename so older build hosts use the prebuilt ICNS.
     icon: join(
@@ -211,16 +139,16 @@ async function packageApp() {
       process.platform === 'darwin' ? 'icon-logo-legacy.icns' : 'icon-logo'
     ),
     extraResource: [assetsCarPath],
-    dir: outRoot,
     overwrite: true,
     tmpdir: false,
     derefSymlinks: false,
-    prune: false, // We'll prune them ourselves below.
+    prune: false, // Runtime dependencies are bundled by esbuild.
     ignore: [
       new RegExp('/node_modules/electron($|/)'),
       new RegExp('/node_modules/@electron/packager($|/)'),
       new RegExp('/\\.git($|/)'),
       new RegExp('/node_modules/\\.bin($|/)'),
+      /^\/bundle-meta\.json$/,
     ],
     appCopyright: `Copyright © ${new Date().getFullYear()} GitHub, Inc.`,
 
@@ -264,7 +192,7 @@ async function packageApp() {
       ProductName: getProductName(),
       InternalName: getProductName(),
     },
-  })
+  }
 }
 
 function removeAndCopy(source: string, destination: string) {
@@ -305,64 +233,7 @@ function copyStaticResources() {
   })
 }
 
-function moveAnalysisFiles() {
-  const rendererReport = 'renderer.report.html'
-  const analysisSource = path.join(outRoot, rendererReport)
-  if (existsSync(analysisSource)) {
-    const distRoot = getDistRoot()
-    const destination = path.join(distRoot, rendererReport)
-    mkdirSync(distRoot, { recursive: true })
-    // there's no moveSync API here, so let's do it the old fashioned way
-    //
-    // unlinkSync below ensures that the analysis file isn't bundled into
-    // the app by accident
-    cpSync(analysisSource, destination, {
-      recursive: true,
-      force: true,
-      verbatimSymlinks: true,
-    })
-    unlinkSync(analysisSource)
-  }
-}
-
 function copyDependencies() {
-  const pkg: Package = require(path.join(projectRoot, 'app', 'package.json'))
-
-  const filterExternals = (dependencies: Record<string, string>) =>
-    Object.fromEntries(
-      Object.entries(dependencies).filter(([k]) => externals.includes(k))
-    )
-
-  // The product name changes depending on whether it's a prod build or dev
-  // build, so that we can have them running side by side.
-  pkg.productName = getProductName()
-  pkg.dependencies = filterExternals(pkg.dependencies)
-  pkg.devDependencies =
-    isDevelopmentBuild && pkg.devDependencies
-      ? filterExternals(pkg.devDependencies)
-      : {}
-
-  writeFileSync(path.join(outRoot, 'package.json'), JSON.stringify(pkg))
-  rmSync(path.resolve(outRoot, 'node_modules'), {
-    recursive: true,
-    force: true,
-  })
-
-  console.log('  Installing dependencies via npm…')
-  const npm = getNpmCommand([
-    'install',
-    '--package-lock=false',
-    '--install-links',
-    '--legacy-peer-deps',
-    '--cpu',
-    getDistArchitecture(),
-  ])
-  cp.execFileSync(npm.executable, npm.args, {
-    cwd: outRoot,
-    env: process.env,
-    stdio: 'inherit',
-  })
-
   console.log('  Copying desktop-askpass-trampoline…')
   const trampolineSource = path.resolve(
     projectRoot,
@@ -449,7 +320,7 @@ function copyDependencies() {
 
   console.log('  Copying process-proxy binary')
   cpSync(
-    getProxyCommandPath(),
+    getProxyCommandPath(process.platform, getDistArchitecture()),
     path.resolve(
       outRoot,
       process.platform === 'win32' ? 'process-proxy.exe' : 'process-proxy'
