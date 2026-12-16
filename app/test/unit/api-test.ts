@@ -339,7 +339,7 @@ describe('API', () => {
     })
   })
 
-  describe('agent merge enrollment', () => {
+  describe('agent merge', () => {
     const createAPI = (response: Response) => {
       const api = new API('https://api.github.com', 'token')
       const requests = new Array<{
@@ -362,6 +362,139 @@ describe('API', () => {
       )
       return { api, requests }
     }
+
+    describe('fetchAgentMergeCapabilities', () => {
+      const pullRequest = {
+        viewerCanSeeAgentMerge: true,
+        viewerCanEnableAgentMerge: true,
+        viewerCanDisableAgentMerge: false,
+        agentMerge: { availableActions: ['FIX_CI', 'FUTURE_ACTION'] },
+      }
+      const capabilitiesResponse = (capabilities: object | null) => ({
+        data: { repository: { pullRequest: capabilities } },
+      })
+
+      it('reads viewer permissions separately from the REST enrollment', async () => {
+        const { api, requests } = createAPI(
+          Response.json(capabilitiesResponse(pullRequest))
+        )
+
+        assert.deepStrictEqual(
+          await api.fetchAgentMergeCapabilities('octo', 'repo', 42),
+          pullRequest
+        )
+        assert.equal(requests.length, 1)
+        const [{ method, path, body }] = requests
+        assert.equal(method, 'POST')
+        assert.equal(path, '/graphql')
+        assert.ok(body && 'query' in body && typeof body.query === 'string')
+        assert.match(body.query, /pullRequest\(number: \$number\)/)
+        assert.match(body.query, /agentMerge\s*{\s*availableActions\s*}/)
+        assert.doesNotMatch(body.query, /\b(enrollment|status|mutation)\b/)
+        assert.ok('variables' in body)
+        assert.deepStrictEqual(body.variables, {
+          owner: 'octo',
+          name: 'repo',
+          number: 42,
+        })
+      })
+
+      it('preserves explicit denials and null rather than inferring permission', async () => {
+        for (const agentMerge of [
+          null,
+          { availableActions: null },
+          { availableActions: [] },
+        ]) {
+          const denied = {
+            viewerCanSeeAgentMerge: false,
+            viewerCanEnableAgentMerge: null,
+            viewerCanDisableAgentMerge: false,
+            agentMerge,
+          }
+          const { api } = createAPI(Response.json(capabilitiesResponse(denied)))
+          assert.deepStrictEqual(
+            await api.fetchAgentMergeCapabilities('octo', 'repo', 42),
+            denied
+          )
+        }
+      })
+
+      it('rejects GraphQL errors with or without positive partial data', async () => {
+        for (const data of [capabilitiesResponse(pullRequest).data, null]) {
+          const { api } = createAPI(
+            Response.json({
+              data,
+              errors: [
+                {
+                  message: 'Resource not accessible by integration',
+                  path: ['repository', 'pullRequest', 'agentMerge'],
+                },
+              ],
+            })
+          )
+          await assert.rejects(
+            api.fetchAgentMergeCapabilities('octo', 'repo', 42),
+            (e: unknown) =>
+              e instanceof APIError &&
+              e.responseStatus === 200 &&
+              e.message === 'Resource not accessible by integration'
+          )
+        }
+      })
+
+      it('rejects a malformed GraphQL error envelope', async () => {
+        const { api } = createAPI(
+          Response.json({
+            ...capabilitiesResponse(pullRequest),
+            errors: [null],
+          })
+        )
+        await assert.rejects(
+          api.fetchAgentMergeCapabilities('octo', 'repo', 42),
+          (e: unknown) =>
+            e instanceof APIError &&
+            e.message ===
+              'GitHub returned an invalid Agent Merge error response.'
+        )
+      })
+
+      it('rejects missing or malformed capability data', async () => {
+        for (const capabilities of [
+          null,
+          {},
+          { ...pullRequest, viewerCanEnableAgentMerge: 'true' },
+          { ...pullRequest, agentMerge: undefined },
+          { ...pullRequest, agentMerge: {} },
+          { ...pullRequest, agentMerge: { availableActions: [null] } },
+        ]) {
+          const { api } = createAPI(
+            Response.json(capabilitiesResponse(capabilities))
+          )
+          await assert.rejects(
+            api.fetchAgentMergeCapabilities('octo', 'repo', 42),
+            (e: unknown) =>
+              e instanceof APIError &&
+              e.message === 'GitHub did not return Agent Merge capabilities.'
+          )
+        }
+      })
+
+      it('preserves the HTTP error when the request is denied', async () => {
+        const { api } = createAPI(
+          Response.json(
+            { message: 'Forbidden', errors: [null] },
+            { status: 403 }
+          )
+        )
+        await assert.rejects(
+          api.fetchAgentMergeCapabilities('octo', 'repo', 42),
+          (e: unknown) =>
+            e instanceof APIError &&
+            e.responseStatus === 403 &&
+            e.message === 'Forbidden'
+        )
+      })
+    })
 
     it('returns the enabled enrollment', async () => {
       const enrollment = {

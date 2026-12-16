@@ -171,6 +171,27 @@ export interface IAPIAgentMergeEnrollment {
   readonly user: { readonly id: number }
 }
 
+/** Viewer capabilities for Agent Merge, independent of REST enrollment. */
+export interface IAPIAgentMergeCapabilities {
+  /** Only true grants visibility or the corresponding permission. */
+  readonly viewerCanSeeAgentMerge: boolean | null
+  readonly viewerCanEnableAgentMerge: boolean | null
+  readonly viewerCanDisableAgentMerge: boolean | null
+  readonly agentMerge: {
+    /** GraphQL action names. Null means unknown, not an empty action list. */
+    readonly availableActions: ReadonlyArray<string> | null
+  } | null
+}
+
+interface IAPIAgentMergeCapabilitiesResponse {
+  readonly data?: {
+    readonly repository?: {
+      readonly pullRequest?: IAPIAgentMergeCapabilities | null
+    } | null
+  } | null
+  readonly errors?: ReadonlyArray<{ readonly message: string }>
+}
+
 /** Information needed to clone a repository. */
 export interface IAPIRepositoryCloneInfo {
   /** Canonical clone URL of the repository. */
@@ -1352,6 +1373,74 @@ export class API {
       return null
     }
     return parsedResponse<IAPIAgentMergeEnrollment>(response)
+  }
+
+  /**
+   * Read the viewer's Agent Merge capabilities for a pull request.
+   *
+   * Throws on an inaccessible or incomplete response, including GraphQL errors
+   * returned with HTTP 200. This doesn't determine enrollment or saved actions.
+   */
+  public async fetchAgentMergeCapabilities(
+    owner: string,
+    name: string,
+    prNumber: number
+  ): Promise<IAPIAgentMergeCapabilities> {
+    const query = `
+      query AgentMergeCapabilities($owner: String!, $name: String!, $number: Int!) {
+        repository(owner: $owner, name: $name) {
+          pullRequest(number: $number) {
+            viewerCanSeeAgentMerge
+            viewerCanEnableAgentMerge
+            viewerCanDisableAgentMerge
+            agentMerge {
+              availableActions
+            }
+          }
+        }
+      }
+    `
+    const response = await this.ghRequest('POST', '/graphql', {
+      body: { query, variables: { owner, name, number: prNumber } },
+    })
+    const result =
+      await parsedResponse<IAPIAgentMergeCapabilitiesResponse | null>(response)
+    const errors = result?.errors
+    if (
+      errors !== undefined &&
+      (!Array.isArray(errors) ||
+        errors.some(error => typeof error?.message !== 'string'))
+    ) {
+      throw new APIError(response, {
+        message: 'GitHub returned an invalid Agent Merge error response.',
+      })
+    }
+    if (errors?.length) {
+      throw new APIError(response, {
+        message: errors.map(error => error.message).join(', '),
+      })
+    }
+
+    const capabilities = result?.data?.repository?.pullRequest
+    const actions = capabilities?.agentMerge?.availableActions
+    if (
+      capabilities == null ||
+      [
+        capabilities.viewerCanSeeAgentMerge,
+        capabilities.viewerCanEnableAgentMerge,
+        capabilities.viewerCanDisableAgentMerge,
+      ].some(value => value !== null && typeof value !== 'boolean') ||
+      (capabilities.agentMerge !== null &&
+        actions !== null &&
+        (!Array.isArray(actions) ||
+          actions.some(action => typeof action !== 'string')))
+    ) {
+      throw new APIError(response, {
+        message: 'GitHub did not return Agent Merge capabilities.',
+      })
+    }
+
+    return capabilities
   }
 
   /**
