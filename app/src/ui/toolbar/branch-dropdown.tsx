@@ -90,12 +90,18 @@ interface IBranchDropdownProps {
   readonly underlineLinks: boolean
 }
 
+interface IBranchDropdownState {
+  readonly checksAnchor: HTMLElement | null
+}
+
 /**
  * A drop down for selecting the currently checked out branch.
  */
-export class BranchDropdown extends React.Component<IBranchDropdownProps> {
-  private badgeRef: HTMLElement | null = null
-  private pullRequestButton = React.createRef<ToolbarButton>()
+export class BranchDropdown extends React.Component<
+  IBranchDropdownProps,
+  IBranchDropdownState
+> {
+  public readonly state: IBranchDropdownState = { checksAnchor: null }
   private openedFromPullRequestButton = false
 
   private renderBranchFoldout = (): JSX.Element | null => {
@@ -237,6 +243,8 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
       minWidth: 365,
     }
 
+    const pullRequestButton = this.renderPullRequestButton()
+
     return (
       <>
         <Resizable
@@ -268,11 +276,12 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
             isOverflowed={isDescriptionOverflowed}
             enableFocusTrap={enableFocusTrap}
           >
-            {this.renderPullRequestInfo()}
+            {pullRequestButton === null && this.renderPullRequestInfo()}
           </ToolbarDropdown>
-          {this.props.showCIStatusPopover && this.renderPopover()}
+          {this.props.showCIStatusPopover &&
+            this.renderPopover(pullRequestButton !== null)}
         </Resizable>
-        {this.renderPullRequestButton()}
+        {pullRequestButton}
       </>
     )
   }
@@ -440,7 +449,7 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
     const title = `${prNumber} ${pr.title}`
     return (
       <ToolbarButton
-        ref={this.pullRequestButton}
+        ref={this.onPullRequestButtonRef}
         className="pull-request-button"
         icon={pr.draft ? octicons.gitPullRequestDraft : octicons.gitPullRequest}
         description={
@@ -476,6 +485,14 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
 
   private onBadgeClick = () => this.toggleChecks(false)
 
+  private onPullRequestButtonRef = (button: ToolbarButton | null) => {
+    this.setChecksAnchor(button?.wrapperRef.current ?? null)
+  }
+
+  private setChecksAnchor = (checksAnchor: HTMLElement | null) => {
+    this.setState({ checksAnchor })
+  }
+
   private toggleChecks(fromPullRequestButton: boolean) {
     this.props.dispatcher.closeFoldout(FoldoutType.Branch)
 
@@ -490,12 +507,10 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
 
   private closePopover = (event?: MouseEvent) => {
     const target = event?.target
-    const button = this.pullRequestButton.current?.wrapperRef.current
     const rerunDialog = document.getElementById('rerun-check-runs')
     if (
       target instanceof Node &&
-      (this.badgeRef?.contains(target) ||
-        button?.contains(target) ||
+      (this.state.checksAnchor?.contains(target) ||
         (rerunDialog !== null && rerunDialog.contains(target)))
     ) {
       return
@@ -505,8 +520,9 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
     this.props.dispatcher.setShowCIStatusPopover(false)
   }
 
-  private renderPopover() {
+  private renderPopover(hasPullRequestButton: boolean) {
     const pr = this.props.currentPullRequest
+    const { checksAnchor } = this.state
     const { tip } = this.props.repositoryState.branchesState
     // This is used for retrieving the PR's action check runs (if exist). For
     // forked repo PRs, we must use the upstreamWithoutRemote as we make are own
@@ -521,31 +537,26 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
         ? tip.branch.upstreamWithoutRemote ?? tip.branch.name
         : ''
 
-    if (pr === null) {
+    if (pr === null || checksAnchor === null) {
       return null
     }
 
     return (
       <CICheckRunPopover
-        pullRequest={this.openedFromPullRequestButton ? pr : undefined}
+        pullRequest={
+          hasPullRequestButton && this.openedFromPullRequestButton
+            ? pr
+            : undefined
+        }
         prNumber={pr.pullRequestNumber}
         dispatcher={this.props.dispatcher}
         repository={pr.base.gitHubRepository}
         localRepository={this.props.repository}
         branchName={currentBranchName}
-        anchor={
-          this.openedFromPullRequestButton
-            ? this.pullRequestButton.current?.wrapperRef.current ??
-              this.badgeRef
-            : this.badgeRef
-        }
+        anchor={checksAnchor}
         closePopover={this.closePopover}
       />
     )
-  }
-
-  private onBadgeRef = (ref: HTMLButtonElement | null) => {
-    this.badgeRef = ref
   }
 
   private renderPullRequestInfo() {
@@ -561,7 +572,7 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
         dispatcher={this.props.dispatcher}
         repository={pr.base.gitHubRepository}
         localRepository={this.props.repository}
-        onBadgeRef={this.onBadgeRef}
+        onBadgeRef={this.setChecksAnchor}
         onBadgeClick={this.onBadgeClick}
         showCIStatusPopover={this.props.showCIStatusPopover}
       />
