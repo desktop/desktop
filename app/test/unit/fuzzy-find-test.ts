@@ -44,4 +44,71 @@ describe('fuzzy find', () => {
 
     assert.equal(results.length, 0)
   })
+
+  describe('items with more than two text entries', () => {
+    const models = [
+      {
+        id: 'gpt-5',
+        text: ['GPT-5', 'gpt-5', 'GitHub Copilot', 'Versatile', 'Premium'],
+      },
+      {
+        id: 'claude',
+        text: [
+          'Claude Sonnet',
+          'claude-sonnet',
+          'GitHub Copilot',
+          'Powerful',
+          'Standard',
+        ],
+      },
+      { id: 'llama3', text: ['Llama 3', 'llama3', 'Ollama'] },
+    ]
+
+    it('should find an item by a later text entry', () => {
+      const byProvider = match('ollama', models, getText)
+      assert.equal(byProvider.length, 1)
+      assert.equal(byProvider[0].item.id, 'llama3')
+
+      const byTier = match('premium', models, getText)
+      assert.equal(byTier.length, 1)
+      assert.equal(byTier[0].item.id, 'gpt-5')
+    })
+
+    it('should find only the matching model by name', () => {
+      const results = match('gpt', models, getText)
+
+      assert.deepEqual(
+        results.map(r => r.item.id),
+        ['gpt-5']
+      )
+    })
+
+    it('should find every item sharing a later text entry', () => {
+      const ids = match('copilot', models, getText)
+        .map(r => r.item.id)
+        .sort()
+
+      assert.deepEqual(ids, ['claude', 'gpt-5'])
+    })
+
+    it('should not fuzzy match scattered letters in a later text entry', () => {
+      // 'ghc' is a subsequence of 'GitHub Copilot' but not a substring.
+      assert.equal(match('ghc', models, getText).length, 0)
+    })
+
+    it('should not highlight a match found only in a later text entry', () => {
+      const results = match('ollama', models, getText)
+
+      assert.equal(results.length, 1)
+      assert.deepEqual(results[0].matches.title, [])
+      assert.deepEqual(results[0].matches.subtitle, [])
+    })
+
+    it('should still highlight the first two text entries', () => {
+      const results = match('llama', models, getText)
+
+      assert.equal(results.length, 1)
+      assert(results[0].matches.title.length > 0)
+    })
+  })
 })
