@@ -580,7 +580,10 @@ export class MockGitHubApiServer {
       }
     }
     if (method === 'GET' && pathname === '/desktop_internal/features') {
-      return { status: 200, body: ['desktop_copilot_assisted_commits'] }
+      return {
+        status: 200,
+        body: { features: ['desktop_copilot_assisted_commits'] },
+      }
     }
     if (method === 'POST' && pathname === '/graphql') {
       return {
