@@ -17,7 +17,10 @@ import {
   AssistedCommitPlanningMode,
   getAssistedCommitClientEnvironment,
 } from './copilot-assisted-commit'
-import { runAssistedCommitPlanningRequest } from './copilot-assisted-commit-request'
+import {
+  disposeCopilotPlanningClient,
+  runAssistedCommitPlanningRequest,
+} from './copilot-assisted-commit-request'
 import {
   buildCommitMessageSystemPrompt,
   buildCommitMessageUserPrompt,
@@ -356,7 +359,12 @@ function observeClient(
       const session = await client.createSession(config)
       let started = performance.now()
       let index: number | undefined
+      let recorded = false
       const update = () => {
+        if (recorded) {
+          return
+        }
+        recorded = true
         if (index !== undefined) {
           turns[index] = {
             ...turns[index],
@@ -733,6 +741,7 @@ export async function runCopilotEvaluation(
               timeoutSignal.aborted
                 ? new Error('Commit message evaluation timed out')
                 : new Error('Commit message evaluation cancelled')
+            let commitFailed = false
             try {
               session = await awaitCancellableCopilotOperation(
                 () =>
@@ -792,50 +801,22 @@ export async function runCopilotEvaluation(
                 description: parsed.description,
               }
               validation = { kind: 'repository' }
+            } catch (error) {
+              commitFailed = true
+              throw combinedSignal.aborted ? cancellationError() : error
             } finally {
               try {
-                if (combinedSignal.aborted) {
-                  await client.forceStop()
-                } else {
-                  let cleanupTimer: ReturnType<typeof setTimeout> | undefined
-                  try {
-                    await Promise.race([
-                      (async () => {
-                        await session?.disconnect()
-                        const errors = await client.stop()
-                        if (errors.length > 0) {
-                          throw new AggregateError(
-                            errors,
-                            'Copilot runtime cleanup failed'
-                          )
-                        }
-                      })(),
-                      new Promise<never>((_, reject) => {
-                        cleanupTimer = setTimeout(
-                          () =>
-                            reject(
-                              new Error('Commit message cleanup timed out')
-                            ),
-                          5_000
-                        )
-                      }),
-                    ])
-                  } catch (cleanupError) {
-                    try {
-                      await client.forceStop()
-                    } catch (forceStopError) {
-                      throw new AggregateError(
-                        [cleanupError, forceStopError],
-                        'Copilot runtime cleanup and force stop failed'
-                      )
-                    }
-                  } finally {
-                    clearTimeout(cleanupTimer)
-                  }
-                }
+                await disposeCopilotPlanningClient(
+                  client,
+                  session ?? null,
+                  combinedSignal.aborted
+                )
               } finally {
                 disposed = true
                 fileSystems.forEach(fs => fs.dispose())
+              }
+              if (!commitFailed && combinedSignal.aborted) {
+                throw cancellationError()
               }
             }
           } else {

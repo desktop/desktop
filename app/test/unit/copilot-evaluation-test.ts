@@ -918,4 +918,144 @@ describe('Copilot evaluation adapter', () => {
     assert.strictEqual(unsupportedAnalysis.error?.code, 'invalid-request')
     assert.strictEqual(unsupportedAnalysis.turns.length, 0)
   })
+
+  it('fails commit-message evaluation when disconnect stays pending past force-stop join', async t => {
+    const previous = process.env.COPILOT_GITHUB_TOKEN
+    process.env.COPILOT_GITHUB_TOKEN = 'synthetic-evaluation-token'
+    t.after(() => {
+      if (previous === undefined) {
+        delete process.env.COPILOT_GITHUB_TOKEN
+      } else {
+        process.env.COPILOT_GITHUB_TOKEN = previous
+      }
+    })
+    const disconnectPending = deferred<void>()
+    const handlers = new Set<(event: any) => void>()
+    t.mock.method(CopilotClient.prototype, 'createSession', async () => ({
+      on: (handler: (event: any) => void) => {
+        handlers.add(handler)
+        return () => handlers.delete(handler)
+      },
+      send: async () => {
+        queueMicrotask(() => {
+          handlers.forEach(handler => {
+            handler({
+              type: 'assistant.message',
+              id: 'msg-1',
+              parentId: null,
+              timestamp: new Date().toISOString(),
+              data: {
+                messageId: 'msg-1',
+                originatingMessageId: 'req-1',
+                content: '{"title":"Update file","description":""}',
+              },
+            })
+            handler({
+              type: 'session.idle',
+              id: 'idle-1',
+              parentId: null,
+              timestamp: new Date().toISOString(),
+              ephemeral: true,
+              data: {},
+            })
+          })
+        })
+        return 'req-1'
+      },
+      disconnect: async () => {
+        await disconnectPending.promise
+      },
+    }))
+    const stop = t.mock.method(CopilotClient.prototype, 'stop', async () => [])
+    const forceStop = t.mock.method(
+      CopilotClient.prototype,
+      'forceStop',
+      async () => {}
+    )
+
+    const result = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'gpt-5.6-sol',
+      input: repository,
+      transport: { kind: 'copilot' },
+    })
+
+    assert.strictEqual(result.status, 'error')
+    assert.strictEqual(forceStop.mock.callCount(), 1)
+    assert.strictEqual(stop.mock.callCount(), 0)
+    const recordedDuration = result.turns[0].durationMs
+    assert.ok(recordedDuration > 0)
+
+    // Settling the hung disconnect afterwards must not call stop() or mutate durationMs.
+    disconnectPending.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.strictEqual(stop.mock.callCount(), 0)
+    assert.strictEqual(result.turns[0].durationMs, recordedDuration)
+  })
+
+  it('fails commit-message evaluation if cancelled during graceful teardown', async t => {
+    const previous = process.env.COPILOT_GITHUB_TOKEN
+    process.env.COPILOT_GITHUB_TOKEN = 'synthetic-evaluation-token'
+    t.after(() => {
+      if (previous === undefined) {
+        delete process.env.COPILOT_GITHUB_TOKEN
+      } else {
+        process.env.COPILOT_GITHUB_TOKEN = previous
+      }
+    })
+    const controller = new AbortController()
+    const handlers = new Set<(event: any) => void>()
+    t.mock.method(CopilotClient.prototype, 'createSession', async () => ({
+      on: (handler: (event: any) => void) => {
+        handlers.add(handler)
+        return () => handlers.delete(handler)
+      },
+      send: async () => {
+        queueMicrotask(() => {
+          handlers.forEach(handler => {
+            handler({
+              type: 'assistant.message',
+              id: 'msg-1',
+              parentId: null,
+              timestamp: new Date().toISOString(),
+              data: {
+                messageId: 'msg-1',
+                originatingMessageId: 'req-1',
+                content: '{"title":"Update file","description":""}',
+              },
+            })
+            handler({
+              type: 'session.idle',
+              id: 'idle-1',
+              parentId: null,
+              timestamp: new Date().toISOString(),
+              ephemeral: true,
+              data: {},
+            })
+          })
+        })
+        return 'req-1'
+      },
+      disconnect: async () => {
+        controller.abort()
+      },
+    }))
+    t.mock.method(CopilotClient.prototype, 'stop', async () => [])
+
+    const result = await runCopilotEvaluation(
+      {
+        protocolVersion: 1,
+        feature: 'commit-message',
+        model: 'gpt-5.6-sol',
+        input: repository,
+        transport: { kind: 'copilot' },
+      },
+      controller.signal
+    )
+
+    assert.strictEqual(result.status, 'error')
+    assert.match(result.error?.message ?? '', /cancelled/i)
+  })
 })
