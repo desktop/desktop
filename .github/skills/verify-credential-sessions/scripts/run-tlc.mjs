@@ -95,7 +95,7 @@ function main() {
       { stdio: 'inherit' }
     )
   } catch (err) {
-    process.exit(typeof err.status === 'number' ? err.status : 1)
+    process.exitCode = typeof err.status === 'number' ? err.status : 1
   } finally {
     rmSync(metaDir, { recursive: true, force: true })
   }
