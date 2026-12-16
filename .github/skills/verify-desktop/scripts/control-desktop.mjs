@@ -565,7 +565,16 @@ async function cmdLaunch(flags) {
       ? Number.parseInt(flags.height, 10)
       : 800
 
-  fs.rmSync(runDir, { recursive: true, force: true })
+  try {
+    fs.mkdirSync(runDir, { mode: 0o700 })
+  } catch (err) {
+    if (err?.code === 'EEXIST') {
+      throw new Error(
+        `Run ID "${runId}" already exists at ${runDir}. Stop/clean up the existing run first or pass a different --run-id.`
+      )
+    }
+    throw err
+  }
   fs.mkdirSync(userDataDir, { recursive: true })
   // Pre-seed electron-window-state before BrowserWindow is constructed so frame 0
   // matches recordVideo.size (preventing 960x660 -> 1280x800 grey border padding).
