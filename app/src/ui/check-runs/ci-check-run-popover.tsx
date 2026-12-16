@@ -44,6 +44,7 @@ import { CIChecksUnit } from './ci-checks-unit'
 import groupBy from 'lodash/groupBy'
 import { toSentence } from '../../lib/to_sentence'
 import {
+  AgentMergeAction,
   agentMergeActions,
   getAgentMergeActionLabel,
   parseAgentMergeEnrollment,
@@ -112,6 +113,7 @@ interface IAgentMergeRowState {
   readonly capabilities: IAPIAgentMergeCapabilities | 'loading' | 'unavailable'
   readonly visibilityDenied: boolean
   readonly expanded: boolean
+  readonly selectedActions: ReadonlyArray<string> | null
 }
 
 const agentMergeIdentity = ({ account, pullRequest }: IAgentMergeRowProps) =>
@@ -119,7 +121,7 @@ const agentMergeIdentity = ({ account, pullRequest }: IAgentMergeRowProps) =>
     pullRequest.base.gitHubRepository.fullName
   }/${pullRequest.pullRequestNumber}`
 
-/** Read-only Agent Merge status for the current pull request. */
+/** Agent Merge status and local action selection for the current pull request. */
 export class AgentMergeRow extends React.PureComponent<
   IAgentMergeRowProps,
   IAgentMergeRowState
@@ -131,6 +133,7 @@ export class AgentMergeRow extends React.PureComponent<
     capabilities: 'loading',
     visibilityDenied: false,
     expanded: false,
+    selectedActions: null,
   }
 
   public componentDidMount() {
@@ -148,8 +151,11 @@ export class AgentMergeRow extends React.PureComponent<
         capabilities: 'loading',
         visibilityDenied: false,
         expanded: false,
+        selectedActions: null,
       })
       this.refresh()
+    } else if (this.state.selectedActions !== null && !this.canEditActions()) {
+      this.setState({ selectedActions: null })
     }
   }
 
@@ -180,6 +186,7 @@ export class AgentMergeRow extends React.PureComponent<
     // Recovering from a denial must not reveal saved scope until REST confirms it.
     this.setState(s => ({
       capabilities: 'loading',
+      selectedActions: null,
       enrollment: s.visibilityDenied ? 'loading' : s.enrollment,
     }))
     const { account, pullRequest } = this.props
@@ -194,7 +201,7 @@ export class AgentMergeRow extends React.PureComponent<
       })
       .then(enrollment => {
         if (this.activeRead === read) {
-          this.setState({ enrollment })
+          this.setState({ enrollment, selectedActions: null })
         }
       })
     api
@@ -219,6 +226,43 @@ export class AgentMergeRow extends React.PureComponent<
   }
 
   private toggle = () => this.setState(s => ({ expanded: !s.expanded }))
+
+  private canEditActions() {
+    const { account, pullRequest } = this.props
+    const { capabilities, enrollment, visibilityDenied } = this.state
+    return (
+      account.isCopilotDesktopEnabled === true &&
+      account.endpoint === pullRequest.base.gitHubRepository.endpoint &&
+      !visibilityDenied &&
+      enrollment !== null &&
+      typeof enrollment !== 'string' &&
+      typeof capabilities !== 'string' &&
+      capabilities.viewerCanSeeAgentMerge === true &&
+      capabilities.viewerCanEnableAgentMerge === true &&
+      capabilities.agentMerge?.availableActions != null
+    )
+  }
+
+  private onActionChange = (action: AgentMergeAction) => () => {
+    const { enrollment, capabilities } = this.state
+    if (
+      !this.canEditActions() ||
+      typeof enrollment === 'string' ||
+      enrollment === null ||
+      typeof capabilities === 'string' ||
+      !capabilities.agentMerge?.availableActions?.includes(action.toUpperCase())
+    ) {
+      return
+    }
+    this.setState(({ selectedActions }) => {
+      const selected = selectedActions ?? enrollment.allowed_actions
+      return {
+        selectedActions: selected.includes(action)
+          ? selected.filter(saved => saved !== action)
+          : [...selected, action],
+      }
+    })
+  }
 
   public render() {
     const { enrollment, capabilities, visibilityDenied, expanded } = this.state
@@ -246,7 +290,10 @@ export class AgentMergeRow extends React.PureComponent<
       expanded,
       this.toggle,
       saved,
-      capabilities
+      capabilities,
+      this.canEditActions(),
+      this.state.selectedActions,
+      this.onActionChange
     )
   }
 
@@ -297,7 +344,10 @@ function renderAgentMergeRow(
   expanded: boolean,
   toggle: () => void,
   saved: IAPIAgentMergeEnrollment | null,
-  capabilities: IAgentMergeRowState['capabilities']
+  capabilities: IAgentMergeRowState['capabilities'],
+  editable: boolean,
+  selectedActions: ReadonlyArray<string> | null,
+  onActionChange: (action: AgentMergeAction) => () => void
 ) {
   const available =
     typeof capabilities !== 'string' &&
@@ -334,8 +384,15 @@ function renderAgentMergeRow(
             review feedback as it comes in.
           </p>
           {saved !== null && (
-            <fieldset disabled={true}>
-              <legend>Actions (read-only)</legend>
+            <fieldset disabled={!editable}>
+              <legend>
+                {editable ? 'Actions (local draft)' : 'Actions (read-only)'}
+              </legend>
+              {editable && (
+                <p>
+                  Changes are local only and reset when permissions refresh.
+                </p>
+              )}
               {available === null ? (
                 <p>
                   {capabilities === 'loading'
@@ -354,8 +411,9 @@ function renderAgentMergeRow(
                 <Checkbox
                   key={action}
                   label={getAgentMergeActionLabel(action)}
+                  onChange={onActionChange(action)}
                   value={
-                    saved.allowed_actions.includes(action)
+                    (selectedActions ?? saved.allowed_actions).includes(action)
                       ? CheckboxValue.On
                       : CheckboxValue.Off
                   }
