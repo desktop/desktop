@@ -1014,4 +1014,48 @@ describe('AppStore repository accounts', () => {
       )
     })
   })
+
+  it('re-selects the selected repository when its account or path changes', async t => {
+    const repository = await addRepository('/selected-metadata-change', 'alice')
+    await waitForRepositorySnapshot(repository)
+
+    const previousSelected = appStore['selectedRepository']
+    t.after(() => {
+      appStore['selectedRepository'] = previousSelected
+    })
+    appStore['selectedRepository'] = repository
+
+    const selected: Array<Repository | null> = []
+    t.mock.method(
+      appStore,
+      '_selectRepository',
+      async (repo: Parameters<AppStore['_selectRepository']>[0]) => {
+        appStore['selectedRepository'] = repo
+        selected.push(repo instanceof Repository ? repo : null)
+        return repo instanceof Repository ? repo : null
+      }
+    )
+
+    const reassigned = await stores.repositoriesStore.updateRepositoryAccount(
+      repository,
+      'bob'
+    )
+    await waitForRepositorySnapshot(reassigned)
+
+    assert.equal(selected.length, 1)
+    assert.equal(selected[0]?.id, repository.id)
+    assert.equal(selected[0]?.login, 'bob')
+
+    const relocated = await stores.repositoriesStore.updateRepositoryPath(
+      reassigned,
+      '/selected-metadata-change-moved',
+      undefined,
+      undefined
+    )
+    await waitForRepositorySnapshot(relocated)
+
+    assert.equal(selected.length, 2)
+    assert.equal(selected[1]?.id, repository.id)
+    assert.equal(selected[1]?.path, '/selected-metadata-change-moved')
+  })
 })
