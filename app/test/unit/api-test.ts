@@ -442,6 +442,33 @@ describe('API', () => {
         }
       })
 
+      it('keeps an explicit denial beside sibling errors without any grants', async () => {
+        const { api } = createAPI(
+          Response.json({
+            ...capabilitiesResponse({
+              ...pullRequest,
+              viewerCanSeeAgentMerge: false,
+              agentMerge: null,
+            }),
+            errors: [
+              {
+                message: 'Something went wrong',
+                path: ['repository', 'pullRequest', 'agentMerge'],
+              },
+            ],
+          })
+        )
+        assert.deepStrictEqual(
+          await api.fetchAgentMergeCapabilities('octo', 'repo', 42),
+          {
+            viewerCanSeeAgentMerge: false,
+            viewerCanEnableAgentMerge: null,
+            viewerCanDisableAgentMerge: null,
+            agentMerge: null,
+          }
+        )
+      })
+
       it('rejects a malformed GraphQL error envelope', async () => {
         const { api } = createAPI(
           Response.json({
