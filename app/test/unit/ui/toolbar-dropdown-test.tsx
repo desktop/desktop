@@ -2,6 +2,7 @@ import assert from 'node:assert'
 import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 import * as React from 'react'
 import { ToolbarDropdown } from '../../../src/ui/toolbar/dropdown'
+import { AgentMergeRow } from '../../../src/ui/check-runs/ci-check-run-popover'
 import { BranchDropdown } from '../../../src/ui/toolbar/branch-dropdown'
 import { WorktreeDropdown } from '../../../src/ui/toolbar/worktree-dropdown'
 import { Repository } from '../../../src/models/repository'
@@ -649,15 +650,20 @@ describe('Current branch pull request button', () => {
     assert.ok(view.getByText('CI'))
   })
 
-  it('discards pending reads when a reused row changes PR or account', async () => {
-    const ref = React.createRef<AgentMergeRow>()
+  it('resets visibility and discards pending reads when a reused row changes identity', async () => {
     const stale = deferred<IAPIAgentMergeCapabilities>()
     const staleEnrollment = deferred<IAPIAgentMergeEnrollment>()
+    const denial = { ...capabilities, viewerCanSeeAgentMerge: false }
+    fetchCapabilities = async () => denial
+    const view = render(
+      <AgentMergeRow account={enabledAccount} pullRequest={pr} />
+    )
+    await waitFor(() => assert.ok(!view.queryByRole('button', disclosure)))
     fetchCapabilities = () => stale.promise
     fetchEnrollment = () => staleEnrollment.promise
-    const view = render(
-      <AgentMergeRow ref={ref} account={enabledAccount} pullRequest={pr} />
-    )
+    setFocus(false)
+    setFocus(true)
+
     const nextPR = new PullRequest(
       pr.created,
       pr.title,
@@ -671,20 +677,21 @@ describe('Current branch pull request button', () => {
     const next = deferred<IAPIAgentMergeCapabilities>()
     fetchCapabilities = () => next.promise
     fetchEnrollment = async () => null
-    view.rerender(
-      <AgentMergeRow ref={ref} account={otherAccount} pullRequest={nextPR} />
-    )
+    view.rerender(<AgentMergeRow account={otherAccount} pullRequest={nextPR} />)
     assert.deepStrictEqual(capabilityRequests, [
+      [enabledAccount, 'owner', 'repo', 42],
       [enabledAccount, 'owner', 'repo', 42],
       [otherAccount, 'owner', 'repo', 43],
     ])
     assert.ok(await view.findByText(notFound))
-    stale.resolve(capabilities)
+    stale.resolve(denial)
     staleEnrollment.resolve(enrollment)
     await new Promise(resolve => setImmediate(resolve))
-    assert.strictEqual(ref.current?.viewerCapabilities, 'loading')
-    assert.strictEqual(ref.current?.state.enrollment, null)
+    assert.ok(view.getByText(permissionsLoading))
+    assert.ok(view.getByText(notFound))
     assert.strictEqual(view.queryByText(savedActions), null)
+    next.resolve(capabilities)
+    assert.ok(await view.findByText(permissions))
   })
 
   it('drops capability reads when Copilot is disabled while Checks is open', async () => {
