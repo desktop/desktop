@@ -191,9 +191,9 @@ describe('Current branch pull request button', () => {
 
   const name = 'Show checks for pull request #42 Update docs'
   const badgeName = '#42 Checks: Successful'
-  const loading = 'Checking Copilot agent merge enrollment…'
-  const watching = 'Copilot is watching this pull request'
-  const notFound = 'No Copilot agent merge enrollment found'
+  const loading = 'Checking agent merge status…'
+  const watching = 'Agent merge is enabled for this pull request'
+  const notFound = 'Agent merge is not enabled or not available'
   const disclosure = { name: 'About agent merge' }
   const disabledAccount = new Account(
     'viewer',
@@ -405,10 +405,29 @@ describe('Current branch pull request button', () => {
     }
     const view = toolbar(pr, successfulChecks, { account: enabledAccount })
     fireEvent.click(view.getByRole('button', { name }))
-    assert.ok(
-      await view.findByText('Could not load Copilot agent merge enrollment')
-    )
+    assert.ok(await view.findByText('Could not load agent merge status'))
     assert.ok(view.getByText('CI'))
+  })
+
+  it('does not read enrollment with an account for another endpoint', () => {
+    const enterpriseAccount = new Account(
+      'viewer',
+      'https://ghe.example.com/api/v3',
+      '',
+      [],
+      '',
+      1,
+      '',
+      undefined,
+      undefined,
+      true
+    )
+    const view = toolbar(pr, successfulChecks, { account: enterpriseAccount })
+    fireEvent.click(view.getByRole('button', { name }))
+    const dialog = within(view.getByRole('dialog'))
+    assert.strictEqual(requests.length, 0)
+    assert.strictEqual(dialog.queryByRole('button', disclosure), null)
+    assert.ok(dialog.getByText('CI'))
   })
 
   it('anchors externally opened checks to the standalone button', async () => {
