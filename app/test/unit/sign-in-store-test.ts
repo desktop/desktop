@@ -335,7 +335,7 @@ describe('SignInStore', () => {
 
     it('opens OAuth with the required login and signup disabled', async t => {
       const openedURLs: string[] = []
-      t.mock.method(shell, 'openExternal', async (url: string) => {
+      t.mock.method(shell, 'openInBrowser', async (url: string) => {
         openedURLs.push(url)
       })
       signInStore.beginSignInForAccount(getDotComAPIEndpoint(), 'mona+work')

@@ -9,6 +9,7 @@ import {
 } from 'desktop-notifications'
 import {
   getNotificationsPermission,
+  openNotificationSettings,
   requestNotificationsPermission,
 } from '../main-process-proxy'
 
@@ -123,7 +124,7 @@ export class Notifications extends React.Component<
         <div className="setting-hint-warning">
           <span className="warning-icon">⚠️</span> GitHub Desktop has no
           permission to display notifications. Please, enable them in the{' '}
-          <LinkButton uri={notificationSettingsURL}>
+          <LinkButton onClick={openNotificationSettings}>
             Notifications Settings
           </LinkButton>
           .
@@ -139,7 +140,7 @@ export class Notifications extends React.Component<
       <>
         {' '}
         Make sure notifications are {verb} for GitHub Desktop in the{' '}
-        <LinkButton uri={notificationSettingsURL}>
+        <LinkButton onClick={openNotificationSettings}>
           Notifications Settings
         </LinkButton>
         .

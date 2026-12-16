@@ -3,9 +3,10 @@ import { shell } from '../../lib/app-shell'
 import classNames from 'classnames'
 import { Tooltip } from './tooltip'
 import { createObservableRef } from './observable-ref'
+import { parseHTTPURL } from '../../lib/http-url'
 
 interface ILinkButtonProps {
-  /** A URI to open on click. */
+  /** An HTTP(S) URL to open in the default browser on click. */
   readonly uri?: string
 
   /** A function to call on click. */
@@ -42,7 +43,7 @@ export class LinkButton extends React.Component<ILinkButtonProps, {}> {
   private readonly anchorRef = createObservableRef<HTMLAnchorElement>()
 
   public render() {
-    const href = this.props.uri || ''
+    const href = parseHTTPURL(this.props.uri ?? '')?.href ?? ''
     /**
      * If this component is to open something external like a link, it should
      * have the role of link as is default by the <a> tag. If this component is
@@ -63,6 +64,8 @@ export class LinkButton extends React.Component<ILinkButtonProps, {}> {
         onFocus={this.props.onMouseOver}
         onBlur={this.props.onMouseOut}
         onClick={this.onClick}
+        onKeyDown={this.onKeyDown}
+        onKeyUp={this.onKeyUp}
         tabIndex={this.props.tabIndex}
         aria-label={this.props.ariaLabel}
         role={role}
@@ -73,6 +76,19 @@ export class LinkButton extends React.Component<ILinkButtonProps, {}> {
     )
   }
 
+  private onKeyDown = (event: React.KeyboardEvent<HTMLAnchorElement>) => {
+    if (this.props.uri === undefined && event.key === ' ') {
+      event.preventDefault()
+    }
+  }
+
+  private onKeyUp = (event: React.KeyboardEvent<HTMLAnchorElement>) => {
+    if (this.props.uri === undefined && event.key === ' ') {
+      event.preventDefault()
+      event.currentTarget.click()
+    }
+  }
+
   private onClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault()
 
@@ -80,9 +96,9 @@ export class LinkButton extends React.Component<ILinkButtonProps, {}> {
       return
     }
 
-    const uri = this.props.uri
-    if (uri) {
-      shell.openExternal(uri)
+    const url = parseHTTPURL(this.props.uri ?? '')
+    if (url !== null) {
+      shell.openInBrowser(url.href)
     }
 
     const onClick = this.props.onClick
