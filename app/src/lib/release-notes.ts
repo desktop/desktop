@@ -88,11 +88,31 @@ export function getReleaseSummary(
   }
 }
 
+/**
+ * Resolve the changelog URL, honoring runtime E2E environment overrides when
+ * running an E2E build with `DESKTOP_E2E=1`.
+ */
+export function getChangelogURL(): string {
+  if (__E2E__ && process.env.DESKTOP_E2E === '1') {
+    const changelogURL = process.env.DESKTOP_E2E_CHANGELOG_URL?.trim()
+    if (changelogURL !== undefined && changelogURL.length > 0) {
+      return changelogURL
+    }
+
+    const updatesURL = process.env.DESKTOP_E2E_UPDATES_URL?.trim()
+    if (updatesURL !== undefined && updatesURL.length > 0) {
+      return new URL('/changelog.json', updatesURL).toString()
+    }
+  }
+
+  return __CHANGELOG_URL__
+}
+
 export async function getChangeLog(
   limit?: number
 ): Promise<ReadonlyArray<ReleaseMetadata> | null> {
   try {
-    const changelogURL = new URL(__CHANGELOG_URL__)
+    const changelogURL = new URL(getChangelogURL())
 
     if (__RELEASE_CHANNEL__ === 'beta' || __RELEASE_CHANNEL__ === 'test') {
       changelogURL.searchParams.set('env', __RELEASE_CHANNEL__)
