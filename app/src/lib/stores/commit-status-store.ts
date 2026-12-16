@@ -6,7 +6,7 @@ import xor from 'lodash/xor'
 import { Account, getAccountKey } from '../../models/account'
 import { GitHubRepository } from '../../models/github-repository'
 import { Repository } from '../../models/repository'
-import { API, IAPICheckSuite } from '../api'
+import { API, IAPIAgentMergeEnrollment, IAPICheckSuite } from '../api'
 import { getAccountForRepository } from '../get-account-for-repository'
 import {
   apiCheckRunToRefCheck,
@@ -657,5 +657,60 @@ export class CommitStatusStore {
 
     const api = API.fromAccount(account)
     return api.fetchCheckSuite(owner.login, name, checkSuiteId)
+  }
+
+  /**
+   * Enable agent merge or replace its complete allowed action list.
+   *
+   * Returns null without a request when the repository's account can't use
+   * Copilot on the repository's endpoint. API errors are thrown unchanged.
+   */
+  public async updateAgentMergeEnrollment(
+    repository: GitHubRepository,
+    localRepository: Repository,
+    prNumber: number,
+    allowedActions: ReadonlyArray<string>
+  ): Promise<IAPIAgentMergeEnrollment | null> {
+    const { owner, name } = repository
+    const api = this.getAgentMergeAPI(repository, localRepository)
+    return api === null
+      ? null
+      : api.updateAgentMergeEnrollment(
+          owner.login,
+          name,
+          prNumber,
+          allowedActions
+        )
+  }
+
+  /**
+   * Unassign Copilot agent merge from a pull request.
+   *
+   * Returns false without a request when the repository's account can't use
+   * Copilot on the repository's endpoint. API errors are thrown unchanged.
+   */
+  public async disableAgentMergeEnrollment(
+    repository: GitHubRepository,
+    localRepository: Repository,
+    prNumber: number
+  ): Promise<boolean> {
+    const { owner, name } = repository
+    const api = this.getAgentMergeAPI(repository, localRepository)
+    if (api === null) {
+      return false
+    }
+    await api.disableAgentMergeEnrollment(owner.login, name, prNumber)
+    return true
+  }
+
+  private getAgentMergeAPI(
+    repository: GitHubRepository,
+    localRepository: Repository
+  ): API | null {
+    const account = getAccountForRepository(this.accounts, localRepository)
+    return account?.isCopilotDesktopEnabled === true &&
+      account.endpoint === repository.endpoint
+      ? API.fromAccount(account)
+      : null
   }
 }

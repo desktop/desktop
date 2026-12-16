@@ -4,9 +4,11 @@ import {
   API,
   APICheckConclusion,
   APICheckStatus,
+  IAPIAgentMergeEnrollment,
   IAPIRefStatus,
 } from '../../src/lib/api'
 import { ICombinedRefCheck } from '../../src/lib/ci-checks/ci-checks'
+import { APIError } from '../../src/lib/http'
 import { Account } from '../../src/models/account'
 import { GitHubRepository } from '../../src/models/github-repository'
 import { Owner } from '../../src/models/owner'
@@ -439,5 +441,137 @@ describe('CommitStatusStore account assignment', () => {
     assert.deepStrictEqual(oldUpdates, [])
     assert.strictEqual(store.tryGetStatus(githubRepository, first, ref), null)
     assert.strictEqual(store.tryGetStatus(githubRepository, second, ref), check)
+  })
+})
+
+describe('CommitStatusStore agent merge enrollment', () => {
+  const copilotAccount = (login: string, id: number, enabled: boolean) =>
+    new Account(
+      login,
+      endpoint,
+      `${login}-token`,
+      [],
+      '',
+      id,
+      '',
+      undefined,
+      undefined,
+      enabled
+    )
+  const enrollment: IAPIAgentMergeEnrollment = {
+    allowed_actions: ['fix_ci', 'future_action'],
+    created_at: '2026-12-16T00:00:00Z',
+    updated_at: '2026-12-16T00:00:00Z',
+    user: { id: 3 },
+  }
+  const upstream = new GitHubRepository(
+    'upstream',
+    new Owner('another-owner', endpoint, 10),
+    2
+  )
+
+  async function createCopilotStore() {
+    const accountsStore = new AccountsStore(
+      new InMemoryStore(),
+      new AsyncInMemoryStore()
+    )
+    await accountsStore.addAccount(copilotAccount('enabled', 3, true))
+    await accountsStore.addAccount(copilotAccount('disabled', 4, false))
+    const store = new CommitStatusStore(accountsStore)
+    await flushRefreshes()
+    return store
+  }
+
+  it('saves and unassigns on the PR base with the assigned account', async t => {
+    const store = await createCopilotStore()
+    const requests: unknown[] = []
+    t.mock.method(API, 'fromAccount', (account: Account) => {
+      assert.strictEqual(account.token, 'enabled-token')
+      return createMockAPI({
+        updateAgentMergeEnrollment: async (...args) => {
+          requests.push(['PUT', ...args])
+          return enrollment
+        },
+        disableAgentMergeEnrollment: async (...args) => {
+          requests.push(['DELETE', ...args])
+        },
+      })
+    })
+    const repository = localRepository('enabled')
+    const actions = ['fix_ci', 'future_action']
+
+    assert.strictEqual(
+      await store.updateAgentMergeEnrollment(upstream, repository, 7, actions),
+      enrollment
+    )
+    assert.strictEqual(
+      await store.disableAgentMergeEnrollment(upstream, repository, 7),
+      true
+    )
+    assert.deepStrictEqual(requests, [
+      ['PUT', 'another-owner', 'upstream', 7, actions],
+      ['DELETE', 'another-owner', 'upstream', 7],
+    ])
+  })
+
+  it('makes no request without Copilot on the repository endpoint', async t => {
+    const store = await createCopilotStore()
+    const api = t.mock.method(API, 'fromAccount', () => {
+      throw new Error('Must not make an API request')
+    })
+    const enterprise = new GitHubRepository(
+      'desktop',
+      new Owner('desktop', 'https://enterprise.example/api/v3', 1),
+      2
+    )
+    const cases = [
+      [githubRepository, localRepository('disabled')],
+      [githubRepository, localRepository('missing')],
+      [enterprise, localRepository('enabled')],
+    ] as const
+
+    for (const [gitHubRepository, repository] of cases) {
+      assert.strictEqual(
+        await store.updateAgentMergeEnrollment(
+          gitHubRepository,
+          repository,
+          1,
+          []
+        ),
+        null
+      )
+      assert.strictEqual(
+        await store.disableAgentMergeEnrollment(
+          gitHubRepository,
+          repository,
+          1
+        ),
+        false
+      )
+    }
+    assert.strictEqual(api.mock.callCount(), 0)
+  })
+
+  it('rejects with the API error unchanged', async t => {
+    const store = await createCopilotStore()
+    const error = new APIError(new Response(null, { status: 422 }), {
+      message: 'Validation Failed',
+    })
+    t.mock.method(API, 'fromAccount', () =>
+      createMockAPI({
+        updateAgentMergeEnrollment: () => Promise.reject(error),
+        disableAgentMergeEnrollment: () => Promise.reject(error),
+      })
+    )
+    const repository = localRepository('enabled')
+
+    await assert.rejects(
+      store.updateAgentMergeEnrollment(githubRepository, repository, 1, []),
+      e => e === error
+    )
+    await assert.rejects(
+      store.disableAgentMergeEnrollment(githubRepository, repository, 1),
+      e => e === error
+    )
   })
 })
