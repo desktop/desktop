@@ -220,22 +220,30 @@ function AgentMergeRow(props: IAgentMergeRowProps) {
       <Octicon symbol={octicons.copilot} />
       <AgentMergeEnrollmentStatus {...props} />
       <Button
-        ariaLabel="About agent merge"
-        tooltip="About agent merge"
+        id="agent-merge-settings-toggle"
+        ariaLabel="Agent merge settings"
+        tooltip="Agent merge settings"
+        applyTooltipAriaDescribedBy={false}
         ariaExpanded={expanded}
-        ariaControls={expanded ? 'agent-merge-description' : undefined}
+        ariaControls="agent-merge-settings"
         onClick={toggle}
       >
         <Octicon
           symbol={expanded ? octicons.chevronUp : octicons.chevronDown}
         />
       </Button>
-      {expanded && (
-        <p id="agent-merge-description">
+      <div
+        id="agent-merge-settings"
+        className="agent-merge-settings"
+        role="region"
+        aria-labelledby="agent-merge-settings-toggle"
+        hidden={!expanded}
+      >
+        <p>
           With agent merge, Copilot can help fix failing checks and address
           review feedback as it comes in.
         </p>
-      )}
+      </div>
     </div>
   )
 }

@@ -40,11 +40,11 @@
     padding: var(--spacing);
     border-bottom: var(--base-border);
 
-    > p {
+    .agent-merge-settings {
       grid-column: 2 / -1;
     }
 
-    > p,
+    .agent-merge-settings > p,
     .agent-merge-saved-actions {
       margin: 0;
       color: var(--text-secondary-color);

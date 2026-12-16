@@ -195,7 +195,7 @@ describe('Current branch pull request button', () => {
   const watching = 'Agent merge is enabled for this pull request'
   const notFound = 'Agent merge is not enabled or not available'
   const savedActions = /saved actions/i
-  const disclosure = { name: 'About agent merge' }
+  const disclosure = { name: 'Agent merge settings' }
   const disabledAccount = new Account(
     'viewer',
     remote.endpoint,
@@ -239,6 +239,8 @@ describe('Current branch pull request button', () => {
     user: { id: 1 },
   }
   const requests: Array<readonly [Account, string, string, number]> = []
+  const update = mock.fn<API['updateAgentMergeEnrollment']>()
+  const disable = mock.fn<API['disableAgentMergeEnrollment']>()
   let fetchEnrollment: () => Promise<IAPIAgentMergeEnrollment | null>
   let focused = true
   let hidden = false
@@ -261,9 +263,13 @@ describe('Current branch pull request button', () => {
     mock.getter(document, 'hidden', () => hidden)
     Object.assign(globalThis, { __DEV__: true })
     requests.length = 0
+    update.mock.resetCalls()
+    disable.mock.resetCalls()
     fetchEnrollment = async () => null
     mock.method(API, 'fromAccount', (account: Account) =>
       createMockAPI({
+        updateAgentMergeEnrollment: update,
+        disableAgentMergeEnrollment: disable,
         fetchAgentMergeEnrollment: (owner, name, prNumber) => {
           requests.push([account, owner, name, prNumber])
           return fetchEnrollment()
@@ -302,7 +308,7 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(view.queryByText('Checks Summary'), null)
   })
 
-  it('reads enrollment only after opening Checks and keeps the explanation usable', async () => {
+  it('reads enrollment only after opening Checks and keeps settings usable while loading', async () => {
     const pending = deferred<IAPIAgentMergeEnrollment>()
     fetchEnrollment = () => pending.promise
     const view = toolbar(pr, successfulChecks, {
@@ -315,21 +321,26 @@ describe('Current branch pull request button', () => {
     assert.ok(dialog.getByText(loading))
     assert.strictEqual(dialog.queryByText(savedActions), null)
     const toggle = dialog.getByRole('button', disclosure)
-    const explanation = /Copilot can help fix failing checks/
+    assert.ok(toggle instanceof HTMLButtonElement)
+    toggle.focus()
+    const controlledId = toggle.getAttribute('aria-controls')
+    assert.ok(controlledId)
+    assert.ok(document.getElementById(controlledId)?.hidden)
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
-    assert.strictEqual(dialog.queryByText(explanation), null)
+    assert.strictEqual(dialog.queryByRole('region', disclosure), null)
 
     fireEvent.click(toggle)
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'true')
-    assert.strictEqual(
-      toggle.getAttribute('aria-controls'),
-      dialog.getByText(explanation).id
-    )
+    const region = dialog.getByRole('region', disclosure)
+    assert.strictEqual(region.id, controlledId)
+    assert.ok(within(region).getByText(/Copilot can help fix failing checks/))
+    assert.strictEqual(within(region).queryByRole('checkbox'), null)
     assert.ok(dialog.getByText('CI'))
 
     fireEvent.click(toggle)
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
-    assert.strictEqual(dialog.queryByText(explanation), null)
+    assert.strictEqual(dialog.queryByRole('region', disclosure), null)
+    assert.strictEqual(document.activeElement, toggle)
     assert.strictEqual(requests.length, 1)
     assert.ok(dialog.getByText('CI'))
     pending.resolve(enrollment)
@@ -339,7 +350,7 @@ describe('Current branch pull request button', () => {
       'Saved actions: Fix failed Actions workflows.'
     )
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
-    assert.strictEqual(dialog.queryByText(explanation), null)
+    assert.strictEqual(dialog.queryByRole('region', disclosure), null)
     assert.ok(status.parentElement?.contains(summary))
     assert.strictEqual(status.contains(summary), false)
   })
@@ -363,6 +374,15 @@ describe('Current branch pull request button', () => {
       fireEvent.click(view.getByRole('button', { name }))
       assert.ok(await view.findByText(summary))
       assert.ok(within(view.getByRole('status')).getByText(watching))
+      const toggle = view.getByRole('button', disclosure)
+      fireEvent.click(toggle)
+      assert.ok(view.getByRole('region', disclosure))
+      assert.ok(view.getByText(summary))
+      fireEvent.click(toggle)
+      assert.ok(view.getByText(summary))
+      assert.strictEqual(requests.length, 1)
+      assert.strictEqual(update.mock.callCount(), 0)
+      assert.strictEqual(disable.mock.callCount(), 0)
     })
   }
 
