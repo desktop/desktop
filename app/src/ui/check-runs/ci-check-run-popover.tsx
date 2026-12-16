@@ -100,36 +100,6 @@ interface IAgentMergeRowProps {
   readonly pullRequest: PullRequest
 }
 
-function AgentMergeRow(props: IAgentMergeRowProps) {
-  const [expanded, toggle] = React.useReducer((value: boolean) => !value, false)
-
-  return (
-    <div className="ci-check-run-agent-merge">
-      <span className="copilot-slot">
-        <Octicon symbol={octicons.copilot} />
-      </span>
-      <AgentMergeEnrollmentStatus {...props} />
-      <Button
-        ariaLabel="About agent merge"
-        tooltip="About agent merge"
-        ariaExpanded={expanded}
-        ariaControls={expanded ? 'agent-merge-description' : undefined}
-        onClick={toggle}
-      >
-        <Octicon
-          symbol={expanded ? octicons.chevronUp : octicons.chevronDown}
-        />
-      </Button>
-      {expanded && (
-        <p id="agent-merge-description">
-          With agent merge, Copilot can help fix failing checks and address
-          review feedback as it comes in.
-        </p>
-      )}
-    </div>
-  )
-}
-
 interface IAgentMergeRowState {
   readonly enrollment: IAPIAgentMergeEnrollment | null | 'loading' | 'error'
 }
@@ -178,6 +148,36 @@ class AgentMergeEnrollmentStatus extends React.PureComponent<
         : 'Copilot is watching this pull request'
     return <span role="status">{status}</span>
   }
+}
+
+function AgentMergeRow(props: IAgentMergeRowProps) {
+  const [expanded, toggle] = React.useReducer((value: boolean) => !value, false)
+
+  return (
+    <div className="ci-check-run-agent-merge">
+      <span className="copilot-slot">
+        <Octicon symbol={octicons.copilot} />
+      </span>
+      <AgentMergeEnrollmentStatus {...props} />
+      <Button
+        ariaLabel="About agent merge"
+        tooltip="About agent merge"
+        ariaExpanded={expanded}
+        ariaControls={expanded ? 'agent-merge-description' : undefined}
+        onClick={toggle}
+      >
+        <Octicon
+          symbol={expanded ? octicons.chevronUp : octicons.chevronDown}
+        />
+      </Button>
+      {expanded && (
+        <p id="agent-merge-description">
+          With agent merge, Copilot can help fix failing checks and address
+          review feedback as it comes in.
+        </p>
+      )}
+    </div>
+  )
 }
 
 /** The CI Check Runs Popover. */
