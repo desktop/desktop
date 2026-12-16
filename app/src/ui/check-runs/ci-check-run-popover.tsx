@@ -31,7 +31,12 @@ import {
   supportsRerunningChecks,
   supportsRerunningIndividualOrFailedChecks,
 } from '../../lib/endpoint-capabilities'
-import { getPullRequestCommitRef } from '../../models/pull-request'
+import {
+  getPullRequestCommitRef,
+  getPullRequestURL,
+  PullRequest,
+} from '../../models/pull-request'
+import { LinkButton } from '../lib/link-button'
 import { enablePullRequestActions } from '../../lib/feature-flag'
 import { CICheckReRunButton } from './ci-check-re-run-button'
 import groupBy from 'lodash/groupBy'
@@ -71,6 +76,9 @@ interface ICICheckRunPopoverProps {
 
   /** The pull request's number. */
   readonly prNumber: number
+
+  /** Pull request identity to show when opened from the toolbar PR item. */
+  readonly pullRequest?: PullRequest
 
   readonly anchor: HTMLElement | null
 
@@ -424,17 +432,55 @@ export class CICheckRunPopover extends React.PureComponent<
     )
   }
 
+  private renderPullRequestHeader(pr: PullRequest) {
+    const { base, head, pullRequestNumber, title } = pr
+    const baseOwner = base.gitHubRepository.owner.login
+    const headOwner = head.gitHubRepository.owner.login
+    const isFork = baseOwner !== headOwner
+    const baseRef = isFork ? `${baseOwner}:${base.ref}` : base.ref
+    const headRef = isFork ? `${headOwner}:${head.ref}` : head.ref
+    const url = getPullRequestURL(pr)
+
+    return (
+      <header className="ci-check-run-pr-header">
+        <h2 id="ci-check-run-pr-title">
+          #{pullRequestNumber} {title}
+        </h2>
+        <p>
+          <span>{baseRef}</span>
+          <span aria-hidden="true"> ← </span>
+          <span className="sr-only"> from </span>
+          <span>{headRef}</span>
+        </p>
+        {url !== null && <LinkButton uri={url}>View on GitHub</LinkButton>}
+      </header>
+    )
+  }
+
   public render() {
+    const { pullRequest } = this.props
+
     return (
       <div className="ci-check-list-popover">
         <Popover
           anchor={this.props.anchor}
           anchorPosition={PopoverAnchorPosition.Bottom}
           decoration={PopoverDecoration.Balloon}
-          ariaLabelledby="ci-check-run-header"
+          ariaLabelledby={
+            pullRequest === undefined
+              ? 'ci-check-run-header'
+              : 'ci-check-run-pr-title'
+          }
+          initialFocusSelector={
+            pullRequest !== undefined
+              ? '.ci-check-run-list-header button:enabled, .ci-check-list-item'
+              : undefined
+          }
           onClickOutside={this.props.closePopover}
         >
           <div className="ci-check-run-list-wrapper">
+            {pullRequest !== undefined &&
+              this.renderPullRequestHeader(pullRequest)}
             {this.renderHeader()}
             {this.renderList()}
           </div>
