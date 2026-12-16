@@ -4,6 +4,7 @@ import http from 'node:http'
 import https from 'node:https'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 function readBody(req) {
   return new Promise(resolve => {
@@ -294,7 +295,7 @@ export class MockGitHubApiServer {
     return this.baseUrl
   }
 
-  ensureLocalBareRemote(owner, name) {
+  ensureLocalBareRemote(owner, name, { empty = false } = {}) {
     if (!this.bareRemotesDir || !this.bareRemotesEnv) {
       return `${this.baseUrl}/${owner}/${name}.git`
     }
@@ -310,18 +311,23 @@ export class MockGitHubApiServer {
           windowsHide: true,
         })
       runBareGit(['init', '--bare', '-b', 'main'], barePath)
-      const seedDir = path.join(this.bareRemotesDir, `${safeSlug}-seed`)
-      fs.rmSync(seedDir, { recursive: true, force: true })
-      fs.mkdirSync(seedDir, { recursive: true })
-      runBareGit(['init', '-b', 'main'], seedDir)
-      runBareGit(['config', 'user.name', 'GitHub Desktop Verify'], seedDir)
-      runBareGit(['config', 'user.email', 'desktop-verify@example.com'], seedDir)
-      fs.writeFileSync(path.join(seedDir, 'README.md'), `# ${name}\n`)
-      runBareGit(['add', '.'], seedDir)
-      runBareGit(['commit', '-m', 'Initial commit'], seedDir)
-      runBareGit(['remote', 'add', 'origin', barePath], seedDir)
-      runBareGit(['push', '-u', 'origin', 'main'], seedDir)
-      fs.rmSync(seedDir, { recursive: true, force: true })
+      if (!empty) {
+        const seedDir = path.join(this.bareRemotesDir, `${safeSlug}-seed`)
+        fs.rmSync(seedDir, { recursive: true, force: true })
+        fs.mkdirSync(seedDir, { recursive: true })
+        runBareGit(['init', '-b', 'main'], seedDir)
+        runBareGit(['config', 'user.name', 'GitHub Desktop Verify'], seedDir)
+        runBareGit(
+          ['config', 'user.email', 'desktop-verify@example.com'],
+          seedDir
+        )
+        fs.writeFileSync(path.join(seedDir, 'README.md'), `# ${name}\n`)
+        runBareGit(['add', '.'], seedDir)
+        runBareGit(['commit', '-m', 'Initial commit'], seedDir)
+        runBareGit(['remote', 'add', 'origin', barePath], seedDir)
+        runBareGit(['push', '-u', 'origin', 'main'], seedDir)
+        fs.rmSync(seedDir, { recursive: true, force: true })
+      }
       runBareGit(['update-server-info'], barePath)
     }
     const prefix = `/${owner}/${name}.git`
@@ -645,7 +651,29 @@ export class MockGitHubApiServer {
           },
         }
       }
-      const cloneUrl = this.ensureLocalBareRemote('desktop-qa-user', name)
+      const cloneUrl = this.ensureLocalBareRemote('desktop-qa-user', name, {
+        empty: true,
+      })
+      const barePath = this.bareRepoHttpMap.get(`/desktop-qa-user/${name}.git`)
+      if (this.sandboxHomeDir && barePath && this.bareRemotesEnv) {
+        const gitconfigPath = path.join(this.sandboxHomeDir, '.gitconfig')
+        const targetUrl = pathToFileURL(barePath).href
+        spawnSync(
+          'git',
+          [
+            'config',
+            '--file',
+            gitconfigPath,
+            `url.${targetUrl}.insteadOf`,
+            cloneUrl,
+          ],
+          {
+            env: this.bareRemotesEnv,
+            stdio: 'ignore',
+            windowsHide: true,
+          }
+        )
+      }
       const created = this.buildRepoObject('desktop-qa-user', name, {
         privateRepo: Boolean(body.private),
         cloneUrl,
