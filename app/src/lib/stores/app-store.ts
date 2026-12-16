@@ -86,6 +86,7 @@ import {
 } from '../../models/github-repository'
 import {
   defaultPullRequestSuggestedNextAction,
+  getPullRequestURL,
   PullRequest,
   PullRequestSuggestedNextAction,
 } from '../../models/pull-request'
@@ -10621,15 +10622,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   public async _showPullRequestByPR(pr: PullRequest): Promise<void> {
-    const { htmlURL: baseRepoUrl } = pr.base.gitHubRepository
-
-    if (baseRepoUrl === null) {
+    const url = getPullRequestURL(pr)
+    if (url === null) {
       return
     }
-
-    const showPrUrl = `${baseRepoUrl}/pull/${pr.pullRequestNumber}`
-
-    await this._openInBrowser(showPrUrl)
+    await this._openInBrowser(url)
   }
 
   public async _refreshPullRequests(repository: Repository): Promise<void> {

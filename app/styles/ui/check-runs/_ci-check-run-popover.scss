@@ -17,6 +17,21 @@
     max-height: inherit;
   }
 
+  .ci-check-run-pr-header {
+    background-color: var(--box-alt-background-color);
+    border-bottom: var(--base-border);
+    padding: var(--spacing);
+    overflow-wrap: anywhere;
+
+    h2 {
+      font-size: var(--font-size-md);
+      margin: 0;
+    }
+    p {
+      margin: var(--spacing-half) 0;
+    }
+  }
+
   .ci-check-run-list-header {
     background-color: var(--box-alt-background-color);
     border-bottom: var(--base-border);
