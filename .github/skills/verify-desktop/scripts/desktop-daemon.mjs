@@ -1624,7 +1624,11 @@ async function main() {
       res.end(JSON.stringify(result))
     } catch (err) {
       res.writeHead(500, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ error: err?.message ?? String(err) }))
+      res.end(
+        JSON.stringify({
+          error: typeof err?.message === 'string' ? err.message : 'RPC error',
+        })
+      )
     }
   })
 
