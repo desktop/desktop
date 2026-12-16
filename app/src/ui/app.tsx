@@ -3884,10 +3884,7 @@ export class App extends React.Component<IAppProps, IAppState> {
     return (
       <BranchDropdown
         dispatcher={this.props.dispatcher}
-        isCopilotDesktopEnabled={
-          getAccountForRepository(this.state.accounts, repository)
-            ?.isCopilotDesktopEnabled === true
-        }
+        account={getAccountForRepository(this.state.accounts, repository)}
         isOpen={isOpen}
         branchDropdownWidth={this.state.branchDropdownWidth}
         onDropDownStateChanged={this.onBranchDropdownStateChanged}
