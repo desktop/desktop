@@ -17,6 +17,7 @@ import {
   API,
   APICheckConclusion,
   APICheckStatus,
+  IAPIAgentMergeCapabilities,
   IAPIAgentMergeEnrollment,
   IAPIWorkflowJobStep,
 } from '../../lib/api'
@@ -115,35 +116,45 @@ interface IAgentMergeRowState {
   readonly expanded: boolean
 }
 
-class AgentMergeRow extends React.PureComponent<
+/** Read-only Agent Merge status for the current pull request. */
+export class AgentMergeRow extends React.PureComponent<
   IAgentMergeRowProps,
   IAgentMergeRowState
 > {
-  private activeRead: Promise<IAPIAgentMergeEnrollment | null> | null = null
+  private activeRead: symbol | null = null
+  private capabilities: IAPIAgentMergeCapabilities | 'loading' | 'unavailable' =
+    'loading'
+
   public readonly state: IAgentMergeRowState = {
     enrollment: 'loading',
     expanded: false,
   }
 
+  /** Latest capability read, kept separate from the rendered REST status. */
+  public get viewerCapabilities() {
+    return this.capabilities
+  }
+
   public componentDidMount() {
-    window.addEventListener('focus', this.updateEnrollment)
+    window.addEventListener('focus', this.refresh)
     window.addEventListener('blur', this.invalidateRead)
-    document.addEventListener('visibilitychange', this.updateEnrollment)
-    this.updateEnrollment()
+    document.addEventListener('visibilitychange', this.refresh)
+    this.refresh()
   }
 
   public componentWillUnmount() {
-    window.removeEventListener('focus', this.updateEnrollment)
+    window.removeEventListener('focus', this.refresh)
     window.removeEventListener('blur', this.invalidateRead)
-    document.removeEventListener('visibilitychange', this.updateEnrollment)
+    document.removeEventListener('visibilitychange', this.refresh)
     this.invalidateRead()
   }
 
   private invalidateRead = () => {
     this.activeRead = null
+    this.capabilities = 'unavailable'
   }
 
-  private updateEnrollment = () => {
+  private refresh = () => {
     if (document.hidden || !document.hasFocus()) {
       this.invalidateRead()
       return
@@ -154,16 +165,16 @@ class AgentMergeRow extends React.PureComponent<
       return
     }
 
+    const read = Symbol()
+    this.activeRead = read
+    this.capabilities = 'loading'
     this.setState({ enrollment: 'loading' })
     const { account, pullRequest } = this.props
     const { owner, name } = pullRequest.base.gitHubRepository
-    const read = API.fromAccount(account).fetchAgentMergeEnrollment(
-      owner.login,
-      name,
-      pullRequest.pullRequestNumber
-    )
-    this.activeRead = read
-    read
+    const prNumber = pullRequest.pullRequestNumber
+    const api = API.fromAccount(account)
+    api
+      .fetchAgentMergeEnrollment(owner.login, name, prNumber)
       .catch<'error'>(error => {
         log.warn('Could not load Copilot agent merge enrollment', error)
         return 'error'
@@ -171,6 +182,17 @@ class AgentMergeRow extends React.PureComponent<
       .then(enrollment => {
         if (this.activeRead === read) {
           this.setState({ enrollment })
+        }
+      })
+    api
+      .fetchAgentMergeCapabilities(owner.login, name, prNumber)
+      .catch<'unavailable'>(error => {
+        log.warn('Could not load Copilot agent merge capabilities', error)
+        return 'unavailable'
+      })
+      .then(capabilities => {
+        if (this.activeRead === read) {
+          this.capabilities = capabilities
         }
       })
   }
@@ -666,9 +688,9 @@ export class CICheckRunPopover extends React.PureComponent<
               this.renderPullRequestHeader(pullRequest)}
             {showAgentMerge && (
               <AgentMergeRow
-                key={`${getAccountKey(account)}/${baseRepository.fullName}/${
-                  pullRequest.pullRequestNumber
-                }`}
+                key={`${getAccountKey(account)}/${account.id}/${
+                  baseRepository.fullName
+                }/${pullRequest.pullRequestNumber}`}
                 account={account}
                 pullRequest={pullRequest}
               />

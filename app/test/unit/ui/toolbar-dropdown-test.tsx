@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 import * as React from 'react'
 import { ToolbarDropdown } from '../../../src/ui/toolbar/dropdown'
 import { BranchDropdown } from '../../../src/ui/toolbar/branch-dropdown'
+import { AgentMergeRow } from '../../../src/ui/check-runs/ci-check-run-popover'
 import { WorktreeDropdown } from '../../../src/ui/toolbar/worktree-dropdown'
 import { Repository } from '../../../src/models/repository'
 import { GitHubRepository } from '../../../src/models/github-repository'
@@ -20,6 +21,7 @@ import {
   API,
   APICheckConclusion,
   APICheckStatus,
+  IAPIAgentMergeCapabilities,
   IAPIAgentMergeEnrollment,
 } from '../../../src/lib/api'
 import { Account } from '../../../src/models/account'
@@ -222,7 +224,7 @@ describe('Current branch pull request button', () => {
     true
   )
   const otherAccount = new Account(
-    'other',
+    'viewer',
     remote.endpoint,
     '',
     [],
@@ -240,7 +242,15 @@ describe('Current branch pull request button', () => {
     user: { id: 1 },
   }
   const requests: Array<readonly [Account, string, string, number]> = []
+  const capabilityRequests: typeof requests = []
+  const capabilities: IAPIAgentMergeCapabilities = {
+    viewerCanSeeAgentMerge: true,
+    viewerCanEnableAgentMerge: true,
+    viewerCanDisableAgentMerge: false,
+    agentMerge: { availableActions: ['RESPOND_TO_REVIEWERS'] },
+  }
   let fetchEnrollment: () => Promise<IAPIAgentMergeEnrollment | null>
+  let fetchCapabilities: () => Promise<IAPIAgentMergeCapabilities>
   let focused = true
   let hidden = false
 
@@ -262,12 +272,18 @@ describe('Current branch pull request button', () => {
     mock.getter(document, 'hidden', () => hidden)
     Object.assign(globalThis, { __DEV__: true })
     requests.length = 0
+    capabilityRequests.length = 0
     fetchEnrollment = async () => null
+    fetchCapabilities = async () => capabilities
     mock.method(API, 'fromAccount', (account: Account) =>
       createMockAPI({
         fetchAgentMergeEnrollment: (owner, name, prNumber) => {
           requests.push([account, owner, name, prNumber])
           return fetchEnrollment()
+        },
+        fetchAgentMergeCapabilities: (owner, name, prNumber) => {
+          capabilityRequests.push([account, owner, name, prNumber])
+          return fetchCapabilities()
         },
       })
     )
@@ -297,6 +313,7 @@ describe('Current branch pull request button', () => {
     setFocus(false)
     setFocus(true)
     assert.strictEqual(requests.length, 0)
+    assert.strictEqual(capabilityRequests.length, 0)
     assert.strictEqual(dialog.queryByRole('button', disclosure), null)
     assert.ok(dialog.getByText('Checks will appear here when available'))
     fireEvent.click(button)
@@ -313,6 +330,7 @@ describe('Current branch pull request button', () => {
     fireEvent.click(view.getByRole('button', { name }))
     const dialog = within(view.getByRole('dialog'))
     assert.deepStrictEqual(requests, [[enabledAccount, 'owner', 'repo', 42]])
+    assert.deepStrictEqual(capabilityRequests, requests)
     assert.ok(dialog.getByText(loading))
     assert.strictEqual(dialog.queryByText(savedActions), null)
     const toggle = dialog.getByRole('button', disclosure)
@@ -430,6 +448,7 @@ describe('Current branch pull request button', () => {
       'https://github.com/owner/repo/pull/42'
     )
     assert.deepStrictEqual(requests, [[enabledAccount, 'owner', 'repo', 42]])
+    assert.deepStrictEqual(capabilityRequests, requests)
     assert.ok(await dialog.findByText(notFound))
     assert.strictEqual(dialog.queryByText(savedActions), null)
     fireEvent.click(dialog.getByRole('button', disclosure))
@@ -479,6 +498,7 @@ describe('Current branch pull request button', () => {
       [enabledAccount, 'owner', 'repo', 42],
       [otherAccount, 'owner', 'repo', 42],
     ])
+    assert.deepStrictEqual(capabilityRequests, requests)
     third.resolve(enrollment)
     await new Promise(resolve => setImmediate(resolve))
     assert.ok(await view.findByText(notFound))
@@ -511,6 +531,80 @@ describe('Current branch pull request button', () => {
     setFocus(false)
     setFocus(true)
     assert.strictEqual(requests.length, 2)
+    assert.deepStrictEqual(capabilityRequests, requests)
+  })
+
+  it('keeps confirmed REST scope while capabilities load or are unavailable', async () => {
+    const ref = React.createRef<AgentMergeRow>()
+    const pending = deferred<IAPIAgentMergeCapabilities>()
+    fetchEnrollment = async () => enrollment
+    fetchCapabilities = () => pending.promise
+    const view = render(
+      <AgentMergeRow ref={ref} account={enabledAccount} pullRequest={pr} />
+    )
+    assert.ok(
+      await view.findByText('Saved actions: Fix failed Actions workflows.')
+    )
+    assert.strictEqual(ref.current?.viewerCapabilities, 'loading')
+    fireEvent.click(view.getByRole('button', disclosure))
+    pending.reject(new Error('GraphQL access unavailable'))
+    await waitFor(() =>
+      assert.strictEqual(ref.current?.viewerCapabilities, 'unavailable')
+    )
+    assert.strictEqual(ref.current?.state.enrollment, enrollment)
+    assert.ok(view.getByRole('group', checklist).matches(':disabled'))
+    assert.ok(view.getByRole('button', { ...disclosure, expanded: true }))
+  })
+
+  it('discards a late capability response after a newer refresh', async () => {
+    const ref = React.createRef<AgentMergeRow>()
+    const first = deferred<IAPIAgentMergeCapabilities>()
+    const second = deferred<IAPIAgentMergeCapabilities>()
+    const view = render(
+      <AgentMergeRow ref={ref} account={enabledAccount} pullRequest={pr} />
+    )
+    await waitFor(() =>
+      assert.deepStrictEqual(ref.current?.viewerCapabilities, capabilities)
+    )
+    setFocus(false)
+    assert.strictEqual(ref.current?.viewerCapabilities, 'unavailable')
+    fetchCapabilities = () => first.promise
+    setFocus(true)
+    assert.strictEqual(ref.current?.viewerCapabilities, 'loading')
+    setFocus(false)
+    fetchCapabilities = () => second.promise
+    setFocus(true)
+    const denied = {
+      ...capabilities,
+      viewerCanEnableAgentMerge: null,
+      agentMerge: { availableActions: null },
+    }
+    second.resolve(denied)
+    await waitFor(() =>
+      assert.deepStrictEqual(ref.current?.viewerCapabilities, denied)
+    )
+    first.resolve(capabilities)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepStrictEqual(ref.current?.viewerCapabilities, denied)
+    assert.ok(view.getByText(notFound))
+    assert.strictEqual(view.queryByText(savedActions), null)
+  })
+
+  it('drops capability reads when Copilot is disabled while Checks is open', async () => {
+    const pending = deferred<IAPIAgentMergeCapabilities>()
+    fetchCapabilities = () => pending.promise
+    const view = toolbar(pr, null, { account: enabledAccount })
+    fireEvent.click(view.getByRole('button', { name }))
+    assert.ok(await view.findByText(notFound))
+    view.update(pr, disabledAccount)
+    setFocus(false)
+    setFocus(true)
+    pending.resolve(capabilities)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepStrictEqual(capabilityRequests, [
+      [enabledAccount, 'owner', 'repo', 42],
+    ])
+    assert.strictEqual(view.queryByRole('button', disclosure), null)
   })
 
   it('defers background identity changes until the latest account regains focus', async () => {
@@ -578,6 +672,7 @@ describe('Current branch pull request button', () => {
     fireEvent.click(view.getByRole('button', { name }))
     const dialog = within(view.getByRole('dialog'))
     assert.strictEqual(requests.length, 0)
+    assert.strictEqual(capabilityRequests.length, 0)
     assert.strictEqual(dialog.queryByRole('button', disclosure), null)
     assert.ok(dialog.getByText('CI'))
   })
@@ -593,6 +688,7 @@ describe('Current branch pull request button', () => {
     const dialog = within(view.getByRole('dialog'))
     assert.strictEqual(dialog.queryByText('#42 Update docs'), null)
     assert.strictEqual(requests.length, 0)
+    assert.strictEqual(capabilityRequests.length, 0)
     await waitFor(() =>
       assert.ok(view.getByRole('dialog').style.getPropertyValue('left'))
     )
@@ -649,6 +745,7 @@ describe('Current branch pull request button', () => {
     const dialog = within(view.getByRole('dialog'))
     assert.strictEqual(dialog.queryByText('#42 Update docs'), null)
     assert.strictEqual(requests.length, 0)
+    assert.strictEqual(capabilityRequests.length, 0)
     assert.strictEqual(
       dialog.queryByRole('link', { name: 'View on GitHub' }),
       null
