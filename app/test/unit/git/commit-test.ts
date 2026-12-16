@@ -12,7 +12,10 @@ import {
   getChangedFiles,
   getWorkingDirectoryDiff,
   createMergeCommit,
+  getLatestCommitMessage,
+  amendLatestCommitMessage,
 } from '../../../src/lib/git'
+import { addCISkipKeyword, hasCISkipKeyword } from '../../../src/lib/ci-skip'
 
 import {
   setupFixtureRepository,
@@ -986,6 +989,29 @@ describe('git/commit', () => {
 
       // Attempt to commit with no changes and no allowEmpty flag
       await assert.rejects(() => createCommit(repo, 'should fail', []))
+    })
+  })
+
+  describe('amendLatestCommitMessage', () => {
+    it('adds the keyword to the latest commit without touching the index', async t => {
+      const testRepoPath = await setupFixtureRepository(t, 'test-repo')
+      const repo = new Repository(testRepoPath, -1, null, false)
+
+      await writeFile(path.join(repo.path, 'README.md'), 'Hi world\n')
+      await exec(['add', 'README.md'], repo.path)
+
+      const message = await getLatestCommitMessage(repo)
+      assert(!hasCISkipKeyword(message))
+
+      await amendLatestCommitMessage(repo, addCISkipKeyword(message))
+
+      assert.equal(
+        await getLatestCommitMessage(repo),
+        addCISkipKeyword(message)
+      )
+
+      const staged = await exec(['diff', '--cached', '--name-only'], repo.path)
+      assert(staged.stdout.includes('README.md'))
     })
   })
 })

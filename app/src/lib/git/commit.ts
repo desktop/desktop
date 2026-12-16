@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from 'fs/promises'
+import { tmpdir } from 'os'
+import { join } from 'path'
+
 import { git, HookCallbackOptions, parseCommitSHA } from './core'
 import { stageFiles } from './update-index'
 import { Repository } from '../../models/repository'
@@ -139,4 +143,63 @@ export async function createMergeCommit(
     'createMergeCommit'
   )
   return parseCommitSHA(result)
+}
+
+/**
+ * Gets the raw message of the latest commit, including the subject and body.
+ */
+export async function getLatestCommitMessage(
+  repository: Repository
+): Promise<string> {
+  const result = await git(
+    ['log', '-1', '--no-show-signature', '--format=%B'],
+    repository.path,
+    'getLatestCommitMessage'
+  )
+
+  // `git log --format=%B` appends a newline to the message. Strip trailing
+  // newlines so that amending the message doesn't accumulate empty lines.
+  return result.stdout.replace(/\n+$/, '')
+}
+
+/**
+ * Amends the message of the latest commit without modifying its contents or
+ * the index.
+ *
+ * Used to add the CI skip instruction to the commit which is about to be
+ * pushed. Hooks are disabled for this amend since the commit has already
+ * passed them when it was created and only its message is being changed here.
+ */
+export async function amendLatestCommitMessage(
+  repository: Repository,
+  message: string
+): Promise<void> {
+  // `--no-verify` does not suppress the prepare-commit-msg hook, so point Git
+  // at an empty hooks directory to make sure no hook can rewrite the message.
+  const hooksDir = await mkdtemp(join(tmpdir(), 'desktop-amend-'))
+
+  try {
+    await git(
+      [
+        '-c',
+        `core.hooksPath=${hooksDir}`,
+        'commit',
+        '--amend',
+        // Only amend the commit message, leaving the index untouched.
+        '--only',
+        // Preserve the existing message as closely as possible.
+        '--cleanup=verbatim',
+        '--no-verify',
+        // Allow message-only amendments of intentionally empty commits.
+        '--allow-empty',
+        '-F',
+        '-',
+      ],
+      repository.path,
+      'amendLatestCommitMessage',
+      { stdin: message }
+    )
+  } finally {
+    await rm(hooksDir, { recursive: true, force: true })
+  }
 }

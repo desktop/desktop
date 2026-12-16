@@ -120,6 +120,7 @@ interface IPushPullButtonState {
 export enum DropdownItemType {
   Fetch = 'fetch',
   ForcePush = 'force-push',
+  PushWithCISkip = 'push-with-ci-skip',
 }
 
 export type DropdownItem = {
@@ -276,6 +277,11 @@ export class PushPullButton extends React.Component<
     this.props.dispatcher.push(this.props.repository)
   }
 
+  private pushWithCISkip = () => {
+    this.closeDropdown()
+    this.props.dispatcher.pushWithCISkip(this.props.repository)
+  }
+
   /**
    * The dropdown focus trap has logic to set the document.ActiveElement to the
    * html element (in this case the dropdown button) that was clicked to
@@ -392,6 +398,7 @@ export class PushPullButton extends React.Component<
           itemTypes={itemTypes}
           remoteName={this.props.remoteName}
           fetch={this.fetch}
+          pushWithCISkip={this.pushWithCISkip}
           forcePushWithLease={this.forcePushWithLease}
           askForConfirmationOnForcePush={
             this.props.askForConfirmationOnForcePush
@@ -580,6 +587,7 @@ export class PushPullButton extends React.Component<
         onClick={onClick}
         className={className}
         dropdownContentRenderer={this.getDropdownContentRenderer([
+          DropdownItemType.PushWithCISkip,
           DropdownItemType.Fetch,
         ])}
       />
@@ -655,6 +663,7 @@ export class PushPullButton extends React.Component<
         icon={octicons.arrowUp}
         onClick={onClick}
         dropdownContentRenderer={this.getDropdownContentRenderer([
+          DropdownItemType.PushWithCISkip,
           DropdownItemType.Fetch,
         ])}
       >
