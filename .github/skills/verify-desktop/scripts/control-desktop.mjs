@@ -689,7 +689,9 @@ async function cmdLaunch(flags) {
     trimWelcome: flags['trim-welcome'] === true,
   }
 
-  fs.writeFileSync(configFile, JSON.stringify(daemonConfig, null, 2))
+  fs.writeFileSync(configFile, JSON.stringify(daemonConfig, null, 2), {
+    mode: 0o600,
+  })
   fs.writeFileSync(CURRENT_RUN_FILE, runId)
 
   const logFd = fs.openSync(logFile, 'w')
