@@ -1,5 +1,10 @@
 {
   "releases": {
+    "4.0.1": [
+      "[Added] Use short-lived tokens for new logged-in users on GitHub Enterprise Server 3.23 and later - #23332",
+      "[Fixed] Git operations no longer hang on foreground geometric auto-maintenance repacks - #23373",
+      "[Improved] Browser links use a dedicated HTTP/HTTPS-only path, separate from native application actions - #23375"
+    ],
     "4.0.0": [
       "[New] Use Copilot to group selected changes into commits and write a message for each - #22971",
       "[New] Configure a separate commit name and email for each repository's assigned account without changing other Git applications - #23229",
