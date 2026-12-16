@@ -116,8 +116,11 @@ overrides still apply, including the snapshot's private index and configuration.
 Live invocations require a non-empty `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, or
 `GITHUB_TOKEN`, in that order (empty or whitespace-only values fall through to
 the next variable). The adapter never reads Desktop secure storage or discovers
-a logged-in CLI account. The selected model is sent unchanged, with the
-production built-in reasoning default left unset.
+a logged-in CLI account. The selected model is sent unchanged. For `assisted-commit`, the production
+built-in reasoning default is left unset; for live `commit-message`
+evaluations, the adapter resolves live model metadata and passes the lowest
+supported reasoning effort (or the production fallback when metadata is
+unavailable).
 
 Live evaluation sessions use `github/desktop-evals/assisted-commit` or
 `github/desktop-evals/commit-message` feature attribution; application sessions
