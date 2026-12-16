@@ -10,7 +10,12 @@ import {
 } from './group-repositories'
 import { IFilterListGroup } from '../lib/filter-list'
 import { IMatches } from '../../lib/fuzzy-find'
-import { ILocalRepositoryState, Repository } from '../../models/repository'
+import {
+  ILocalRepositoryState,
+  Repository,
+  getLinkedWorktreeName,
+  getRepositoryName,
+} from '../../models/repository'
 import { Account } from '../../models/account'
 import { Dispatcher } from '../dispatcher'
 import { Button } from '../lib/button'
@@ -207,7 +212,11 @@ export class RepositoriesList extends React.Component<
     const gitHubRepo =
       repository instanceof Repository ? repository.gitHubRepository : null
     const alias = repository instanceof Repository ? repository.alias : null
-    const realName = gitHubRepo ? gitHubRepo.fullName : repository.name
+    const realName = gitHubRepo
+      ? gitHubRepo.fullName
+      : repository instanceof Repository
+      ? getRepositoryName(repository)
+      : repository.name
     const aheadBehindTooltip = this.getAheadBehindTooltip(aheadBehind)
     const hasChanges = changedFilesCount > 0
     const uncommittedChangesTooltip = hasChanges
@@ -331,7 +340,15 @@ export class RepositoriesList extends React.Component<
     showContextualMenu(items)
   }
 
-  private getItemAriaLabel = (item: IRepositoryListItem) => item.repository.name
+  private getItemAriaLabel = ({ repository }: IRepositoryListItem) => {
+    if (!(repository instanceof Repository)) {
+      return repository.name
+    }
+
+    const name = getRepositoryName(repository)
+    const worktreeName = getLinkedWorktreeName(repository)
+    return worktreeName === null ? name : `${name}, ${worktreeName}`
+  }
   private getGroupAriaLabelGetter =
     (
       groups: ReadonlyArray<

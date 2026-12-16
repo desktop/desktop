@@ -210,6 +210,37 @@ export function nameOf(repository: Repository) {
 }
 
 /**
+ * The name of the repository itself: the GitHub repository name if there is
+ * one, otherwise the folder of the main worktree. Unlike `repository.name`, it
+ * does not change when a linked worktree is selected.
+ */
+export function getRepositoryName(repository: Repository) {
+  const { gitHubRepository, mainWorktreePath, path } = repository
+
+  return (
+    (gitHubRepository && gitHubRepository.name) ||
+    getBaseName(mainWorktreePath ?? path)
+  )
+}
+
+/**
+ * The folder name of the selected linked worktree, or null when the
+ * repository is on its main worktree or the main worktree is not yet known.
+ */
+export function getLinkedWorktreeName(repository: Repository) {
+  const { mainWorktreePath, path } = repository
+
+  if (
+    mainWorktreePath === undefined ||
+    Path.resolve(mainWorktreePath) === Path.resolve(path)
+  ) {
+    return null
+  }
+
+  return getBaseName(path)
+}
+
+/**
  * Get the GitHub html URL for a repository, if it has one.
  * Will return the parent GitHub repository's URL if it has one.
  * Otherwise, returns null.

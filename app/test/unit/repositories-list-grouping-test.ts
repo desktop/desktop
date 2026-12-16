@@ -7,6 +7,7 @@ import {
 import { Repository, ILocalRepositoryState } from '../../src/models/repository'
 import { CloningRepository } from '../../src/models/cloning-repository'
 import { gitHubRepoFixture } from '../helpers/github-repo-builder'
+import { match } from '../../src/lib/fuzzy-find'
 
 describe('repository list grouping', () => {
   const repositories: Array<Repository | CloningRepository> = [
@@ -323,5 +324,151 @@ describe('repository list grouping', () => {
 
     assert.equal(grouped[2].items[1].text[0], 'enterprise-repo')
     assert(grouped[2].items[1].needsDisambiguation)
+  })
+
+  describe('repositories on a linked worktree', () => {
+    const onWorktree = (
+      path: string,
+      id: number,
+      mainWorktreePath: string,
+      alias: string | null = null,
+      gitHubRepository = null as ReturnType<typeof gitHubRepoFixture> | null
+    ) =>
+      new Repository(
+        path,
+        id,
+        gitHubRepository,
+        false,
+        alias,
+        undefined,
+        false,
+        undefined,
+        mainWorktreePath
+      )
+
+    const firstItem = (repo: Repository) =>
+      groupRepositories([repo], cache, [])[0].items[0]
+
+    it('searches by repository name, worktree name and full name', () => {
+      const item = firstItem(onWorktree('/w/analogs', 1, '/r/backend-app'))
+
+      assert.deepEqual(item.text, ['backend-app', 'analogs', 'backend-app'])
+    })
+
+    it('leaves the worktree entry empty on the main worktree', () => {
+      const item = firstItem(onWorktree('/r/backend-app', 1, '/r/backend-app'))
+
+      assert.deepEqual(item.text, ['backend-app', '', 'backend-app'])
+    })
+
+    it('leaves the worktree entry empty without a main worktree path', () => {
+      const item = firstItem(new Repository('/r/backend-app', 1, null, false))
+
+      assert.deepEqual(item.text, ['backend-app', '', 'backend-app'])
+    })
+
+    it('uses the alias as the title and keeps the worktree name', () => {
+      const item = firstItem(
+        onWorktree('/w/analogs', 1, '/r/backend-app', 'my alias')
+      )
+
+      assert.deepEqual(item.text, ['my alias', 'analogs', 'backend-app'])
+    })
+
+    it('keeps the GitHub full name as the hidden entry', () => {
+      const item = firstItem(
+        onWorktree(
+          '/w/analogs',
+          1,
+          '/r/desktop',
+          null,
+          gitHubRepoFixture({ owner: 'desktop', name: 'desktop' })
+        )
+      )
+
+      assert.deepEqual(item.text, ['desktop', 'analogs', 'desktop/desktop'])
+    })
+
+    describe('fuzzy search over the grouped items', () => {
+      const local = onWorktree('/w/analogs', 1, '/r/backend-app')
+      const gitHub = onWorktree(
+        '/w/feature-x',
+        2,
+        '/r/desktop',
+        null,
+        gitHubRepoFixture({ owner: 'octocat', name: 'desktop' })
+      )
+      const aliased = onWorktree('/w/relink', 3, '/r/billing', 'my alias')
+      const items = groupRepositories(
+        [local, gitHub, aliased],
+        cache,
+        []
+      ).flatMap(g => g.items)
+      const find = (query: string) => match(query, items, i => i.text)
+
+      it('finds by repository name and highlights the title', () => {
+        const [result] = find('backend')
+
+        assert.equal(result.item.repository, local)
+        assert(result.matches.title.length > 0)
+        assert.deepEqual(result.matches.subtitle, [])
+      })
+
+      it('finds by worktree name and highlights the subtitle', () => {
+        const [result] = find('analogs')
+
+        assert.equal(result.item.repository, local)
+        assert.deepEqual(result.matches.title, [])
+        assert(result.matches.subtitle.length > 0)
+      })
+
+      it('finds a GitHub repository by owner without highlight', () => {
+        const results = find('octo')
+        const [result] = results
+
+        assert.equal(results.length, 1)
+        assert.equal(result.item.repository, gitHub)
+        assert.deepEqual(result.matches.title, [])
+        assert.deepEqual(result.matches.subtitle, [])
+      })
+
+      it('finds an aliased repository by its repository name', () => {
+        const results = find('billing')
+
+        assert.equal(results.length, 1)
+        assert.equal(results[0].item.repository, aliased)
+        assert.deepEqual(results[0].matches.title, [])
+        assert.deepEqual(results[0].matches.subtitle, [])
+      })
+    })
+
+    it('sorts by repository name, not worktree folder', () => {
+      const zeta = onWorktree('/w/aaa', 1, '/r/zeta')
+      const alpha = onWorktree('/w/zzz', 2, '/r/alpha')
+
+      const [group] = groupRepositories([zeta, alpha], cache, [])
+
+      assert.deepEqual(
+        group.items.map(i => i.text[0]),
+        ['alpha', 'zeta']
+      )
+    })
+
+    it('disambiguates same-named repositories by repository name', () => {
+      const fillers = [3, 4, 5, 6, 7, 8].map(
+        id => new Repository(`/r/filler${id}`, id, null, false)
+      )
+      const repos = [
+        onWorktree('/w/one', 1, '/r/a/app'),
+        onWorktree('/w/two', 2, '/r/b/app'),
+        ...fillers,
+      ]
+
+      const [recent] = groupRepositories(repos, cache, [1, 2])
+
+      assert.equal(recent.identifier.kind, 'recent')
+      assert.equal(recent.items.length, 2)
+      assert(recent.items.every(i => i.needsDisambiguation))
+    })
   })
 })

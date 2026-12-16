@@ -1,7 +1,8 @@
 import {
   Repository,
   ILocalRepositoryState,
-  nameOf,
+  getRepositoryName,
+  getLinkedWorktreeName,
   isRepositoryWithGitHubRepository,
   RepositoryWithGitHubRepository,
   getRepositoryAccountIdentity,
@@ -171,9 +172,10 @@ export function groupRepositories(
 }
 
 // Returns the display title for a repository, which is either the alias
-// (if available) or the name.
+// (if available) or the name. The name of a repository on a linked worktree is
+// the repository's own name, not the worktree folder.
 const getDisplayTitle = (r: Repositoryish) =>
-  r instanceof Repository && r.alias != null ? r.alias : r.name
+  r instanceof Repository ? r.alias ?? getRepositoryName(r) : r.name
 
 const toSortedListItems = (
   group: RepositoryListGroup,
@@ -205,7 +207,19 @@ const toSortedListItems = (
       const title = getDisplayTitle(r)
 
       return {
-        text: r instanceof Repository ? [title, nameOf(r)] : [title],
+        // The second entry is highlighted as the worktree label of the row, the
+        // third (owner/name, or the repository's own name) is only matched as a
+        // substring.
+        text:
+          r instanceof Repository
+            ? [
+                title,
+                getLinkedWorktreeName(r) ?? '',
+                r.gitHubRepository !== null
+                  ? r.gitHubRepository.fullName
+                  : getRepositoryName(r),
+              ]
+            : [title],
         id: r.id.toString(),
         repository: r,
         needsDisambiguation:

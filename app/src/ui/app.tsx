@@ -29,6 +29,7 @@ import {
 import { MenuEvent, isTestMenuEvent } from '../main-process/menu'
 import {
   Repository,
+  getRepositoryName,
   getGitHubHtmlUrl,
   getNonForkGitHubRepository,
   isRepositoryWithGitHubRepository,
@@ -3592,9 +3593,11 @@ export class App extends React.Component<IAppProps, IAppState> {
     let icon: OcticonSymbol
     let title: string
     if (repository) {
-      const alias = repository instanceof Repository ? repository.alias : null
       icon = iconForRepository(repository)
-      title = alias ?? repository.name
+      title =
+        repository instanceof Repository
+          ? repository.alias ?? getRepositoryName(repository)
+          : repository.name
     } else if (this.state.repositories.length > 0) {
       icon = octicons.repo
       title = __DARWIN__ ? 'Select a Repository' : 'Select a repository'

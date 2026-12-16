@@ -1,6 +1,10 @@
 import * as React from 'react'
 
-import { Repository } from '../../models/repository'
+import {
+  Repository,
+  getLinkedWorktreeName,
+  getRepositoryName,
+} from '../../models/repository'
 import { Octicon, iconForRepository } from '../octicons'
 import * as octicons from '../octicons/octicons.generated'
 import { Repositoryish } from './group-repositories'
@@ -54,8 +58,18 @@ export class RepositoryListItem extends React.Component<
       alias: alias !== null,
     })
 
+    const worktreeName =
+      repository instanceof Repository
+        ? getLinkedWorktreeName(repository)
+        : null
+
     return (
-      <div className="repository-list-item" ref={this.listItemRef}>
+      <div
+        className={classNames('repository-list-item', {
+          'linked-worktree': worktreeName !== null,
+        })}
+        ref={this.listItemRef}
+      >
         <Tooltip
           target={this.listItemRef}
           disabled={enableAccessibleListToolTips()}
@@ -71,10 +85,24 @@ export class RepositoryListItem extends React.Component<
         <div className={classNames(classNameList)}>
           {prefix ? <span className="prefix">{prefix}</span> : null}
           <HighlightText
-            text={alias ?? repository.name}
+            text={
+              alias ??
+              (repository instanceof Repository
+                ? getRepositoryName(repository)
+                : repository.name)
+            }
             highlight={this.props.matches.title}
           />
         </div>
+
+        {worktreeName !== null && (
+          <div className="description">
+            <HighlightText
+              text={worktreeName}
+              highlight={this.props.matches.subtitle}
+            />
+          </div>
+        )}
 
         {repository instanceof Repository &&
           renderRepoIndicators({
@@ -89,7 +117,11 @@ export class RepositoryListItem extends React.Component<
     const repo = this.props.repository
     const gitHubRepo = repo instanceof Repository ? repo.gitHubRepository : null
     const alias = repo instanceof Repository ? repo.alias : null
-    const realName = gitHubRepo ? gitHubRepo.fullName : repo.name
+    const realName = gitHubRepo
+      ? gitHubRepo.fullName
+      : repo instanceof Repository
+      ? getRepositoryName(repo)
+      : repo.name
 
     return (
       <>
@@ -109,6 +141,7 @@ export class RepositoryListItem extends React.Component<
     ) {
       return (
         nextProps.repository.id !== this.props.repository.id ||
+        nextProps.repository.hash !== this.props.repository.hash ||
         nextProps.matches !== this.props.matches
       )
     } else {
