@@ -78,7 +78,7 @@ These are the most important dependencies to the app, and include:
    - `electron-packager`
    - `electron-winstaller`
    - `typescript`
-   - `webpack` and related dependencies
+   - `@electron-forge/*`, `esbuild`, and related dependencies
  - `app/package.json`
    - `codemirror`
    - `dugite`

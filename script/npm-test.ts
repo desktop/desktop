@@ -24,16 +24,6 @@ describe('npm commands', () => {
     assert.throws(() => getNpmCommand([], ''), /Cannot find the npm CLI/)
   })
 
-  it('validates webpack loader options with compatible Ajv peers', async () => {
-    const { validate } = await import('schema-utils')
-    const schema: Parameters<typeof validate>[0] = {
-      type: 'object',
-      properties: { enabled: { type: 'boolean' } },
-    }
-    validate(schema, { enabled: true })
-    assert.throws(() => validate(schema, { enabled: 'invalid' }), /boolean/)
-  })
-
   it('downloads legacy registry prebuilds without npm _from metadata', async t => {
     const root = await createTempDirectory(t)
     const packageRoot = join(root, 'node_modules', 'registry-js')
