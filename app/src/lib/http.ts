@@ -39,7 +39,11 @@ export class APIError extends Error {
       message = apiError.message
 
       const errors = apiError.errors
-      const additionalMessages = errors && errors.map(e => e.message).join(', ')
+      const additionalMessages = Array.isArray(errors)
+        ? errors
+            .flatMap(e => (typeof e?.message === 'string' ? [e.message] : []))
+            .join(', ')
+        : undefined
       if (additionalMessages) {
         message = `${message} (${additionalMessages})`
       }
