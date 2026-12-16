@@ -356,7 +356,7 @@ FinishRotateWriteFail(s) ==
   /\ Head(writeQueue).sid = s
   /\ rotateStage[s] = "writing"
   /\ LET needSignOut == ~retired[s] /\ activeSession = s
-     IN /\ (~needSignOut \/ CanEnqueue)
+     IN /\ (~needSignOut \/ Len(Tail(writeQueue)) < MaxQueueLen)
         /\ retired' = IF needSignOut THEN [retired EXCEPT ![s] = TRUE] ELSE retired
         /\ sessionCred' = IF needSignOut THEN [sessionCred EXCEPT ![s] = NoToken] ELSE sessionCred
         /\ activeSession' = IF needSignOut THEN NoSession ELSE activeSession
