@@ -36,12 +36,14 @@ import {
 } from '../../lib/endpoint-capabilities'
 import { getPullRequestCommitRef, PullRequest } from '../../models/pull-request'
 import { Button } from '../lib/button'
+import { Checkbox, CheckboxValue } from '../lib/checkbox'
 import { enablePullRequestActions } from '../../lib/feature-flag'
 import { CICheckReRunButton } from './ci-check-re-run-button'
 import { CIChecksUnit } from './ci-checks-unit'
 import groupBy from 'lodash/groupBy'
 import { toSentence } from '../../lib/to_sentence'
 import {
+  agentMergeActions,
   getAgentMergeActionLabel,
   parseAgentMergeEnrollment,
 } from '../../lib/agent-merge'
@@ -106,14 +108,18 @@ interface IAgentMergeRowProps {
 
 interface IAgentMergeRowState {
   readonly enrollment: IAPIAgentMergeEnrollment | null | 'loading' | 'error'
+  readonly expanded: boolean
 }
 
-class AgentMergeEnrollmentStatus extends React.PureComponent<
+class AgentMergeRow extends React.PureComponent<
   IAgentMergeRowProps,
   IAgentMergeRowState
 > {
   private activeRead: Promise<IAPIAgentMergeEnrollment | null> | null = null
-  public readonly state: IAgentMergeRowState = { enrollment: 'loading' }
+  public readonly state: IAgentMergeRowState = {
+    enrollment: 'loading',
+    expanded: false,
+  }
 
   public componentDidMount() {
     window.addEventListener('focus', this.updateEnrollment)
@@ -165,8 +171,10 @@ class AgentMergeEnrollmentStatus extends React.PureComponent<
       })
   }
 
+  private toggle = () => this.setState(s => ({ expanded: !s.expanded }))
+
   public render() {
-    const { enrollment } = this.state
+    const { enrollment, expanded } = this.state
     const status =
       enrollment === 'loading'
         ? 'Checking agent merge status…'
@@ -175,14 +183,15 @@ class AgentMergeEnrollmentStatus extends React.PureComponent<
         : enrollment === null
         ? 'Agent merge is not enabled or not available'
         : 'Agent merge is enabled for this pull request'
-    return (
+    const saved = typeof enrollment === 'string' ? null : enrollment
+    return renderAgentMergeRow(
       <div>
         <span role="status">{status}</span>
-        {enrollment !== 'loading' &&
-          enrollment !== 'error' &&
-          enrollment !== null &&
-          this.renderSavedActions(enrollment)}
-      </div>
+        {saved !== null && this.renderSavedActions(saved)}
+      </div>,
+      expanded,
+      this.toggle,
+      saved
     )
   }
 
@@ -208,20 +217,23 @@ class AgentMergeEnrollmentStatus extends React.PureComponent<
   }
 }
 
-function AgentMergeRow(props: IAgentMergeRowProps) {
-  const [expanded, toggle] = React.useReducer((value: boolean) => !value, false)
-
+function renderAgentMergeRow(
+  status: JSX.Element,
+  expanded: boolean,
+  toggle: () => void,
+  saved: IAPIAgentMergeEnrollment | null
+) {
   return (
     <div className="ci-check-run-agent-merge">
       <span className="copilot-slot">
         <Octicon symbol={octicons.copilot} />
       </span>
-      <AgentMergeEnrollmentStatus {...props} />
+      {status}
       <Button
-        ariaLabel="About agent merge"
-        tooltip="About agent merge"
+        ariaLabel="Agent merge settings"
+        tooltip="Agent merge settings"
         ariaExpanded={expanded}
-        ariaControls={expanded ? 'agent-merge-description' : undefined}
+        ariaControls={expanded ? 'agent-merge-settings' : undefined}
         onClick={toggle}
       >
         <Octicon
@@ -229,10 +241,28 @@ function AgentMergeRow(props: IAgentMergeRowProps) {
         />
       </Button>
       {expanded && (
-        <p id="agent-merge-description">
-          With agent merge, Copilot can help fix failing checks and address
-          review feedback as it comes in.
-        </p>
+        <div id="agent-merge-settings">
+          <p>
+            With agent merge, Copilot can help fix failing checks and address
+            review feedback as it comes in.
+          </p>
+          {saved !== null && (
+            <fieldset disabled={true}>
+              <legend>Actions (read-only)</legend>
+              {agentMergeActions.map(action => (
+                <Checkbox
+                  key={action}
+                  label={getAgentMergeActionLabel(action)}
+                  value={
+                    saved.allowed_actions.includes(action)
+                      ? CheckboxValue.On
+                      : CheckboxValue.Off
+                  }
+                />
+              ))}
+            </fieldset>
+          )}
+        </div>
       )}
     </div>
   )
