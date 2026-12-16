@@ -195,7 +195,8 @@ describe('Current branch pull request button', () => {
   const watching = 'Agent merge is enabled for this pull request'
   const notFound = 'Agent merge is not enabled or not available'
   const savedActions = /saved actions/i
-  const disclosure = { name: 'About agent merge' }
+  const disclosure = { name: 'Agent merge settings' }
+  const checklist = { name: 'Actions (read-only)' }
   const disabledAccount = new Account(
     'viewer',
     remote.endpoint,
@@ -316,6 +317,8 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(dialog.queryByText(savedActions), null)
     const toggle = dialog.getByRole('button', disclosure)
     const explanation = /Copilot can help fix failing checks/
+    assert.strictEqual(toggle.tagName, 'BUTTON')
+    assert.strictEqual(toggle.tabIndex, 0)
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
     assert.strictEqual(dialog.queryByText(explanation), null)
 
@@ -323,13 +326,15 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'true')
     assert.strictEqual(
       toggle.getAttribute('aria-controls'),
-      dialog.getByText(explanation).id
+      dialog.getByText(explanation).parentElement?.id
     )
+    assert.strictEqual(dialog.queryByRole('group', checklist), null)
     assert.ok(dialog.getByText('CI'))
 
     fireEvent.click(toggle)
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
     assert.strictEqual(dialog.queryByText(explanation), null)
+    assert.strictEqual(dialog.queryByRole('group', checklist), null)
     assert.strictEqual(requests.length, 1)
     assert.ok(dialog.getByText('CI'))
     pending.resolve(enrollment)
@@ -349,6 +354,7 @@ describe('Current branch pull request button', () => {
       ['respond_to_reviewers', 'future_action', 'fix_ci'],
       "Saved actions: Fix failed Actions workflows and Address review feedback. Other saved actions aren't shown in GitHub Desktop.",
     ],
+    [['resolve_merge_conflicts'], 'Saved actions: Resolve merge conflicts.'],
     [['future_action'], "GitHub Desktop can't show the saved actions."],
     [[], 'Saved actions: None.'],
   ] as const) {
@@ -363,6 +369,22 @@ describe('Current branch pull request button', () => {
       fireEvent.click(view.getByRole('button', { name }))
       assert.ok(await view.findByText(summary))
       assert.ok(within(view.getByRole('status')).getByText(watching))
+      fireEvent.click(view.getByRole('button', disclosure))
+      const group = within(view.getByRole('group', checklist))
+      const knownActions = [
+        ['fix_ci', 'Fix failed Actions workflows'],
+        ['resolve_merge_conflicts', 'Resolve merge conflicts'],
+        ['respond_to_reviewers', 'Address review feedback'],
+      ]
+      assert.strictEqual(group.getAllByRole('checkbox').length, 3)
+      for (const [action, label] of knownActions) {
+        const checkbox = group.getByRole('checkbox', {
+          name: label,
+          checked: actions.some(saved => saved === action),
+        })
+        assert.ok(checkbox.matches(':disabled'))
+      }
+      assert.ok(view.getByText(summary))
     })
   }
 
@@ -410,6 +432,8 @@ describe('Current branch pull request button', () => {
     assert.deepStrictEqual(requests, [[enabledAccount, 'owner', 'repo', 42]])
     assert.ok(await dialog.findByText(notFound))
     assert.strictEqual(dialog.queryByText(savedActions), null)
+    fireEvent.click(dialog.getByRole('button', disclosure))
+    assert.strictEqual(dialog.queryByRole('group', checklist), null)
   })
 
   it('clears saved scope after changing PR and ignores late enrollments after changing account', async () => {
@@ -419,6 +443,8 @@ describe('Current branch pull request button', () => {
     const view = toolbar(pr, null, { account: enabledAccount })
     fireEvent.click(view.getByRole('button', { name }))
     assert.ok(await view.findByText(savedActions))
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.ok(view.getByRole('group', checklist))
     const nextPR = new PullRequest(
       pr.created,
       pr.title,
@@ -432,6 +458,9 @@ describe('Current branch pull request button', () => {
     fetchEnrollment = () => second.promise
     view.update(nextPR)
     assert.ok(view.getByText(loading))
+    assert.ok(view.getByRole('button', { ...disclosure, expanded: false }))
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.strictEqual(view.queryByRole('group', checklist), null)
     assert.strictEqual(view.queryByText(watching), null)
     assert.strictEqual(view.queryByText(savedActions), null)
 
@@ -453,6 +482,9 @@ describe('Current branch pull request button', () => {
     third.resolve(enrollment)
     await new Promise(resolve => setImmediate(resolve))
     assert.ok(await view.findByText(notFound))
+    assert.ok(view.getByRole('button', { ...disclosure, expanded: false }))
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.strictEqual(view.queryByRole('group', checklist), null)
     assert.strictEqual(view.queryByText(watching), null)
     assert.strictEqual(view.queryByText(savedActions), null)
   })
@@ -505,15 +537,19 @@ describe('Current branch pull request button', () => {
     const view = toolbar(pr, successfulChecks, { account: enabledAccount })
     fireEvent.click(view.getByRole('button', { name }))
     assert.ok(await view.findByText(savedActions))
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.ok(view.getByRole('group', checklist))
     fetchEnrollment = async () => {
       throw new Error('network failed')
     }
     setFocus(false)
     setFocus(true)
     assert.ok(view.getByText(loading))
+    assert.strictEqual(view.queryByRole('group', checklist), null)
     assert.strictEqual(view.queryByText(savedActions), null)
     assert.ok(await view.findByText('Could not load agent merge status'))
     assert.strictEqual(view.queryByText(savedActions), null)
+    assert.strictEqual(view.queryByRole('group', checklist), null)
     assert.ok(view.getByText('CI'))
     fetchEnrollment = async () => enrollment
     setFocus(false)
@@ -521,6 +557,7 @@ describe('Current branch pull request button', () => {
     assert.ok(view.getByText(loading))
     assert.ok(await view.findByText(watching))
     assert.ok(view.getByText(savedActions))
+    assert.ok(view.getByRole('group', checklist))
     assert.strictEqual(requests.length, 3)
   })
 
