@@ -245,7 +245,8 @@ export class AgentMergeRow extends React.PureComponent<
       </div>,
       expanded,
       this.toggle,
-      saved
+      saved,
+      capabilities
     )
   }
 
@@ -295,8 +296,20 @@ function renderAgentMergeRow(
   status: JSX.Element,
   expanded: boolean,
   toggle: () => void,
-  saved: IAPIAgentMergeEnrollment | null
+  saved: IAPIAgentMergeEnrollment | null,
+  capabilities: IAgentMergeRowState['capabilities']
 ) {
+  const available =
+    typeof capabilities !== 'string' &&
+    capabilities.viewerCanSeeAgentMerge === true
+      ? capabilities.agentMerge?.availableActions ?? null
+      : null
+  const actions = agentMergeActions.filter(action =>
+    available === null
+      ? saved?.allowed_actions.includes(action)
+      : available.includes(action.toUpperCase())
+  )
+
   return (
     <div className="ci-check-run-agent-merge">
       <span className="copilot-slot">
@@ -323,7 +336,21 @@ function renderAgentMergeRow(
           {saved !== null && (
             <fieldset disabled={true}>
               <legend>Actions (read-only)</legend>
-              {agentMergeActions.map(action => (
+              {available === null ? (
+                <p>
+                  {capabilities === 'loading'
+                    ? 'Checking available actions…'
+                    : 'Available actions could not be determined.'}
+                </p>
+              ) : available.length === 0 ? (
+                <p>No actions are available for this pull request.</p>
+              ) : available.some(
+                  action =>
+                    !actions.some(known => known.toUpperCase() === action)
+                ) ? (
+                <p>Some available actions aren't shown in GitHub Desktop.</p>
+              ) : null}
+              {actions.map(action => (
                 <Checkbox
                   key={action}
                   label={getAgentMergeActionLabel(action)}
