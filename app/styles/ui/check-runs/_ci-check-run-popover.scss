@@ -27,6 +27,10 @@
 
     > p {
       grid-column: 2 / -1;
+    }
+
+    > p,
+    .agent-merge-saved-actions {
       margin: 0;
       color: var(--text-secondary-color);
     }
