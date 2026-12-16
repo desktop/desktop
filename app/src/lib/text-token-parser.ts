@@ -92,13 +92,10 @@ export class Tokenizer {
   private getLastProcessedChar = () => this._currentString?.at(-1)
 
   private scanForEndOfWord(text: string, index: number): number {
-    for (let i = index + 1; i < text.length; i++) {
-      if (/\s/.test(text[i])) {
-        return i
-      }
-    }
-
-    return text.length
+    const whitespace = /\s/g
+    whitespace.lastIndex = index + 1
+    const match = whitespace.exec(text)
+    return match ? match.index : text.length
   }
 
   private scanForEmoji(text: string, index: number): LookupResult | null {

@@ -24,7 +24,7 @@ describe('Tokenizer', () => {
   describe('basic tests', () => {
     it('terminates URLs at whitespace without consuming the surrounding text', () => {
       const url = 'https://github.com/desktop/desktop'
-      for (const whitespace of ['\r\n', '\t', '\r', '\u00a0']) {
+      for (const whitespace of ['\r\n', '\t', '\r', '\u00a0', '\f', '\v']) {
         const text = `See ${url}${whitespace}next`
         const tokenizer = new Tokenizer(emoji)
         assert.deepStrictEqual(tokenizer.tokenize(text), [
@@ -33,6 +33,19 @@ describe('Tokenizer', () => {
           { kind: TokenType.Text, text: `${whitespace}next` },
         ])
       }
+    })
+
+    it('handles trailing token triggers and colon-heavy text without whitespace', () => {
+      const tokenizer = new Tokenizer(emoji)
+
+      assert.deepStrictEqual(tokenizer.tokenize('trailing:'), [
+        { kind: TokenType.Text, text: 'trailing:' },
+      ])
+
+      const colonHeavy = `trace:${':'.repeat(2000)}:end`
+      assert.deepStrictEqual(tokenizer.tokenize(colonHeavy), [
+        { kind: TokenType.Text, text: colonHeavy },
+      ])
     })
 
     it('preserves plain text string', () => {
