@@ -32,6 +32,7 @@ import {
   supportsRerunningIndividualOrFailedChecks,
 } from '../../lib/endpoint-capabilities'
 import { getPullRequestCommitRef, PullRequest } from '../../models/pull-request'
+import { Button } from '../lib/button'
 import { enablePullRequestActions } from '../../lib/feature-flag'
 import { CICheckReRunButton } from './ci-check-re-run-button'
 import { CIChecksUnit } from './ci-checks-unit'
@@ -75,6 +76,9 @@ interface ICICheckRunPopoverProps {
 
   /** Pull request identity to show when opened from the toolbar PR item. */
   readonly pullRequest?: PullRequest
+
+  /** Whether the repository's account has Copilot enabled in Desktop. */
+  readonly isCopilotDesktopEnabled: boolean
 
   readonly anchor: HTMLElement | null
 
@@ -468,7 +472,7 @@ export class CICheckRunPopover extends React.PureComponent<
   }
 
   public render() {
-    const { pullRequest } = this.props
+    const { pullRequest, isCopilotDesktopEnabled } = this.props
 
     return (
       <div className="ci-check-list-popover">
@@ -492,6 +496,22 @@ export class CICheckRunPopover extends React.PureComponent<
             {pullRequest !== undefined &&
               this.renderPullRequestHeader(pullRequest)}
             {this.renderHeader()}
+            {pullRequest !== undefined && isCopilotDesktopEnabled && (
+              <div className="ci-check-run-agent-merge">
+                <span className="copilot-slot">
+                  <Octicon symbol={octicons.copilot} />
+                </span>
+                <span>Copilot can watch this pull request</span>
+                <Button
+                  ariaLabel="Agent merge settings"
+                  tooltip="Agent merge settings"
+                  ariaExpanded={false}
+                  disabled={true}
+                >
+                  <Octicon symbol={octicons.chevronDown} />
+                </Button>
+              </div>
+            )}
             {pullRequest === undefined && this.renderList()}
           </div>
         </Popover>
