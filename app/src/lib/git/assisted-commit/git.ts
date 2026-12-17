@@ -83,7 +83,8 @@ export async function readHead(
   if (headState !== null && !headState.isFile()) {
     throw new AssistedCommitError(
       'unsafe-selection',
-      'Assisted commits require a regular HEAD file; symlink HEAD is not supported'
+      'Assisted commits require a regular HEAD file; symlink HEAD is not supported',
+      { diagnostic: 'repo-or-config' }
     )
   }
   const symbolic = await git(
@@ -98,7 +99,8 @@ export async function readHead(
     if (!ref.startsWith('refs/heads/')) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        'Assisted commits require a branch or a detached commit'
+        'Assisted commits require a branch or a detached commit',
+        { diagnostic: 'repo-or-config' }
       )
     }
     const alias = await git(
@@ -110,7 +112,8 @@ export async function readHead(
     if (alias.exitCode === 0) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        'Assisted commits do not support symbolic branch aliases'
+        'Assisted commits do not support symbolic branch aliases',
+        { diagnostic: 'repo-or-config' }
       )
     }
   }
@@ -124,13 +127,15 @@ export async function readHead(
   if (sha !== null && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) {
     throw new AssistedCommitError(
       'unsafe-selection',
-      'HEAD is not a full object ID'
+      'HEAD is not a full object ID',
+      { diagnostic: 'repo-or-config' }
     )
   }
   if (ref === null && sha === null) {
     throw new AssistedCommitError(
       'unsafe-selection',
-      'An unborn detached HEAD cannot be committed'
+      'An unborn detached HEAD cannot be committed',
+      { diagnostic: 'repo-or-config' }
     )
   }
   return Object.freeze({ ref, sha })
@@ -484,7 +489,8 @@ export function validateSelectedPath(path: string): void {
   ) {
     throw new AssistedCommitError(
       'unsafe-selection',
-      `Unsafe repository-relative selected path: ${JSON.stringify(path)}`
+      `Unsafe repository-relative selected path: ${JSON.stringify(path)}`,
+      { diagnostic: 'selection-or-file' }
     )
   }
 }
@@ -537,7 +543,8 @@ export async function readSelectedFileState(
   if (!before.isFile() && !before.isSymbolicLink()) {
     throw new AssistedCommitError(
       'unsafe-selection',
-      `Selected path is not a regular file or symlink: ${JSON.stringify(path)}`
+      `Selected path is not a regular file or symlink: ${JSON.stringify(path)}`,
+      { diagnostic: 'selection-or-file' }
     )
   }
   const bytes = before.isSymbolicLink()
@@ -735,7 +742,8 @@ export async function initializePrivateRepository(
     ) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        `Cannot snapshot Git configuration key: ${JSON.stringify(key)}`
+        `Cannot snapshot Git configuration key: ${JSON.stringify(key)}`,
+        { diagnostic: 'repo-or-config' }
       )
     }
     text += `[${section}${
@@ -786,7 +794,8 @@ export async function initializePrivateRepository(
     if (target === undefined || !ref.startsWith('refs/')) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        'Cannot snapshot malformed Git references'
+        'Cannot snapshot malformed Git references',
+        { diagnostic: 'repo-or-config' }
       )
     }
     const perWorktree = [
@@ -848,7 +857,10 @@ export async function initializePrivateRepository(
         throw new AssistedCommitError(
           'unsafe-selection',
           `Could not capture Git attribute source ${source}`,
-          { cause: new Error(result.stderr || result.stdout) }
+          {
+            cause: new Error(result.stderr || result.stdout),
+            diagnostic: 'repo-or-config',
+          }
         )
       }
       continue
@@ -924,9 +936,17 @@ export async function readTreeEntry(
     records[0].slice(tab + 1) !== path ||
     type !== 'blob'
   ) {
+    const isSubmodule =
+      records.length === 1 &&
+      tab !== -1 &&
+      records[0].slice(tab + 1) === path &&
+      type === 'commit'
     throw new AssistedCommitError(
       'unsafe-selection',
-      `Selected trees or submodules are not supported: ${JSON.stringify(path)}`
+      `Selected trees or submodules are not supported: ${JSON.stringify(path)}`,
+      {
+        diagnostic: isSubmodule ? 'submodule-or-conflict' : 'selection-or-file',
+      }
     )
   }
   return { path, mode, sha }
@@ -1174,7 +1194,8 @@ export async function ensureNoRepositoryOperation(
   ) {
     throw new AssistedCommitError(
       'unsafe-selection',
-      'Assisted commits do not support replacement refs or grafted history'
+      'Assisted commits do not support replacement refs or grafted history',
+      { diagnostic: 'repo-or-config' }
     )
   }
   for (const name of [
@@ -1189,7 +1210,8 @@ export async function ensureNoRepositoryOperation(
     if ((await optionalStat(await gitPath(repository, name))) !== null) {
       throw new AssistedCommitError(
         'unsafe-selection',
-        `Cannot create assisted commits during a Git operation (${name})`
+        `Cannot create assisted commits during a Git operation (${name})`,
+        { diagnostic: 'submodule-or-conflict' }
       )
     }
   }
@@ -1201,7 +1223,8 @@ export async function ensureNoRepositoryOperation(
   if (conflicts.stdout.length > 0) {
     throw new AssistedCommitError(
       'unsafe-selection',
-      'The real index contains unresolved conflicts'
+      'The real index contains unresolved conflicts',
+      { diagnostic: 'submodule-or-conflict' }
     )
   }
 }

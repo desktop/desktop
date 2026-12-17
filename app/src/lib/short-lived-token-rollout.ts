@@ -1,5 +1,6 @@
 import { getVersion } from '../ui/lib/app-proxy'
-import { isGHES } from './endpoint-capabilities'
+import { probeEndpointVersion } from './api'
+import { isGHES, supportsShortLivedTokens } from './endpoint-capabilities'
 import { enableShortLivedTokens } from './feature-flag'
 import { getRendererGUID } from './get-renderer-guid'
 import { getUserAgent } from './http'
@@ -17,7 +18,10 @@ export async function shouldRequestShortLivedTokens(
   endpoint: string
 ): Promise<boolean> {
   if (isGHES(endpoint)) {
-    return false
+    await probeEndpointVersion(endpoint, requestTimeout)
+    if (!supportsShortLivedTokens(endpoint)) {
+      return false
+    }
   }
 
   if (enableShortLivedTokens()) {

@@ -335,7 +335,7 @@ describe('SignInStore', () => {
 
     it('opens OAuth with the required login and signup disabled', async t => {
       const openedURLs: string[] = []
-      t.mock.method(shell, 'openExternal', async (url: string) => {
+      t.mock.method(shell, 'openInBrowser', async (url: string) => {
         openedURLs.push(url)
       })
       signInStore.beginSignInForAccount(getDotComAPIEndpoint(), 'mona+work')
@@ -380,6 +380,32 @@ describe('SignInStore', () => {
         code: 'unused-code',
       })
       assert.strictEqual(signInStore.getState(), state)
+      signInStore.reset()
+    })
+
+    it('surfaces OAuth error callbacks and stops loading', async () => {
+      signInStore.beginEnterpriseSignIn()
+      await signInStore.setEndpoint('https://github.example.com')
+      await signInStore.authenticateWithBrowser()
+      const state = signInStore.getState()
+      assert.ok(state?.kind === SignInStep.Authentication)
+      assert.ok(state.oauthState)
+
+      await signInStore.resolveOAuthRequest({
+        name: 'oauth',
+        state: state.oauthState.state,
+        error: 'application_suspended',
+        errorDescription: 'Your application has been suspended.',
+      })
+      await new Promise<void>(resolve => setImmediate(resolve))
+
+      const updatedState = signInStore.getState()
+      assert.ok(updatedState?.kind === SignInStep.Authentication)
+      assert.strictEqual(updatedState.loading, false)
+      assert.strictEqual(
+        updatedState.error?.message,
+        'Your application has been suspended.'
+      )
       signInStore.reset()
     })
 

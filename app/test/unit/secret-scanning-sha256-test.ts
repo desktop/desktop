@@ -17,7 +17,7 @@ describe('secret scanning push protection', () => {
         'remote: locations:',
         `remote:   - commit: ${sha}`,
         'remote:     path: example.txt:12',
-        'remote: https://github.com/owner/repo/unblock/1 Visit',
+        'remote: https://github.com/owner/repo/unblock/1',
       ].join('\n')
       const result: IGitResult = {
         exitCode: 1,

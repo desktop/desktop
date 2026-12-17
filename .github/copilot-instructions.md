@@ -12,9 +12,9 @@ PR-preparation skill.
 - **Language**: TypeScript (strict mode enabled)
 - **UI Framework**: React 16.x
 - **Runtime**: Electron > 38.x (see `app/.npmrc` for specific version)
-- **Build Tool**: Webpack with parallel builds
+- **Build Tool**: Electron Forge with parallel esbuild bundles
 - **Package Manager**: npm (bundled with the Node.js version in `.nvmrc`)
-- **Node Version**: >= 22.12.0 (see `.nvmrc` for the recommended version)
+- **Node Version**: ^22.22.2 || ^24.15.0 || >=26.0.0 (see `.nvmrc` for the recommended version)
 - **Testing**: Node.js built-in test runner (run using `npm test`, optionally providing one or more test files e.g `npm test -- app/test/unit/repository-list-test.ts`)
 
 ## Code Style & Conventions
@@ -186,6 +186,7 @@ npm run prettier -- --write
 - **Use the Dispatcher**: Route state-changing interactions through the `Dispatcher` to the `AppStore`
 - **Avoid direct AppStore manipulation**: Methods in AppStore should be called via Dispatcher
 - **Leverage TypeScript**: Use type system for compile-time verification of exhaustiveness and correctness
+- **Feature flags**: When adding a feature flag, never describe the specific flag in `docs/technical/feature-flagging.md`
 
 ## Contributing
 

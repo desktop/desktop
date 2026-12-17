@@ -30,8 +30,11 @@ before invoking the adapter. The adapter independently rejects escaping fixture
 paths and Git metadata paths before writing files. Typed callers must supply
 validated plain request data. Model preflight and active planning accept an
 abort signal; preflight also retains its independent 60-second deadline.
-The initial feature is `assisted-commit`; inputs are either selected-only analysis
-or a disposable repository fixture. File contents are UTF-8 strings, including
+Supported features are `assisted-commit` and `commit-message`. For
+`assisted-commit`, inputs are either selected-only analysis or a disposable
+repository fixture; for `commit-message`, inputs are repository fixtures only
+and successful results also expose the generated `diff` alongside the commit
+message response. File contents are UTF-8 strings, including
 NUL-containing binary fixtures. Changed-file values of `null` delete files.
 Deletions are applied before writes, independently of JSON property order, so
 replacing a tracked file with child paths does not require a special ordering.
@@ -113,20 +116,24 @@ overrides still apply, including the snapshot's private index and configuration.
 Live invocations require a non-empty `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, or
 `GITHUB_TOKEN`, in that order (empty or whitespace-only values fall through to
 the next variable). The adapter never reads Desktop secure storage or discovers
-a logged-in CLI account. The selected model is sent unchanged, with the
-production built-in reasoning default left unset.
+a logged-in CLI account. The selected model is sent unchanged. For `assisted-commit`, the production
+built-in reasoning default is left unset; for live `commit-message`
+evaluations, the adapter resolves live model metadata and passes the lowest
+supported reasoning effort (or the production fallback when metadata is
+unavailable).
 
-Live evaluation sessions use `github/desktop-evals:assisted-commit` feature
-attribution; application sessions retain `github/desktop:assisted-commit`. By
-default both use the `copilot-desktop` integration ID, so `copilot-desktop`
-usage metrics must filter by feature attribution to separate evaluations from
-user activity. Evaluation callers authenticating with a token bound to another
-integration (such as GitHub Actions `github.token` with
-`copilot-requests: write`) can opt in by setting
-`DESKTOP_EVAL_COPILOT_INTEGRATION_ID` (for example `agentic-workflows`); blank
-or unset values default to `copilot-desktop`, and ambient
-`GITHUB_COPILOT_INTEGRATION_ID` values are ignored. When overridden, evaluation
-usage is attributed to that integration instead of `copilot-desktop`.
+Live evaluation sessions use `github/desktop-evals/assisted-commit` or
+`github/desktop-evals/commit-message` feature attribution; application sessions
+retain `github/desktop/assisted-commit`. By
+default live evaluations use the `copilot-desktop-dev` integration ID to keep
+evaluation traffic separate from production `copilot-desktop` metrics.
+Evaluation callers authenticating with a token bound to another integration
+(such as GitHub Actions `github.token` with `copilot-requests: write`) can opt
+in by setting `DESKTOP_EVAL_COPILOT_INTEGRATION_ID` (for example
+`agentic-workflows`); blank or unset values default to `copilot-desktop-dev`,
+and ambient `GITHUB_COPILOT_INTEGRATION_ID` values are ignored. When
+overridden, evaluation usage is attributed to that integration instead of
+`copilot-desktop-dev`.
 
 The runtime uses a fresh Copilot home and in-memory session storage.
 `instructions.global` and `instructions.repository` supply the intended

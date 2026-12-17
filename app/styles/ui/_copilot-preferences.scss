@@ -156,6 +156,13 @@
     overflow-y: auto;
   }
 
+  .copilot-tab-footer {
+    flex: 0 0 auto;
+    padding: var(--spacing) var(--spacing-double);
+    border-top: var(--base-border);
+    background-color: var(--box-background-color);
+  }
+
   .copilot-usage-empty {
     margin: 0;
     color: var(--text-secondary-color);

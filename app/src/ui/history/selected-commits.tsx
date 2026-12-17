@@ -66,12 +66,6 @@ interface ISelectedCommitsProps {
   /** Whether we should display side by side diffs. */
   readonly showSideBySideDiff: boolean
 
-  /**
-   * Called when the user requests the default open or reveal action for a
-   * binary file.
-   */
-  readonly onOpenBinaryFile: (fullPath: string) => void
-
   /** Called when the user requests to open a submodule. */
   readonly onOpenSubmodule: (fullPath: string) => void
 
@@ -167,7 +161,6 @@ export class SelectedCommits extends React.Component<
           hideWhitespaceInDiff={this.props.hideWhitespaceInDiff}
           showDiffCheckMarks={false}
           showSideBySideDiff={this.props.showSideBySideDiff}
-          onOpenBinaryFile={this.props.onOpenBinaryFile}
           onChangeImageDiffType={this.props.onChangeImageDiffType}
           onHideWhitespaceInDiffChanged={this.onHideWhitespaceInDiffChanged}
           onOpenSubmodule={this.props.onOpenSubmodule}

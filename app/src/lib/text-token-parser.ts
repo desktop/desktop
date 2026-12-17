@@ -92,25 +92,10 @@ export class Tokenizer {
   private getLastProcessedChar = () => this._currentString?.at(-1)
 
   private scanForEndOfWord(text: string, index: number): number {
-    const indexOfNextNewline = text.indexOf('\n', index + 1)
-    const indexOfNextSpace = text.indexOf(' ', index + 1)
-
-    if (indexOfNextNewline > -1 && indexOfNextSpace > -1) {
-      // if we find whitespace and a newline, take whichever is closest
-      return Math.min(indexOfNextNewline, indexOfNextSpace)
-    }
-
-    // favouring newlines over whitespace here because people often like to
-    // use mentions or issues at the end of a sentence.
-    if (indexOfNextNewline > -1) {
-      return indexOfNextNewline
-    }
-    if (indexOfNextSpace > -1) {
-      return indexOfNextSpace
-    }
-
-    // as a fallback use the entire remaining string
-    return text.length
+    const whitespace = /\s/g
+    whitespace.lastIndex = index + 1
+    const match = whitespace.exec(text)
+    return match ? match.index : text.length
   }
 
   private scanForEmoji(text: string, index: number): LookupResult | null {

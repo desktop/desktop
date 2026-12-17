@@ -46,7 +46,11 @@ export interface IAssistedCommitRequestHost {
   >
 }
 
-async function disposeAssistedCommitClient(
+/**
+ * Dispose a planning client/session with a bounded graceful teardown before
+ * falling back to `forceStop()` and waiting for the graceful path to settle.
+ */
+export async function disposeCopilotPlanningClient(
   client: ICopilotPlanningClient,
   session: ICopilotMessageSession | null,
   interrupted: boolean
@@ -194,7 +198,7 @@ export async function runAssistedCommitPlanningRequest(
             repositoryPath,
             buildAssistedCommitSystemPrompt(tags, mode)
           ),
-          clientName: 'github/desktop:assisted-commit',
+          clientName: 'github/desktop/assisted-commit',
           ...model,
           createSessionFsProvider: () => {
             const fs = createCopilotInMemorySessionFsProvider()
@@ -237,7 +241,7 @@ export async function runAssistedCommitPlanningRequest(
     const cleanupErrors: unknown[] = []
     try {
       if (client !== null) {
-        await disposeAssistedCommitClient(client, session, signal.aborted)
+        await disposeCopilotPlanningClient(client, session, signal.aborted)
       }
     } catch (error) {
       cleanupErrors.push(error)
