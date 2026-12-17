@@ -12,6 +12,7 @@ import {
   getCommitRangeChangedFiles,
   getCommitRangeDiff,
   getCommitsInRange,
+  getEmptyTreeSHA,
   getIndexChanges,
   getRepositoryObjectFormat,
   getStatus,
@@ -30,6 +31,23 @@ async function setupSHA256Repository(t: TestContext): Promise<Repository> {
 }
 
 describe('SHA-256 Git repositories', () => {
+  it('returns Git’s empty-tree object ID for both hash formats', async t => {
+    for (const objectFormat of ['sha1', 'sha256'] as const) {
+      const path = await createTempDirectory(t)
+      await initGitRepository(path, objectFormat)
+      const repository = new Repository(path, -1, null, false)
+      const emptyTreeSHA = await getEmptyTreeSHA(repository)
+      const gitObjectSHA = await exec(
+        ['hash-object', '-t', 'tree', '--stdin'],
+        path,
+        { stdin: '' }
+      )
+
+      assert.strictEqual(emptyTreeSHA, gitObjectSHA.stdout.trim())
+      assert.strictEqual(emptyTreeSHA.length, objectFormat === 'sha1' ? 40 : 64)
+    }
+  })
+
   it('clones and pushes SHA-256 repositories created outside Desktop', async t => {
     const externalPath = await createTempDirectory(t)
     const remotePath = await createTempDirectory(t)
