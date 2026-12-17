@@ -283,6 +283,9 @@ export class App extends React.Component<IAppProps, IAppState> {
   private repositoryViewRef = React.createRef<RepositoryView>()
   private branchDropdown = React.createRef<BranchDropdown>()
 
+  /** Whether a dialog asked for Branches, opened once it has closed. */
+  private showBranchesAfterPopup = false
+
   /**
    * Gets a value indicating whether or not we're currently showing a
    * modal dialog such as the preferences, or an error dialog.
@@ -981,6 +984,33 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   private onShowFoldout = (foldout: Foldout) => this.showFoldout(foldout)
+
+  private onShowFoldoutAfterPopup = (foldout: Foldout) =>
+    this.showFoldoutAfterPopup(foldout)
+
+  // The exited dialog is only removed after this callback.
+  private onPopupExited = () =>
+    window.setTimeout(() => this.showBranchesAfterPopupExited(), 0)
+
+  /** Opens Branches a closed dialog asked for, through the Checks guard. */
+  private showBranchesAfterPopupExited() {
+    if (this.showBranchesAfterPopup && !this.isShowingModal) {
+      this.showBranchesAfterPopup = false
+      this.showFoldout({ type: FoldoutType.Branch })
+    }
+  }
+
+  /**
+   * Defers Branches from a dialog until it has closed, so a Checks discard
+   * prompt isn't hidden behind it, even while the dialog animates out.
+   */
+  private showFoldoutAfterPopup(foldout: Foldout) {
+    if (foldout.type === FoldoutType.Branch) {
+      this.showBranchesAfterPopup = true
+      return
+    }
+    return this.showFoldout(foldout)
+  }
 
   /** Shows a foldout, letting Checks keep unsaved changes before Branches. */
   private showFoldout(foldout: Foldout) {
@@ -2480,6 +2510,7 @@ export class App extends React.Component<IAppProps, IAppState> {
             dialogButtonText={popup.dialogButtonText}
             dialogTitle={popup.dialogTitle}
             dispatcher={this.props.dispatcher}
+            onShowFoldout={this.onShowFoldoutAfterPopup}
             prepopulateCommitSummary={popup.prepopulateCommitSummary}
             repository={popup.repository}
             showBranchProtected={
@@ -3346,7 +3377,11 @@ export class App extends React.Component<IAppProps, IAppState> {
     return (
       <TransitionGroup>
         {popupContent && (
-          <CSSTransition classNames="modal" timeout={dialogTransitionTimeout}>
+          <CSSTransition
+            classNames="modal"
+            timeout={dialogTransitionTimeout}
+            onExited={this.onPopupExited}
+          >
             {popupContent}
           </CSSTransition>
         )}

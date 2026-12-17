@@ -33,7 +33,8 @@ import { deferred } from '../../helpers/copilot-assisted-commit'
 import { ICombinedRefCheck } from '../../../src/lib/ci-checks/ci-checks'
 import { dragAndDropManager } from '../../../src/lib/drag-and-drop-manager'
 import { DragType } from '../../../src/models/drag-drop'
-import { Foldout } from '../../../src/lib/app-state'
+import { Foldout, FoldoutType } from '../../../src/lib/app-state'
+import { PopupType } from '../../../src/models/popup'
 
 function createTestBranch(name = 'main'): Branch {
   return new Branch(
@@ -1587,6 +1588,51 @@ describe('Current branch pull request button', () => {
       dragAndDropManager.dragEnded(undefined)
       dragAndDropManager.setDragData(null)
     }
+  })
+
+  it('asks about unsaved Checks once the dialog that asked for Branches closes', async () => {
+    const { view, review } = await openDraftInChecks()
+    const showFoldout = mock.fn(async () => {})
+    // The commit message dialog's "switch branches" link.
+    const app = Object.assign(Object.create(App.prototype), {
+      props: { dispatcher: createMockDispatcher({ showFoldout }) },
+      state: { currentPopup: { type: PopupType.CommitMessage } },
+      branchDropdown: view.branchRef,
+      showBranchesAfterPopup: false,
+    })
+    const switchBranchesFromDialog = () =>
+      App.prototype['showFoldoutAfterPopup'].call(app, {
+        type: FoldoutType.Branch,
+      })
+    // A dialog closes, then leaves the DOM once its exit transition ends.
+    const closeDialog = () => {
+      app.state = { currentPopup: null }
+    }
+    const dialogExited = () =>
+      act(() => {
+        App.prototype['showBranchesAfterPopupExited'].call(app)
+      })
+
+    fireEvent.click(review)
+    switchBranchesFromDialog()
+    // A dialog that is still showing keeps the request queued.
+    dialogExited()
+    closeDialog()
+    assert.strictEqual(view.queryAllByRole('alertdialog').length, 0)
+
+    dialogExited()
+    assert.strictEqual(showFoldout.mock.callCount(), 0)
+    const prompt = within(view.getByRole('alertdialog', discardPrompt))
+    fireEvent.click(prompt.getByRole('button', { name: 'Keep editing' }))
+
+    // Activating the link while the dialog animates out still waits for it.
+    fireEvent.click(review)
+    switchBranchesFromDialog()
+    assert.strictEqual(showFoldout.mock.callCount(), 0)
+    dialogExited()
+    assert.strictEqual(showFoldout.mock.callCount(), 1)
+    dialogExited()
+    assert.strictEqual(showFoldout.mock.callCount(), 1)
   })
 
   it('keeps Branches in front of clean Checks after a dialog closes', async () => {
