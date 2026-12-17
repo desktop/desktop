@@ -364,7 +364,12 @@ describe('Current branch pull request button', () => {
     const view = toolbar(pr)
     const button = view.getByRole('button', { name })
     fireEvent.click(button)
-    const dialog = within(view.getByRole('dialog', { name: '#42 Update docs' }))
+    const panel = view.getByRole('dialog', { name: '#42 Update docs' })
+    const dropdown = button.closest('.toolbar-dropdown.foldout-style')
+    assert.ok(dropdown)
+    assert.ok(dropdown.querySelector('.foldout')?.contains(panel))
+    assert.strictEqual(dropdown.querySelector('.popover-tip'), null)
+    const dialog = within(panel)
     assert.ok(dialog.getByText('main'))
     assert.ok(dialog.getByText('feature'))
     assert.strictEqual(
@@ -385,6 +390,26 @@ describe('Current branch pull request button', () => {
     assert.ok(dialog.getByText('Checks will appear here when available'))
     fireEvent.click(button)
     assert.strictEqual(view.queryByText('Checks Summary'), null)
+  })
+
+  it('positions the Checks foldout flush below the PR button after resize', () => {
+    const view = toolbar(pr)
+    const button = view.getByRole('button', { name })
+    const dropdown = button.closest('.toolbar-dropdown')
+    assert.ok(dropdown)
+    const rect = mock.method(
+      dropdown,
+      'getBoundingClientRect',
+      () => new DOMRect(200, 30, 260, 50)
+    )
+    fireEvent.click(button)
+    const foldout = dropdown.querySelector('#foldout-container')
+    assert.ok(foldout instanceof HTMLElement)
+    assert.strictEqual(foldout.style.top, '80px')
+
+    rect.mock.mockImplementation(() => new DOMRect(160, 20, 200, 50))
+    fireEvent(window, new Event('resize'))
+    assert.strictEqual(foldout.style.top, '70px')
   })
 
   it('reads enrollment only after opening Checks and keeps the explanation usable', async () => {
@@ -1489,8 +1514,12 @@ describe('Current branch pull request button', () => {
     assert.ok(view.getByRole('dialog', checks))
     fireEvent.click(view.getByRole('button', keep))
 
-    // An outside click asks; Discard closes and does not write.
-    fireEvent.click(document.body)
+    // The toolbar overlay asks; Discard closes and does not write.
+    const overlay = trigger
+      .closest('.toolbar-dropdown')
+      ?.querySelector('.overlay')
+    assert.ok(overlay)
+    fireEvent.click(overlay)
     const discard = within(view.getByRole('alertdialog', discardPrompt))
     fireEvent.click(discard.getByRole('button', { name: 'Discard' }))
     assert.ok(view.queryByRole('dialog', checks) === null)
@@ -2322,11 +2351,11 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(dialog.queryByText('#42 Update docs'), null)
     assert.strictEqual(requests.length, 0)
     assert.strictEqual(capabilityRequests.length, 0)
-    await waitFor(() =>
-      assert.notStrictEqual(
-        view.getByRole('dialog').style.getPropertyValue('left'),
-        ''
-      )
+    assert.ok(
+      button
+        .closest('.toolbar-dropdown')
+        ?.querySelector('.foldout')
+        ?.contains(view.getByRole('dialog'))
     )
     assert.ok(dialog.getByText('CI'))
   })
@@ -2380,6 +2409,7 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(view.queryByRole('button', { name }), null)
     const badge = view.getByRole('button', { name: badgeName })
     fireEvent.click(badge)
+    assert.ok(view.getByRole('dialog').querySelector('.popover-tip'))
     const dialog = within(view.getByRole('dialog'))
     assert.strictEqual(dialog.queryByText('#42 Update docs'), null)
     assert.strictEqual(requests.length, 0)
