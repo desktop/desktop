@@ -135,6 +135,7 @@ interface IFilterChangesListProps {
   readonly focusCommitMessage: boolean
   readonly isShowingModal: boolean
   readonly isShowingFoldout: boolean
+  readonly onShowFoldout: (foldout: Foldout) => void
   readonly onDiscardChangesFromFiles: (
     files: ReadonlyArray<WorkingDirectoryFileChange>,
     isDiscardingAllChanges: boolean
@@ -1044,7 +1045,7 @@ export class FilterChangesList extends React.Component<
         onRefreshAuthor={this.onRefreshAuthor}
         onUpdateCommitEmail={this.onUpdateCommitEmail}
         onShowPopup={this.onShowPopup}
-        onShowFoldout={this.onShowFoldout}
+        onShowFoldout={this.props.onShowFoldout}
         onCommitSpellcheckEnabledChanged={this.onCommitSpellcheckEnabledChanged}
         onStopAmending={this.onStopAmending}
         onShowCreateForkDialog={this.onShowCreateForkDialog}
@@ -1203,7 +1204,6 @@ export class FilterChangesList extends React.Component<
   }
 
   private onShowPopup = (p: Popup) => this.props.dispatcher.showPopup(p)
-  private onShowFoldout = (f: Foldout) => this.props.dispatcher.showFoldout(f)
 
   private onCommitSpellcheckEnabledChanged = (enabled: boolean) =>
     this.props.dispatcher.setCommitSpellcheckEnabled(enabled)

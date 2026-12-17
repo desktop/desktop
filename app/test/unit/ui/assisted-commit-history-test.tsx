@@ -95,6 +95,7 @@ async function renderHistory(t: TestContext) {
       shouldShowGenerateCommitMessageCallOut={false}
       isShowingModal={false}
       isShowingFoldout={false}
+      onShowFoldout={() => {}}
       isExternalEditorAvailable={false}
       resolvedExternalEditor={null}
       onOpenInExternalEditor={() => {}}
