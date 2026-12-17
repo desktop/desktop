@@ -8,6 +8,7 @@ import {
   isRebaseConflictState,
   ChangesSelectionKind,
   CommitOptions,
+  Foldout,
 } from '../../lib/app-state'
 import { Repository } from '../../models/repository'
 import { Dispatcher } from '../dispatcher'
@@ -79,6 +80,7 @@ interface IChangesSidebarProps {
   readonly accounts: ReadonlyArray<Account>
   readonly isShowingModal: boolean
   readonly isShowingFoldout: boolean
+  readonly onShowFoldout: (foldout: Foldout) => void
   /** The name of the currently selected external editor */
   readonly externalEditorLabel?: string
 
@@ -524,6 +526,7 @@ export class ChangesSidebar extends React.Component<IChangesSidebarProps, {}> {
           focusCommitMessage={this.props.focusCommitMessage}
           isShowingModal={this.props.isShowingModal}
           isShowingFoldout={this.props.isShowingFoldout}
+          onShowFoldout={this.props.onShowFoldout}
           autocompletionProviders={this.autocompletionProviders!}
           availableWidth={this.props.availableWidth}
           onIgnoreFile={this.onIgnoreFile}
