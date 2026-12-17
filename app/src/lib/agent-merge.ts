@@ -49,6 +49,18 @@ export function parseAgentMergeEnrollment(
   }
 }
 
+/**
+ * Whether saved actions can be replaced without losing any, since a REST
+ * update replaces the complete list.
+ */
+export function canReplaceAgentMergeActions(saved: unknown): boolean {
+  return (
+    Array.isArray(saved) &&
+    saved.every(a => typeof a === 'string' && a !== '') &&
+    new Set(saved).size === saved.length
+  )
+}
+
 /** The enrollment request that failed. */
 export type AgentMergeOperation = 'read' | 'update' | 'disable'
 
