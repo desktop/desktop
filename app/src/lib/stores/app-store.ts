@@ -46,6 +46,7 @@ import {
   parseModelKey,
 } from '../copilot/byok'
 import { getConflictResolutionModelDisplay } from '../copilot/conflict-resolution-model'
+import { selectFilesForCommitMessageDiff } from '../copilot-commit-message'
 import type {
   CopilotModelRequest,
   CopilotProviderConfig,
@@ -7839,7 +7840,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
           undefined
         const diff = await getFilesDiffText(
           repository,
-          filesSelected,
+          commitToAmend
+            ? filesSelected
+            : selectFilesForCommitMessageDiff(filesSelected),
           commitToAmend ? `${commitToAmend}^` : undefined
         )
         if (!diff) {
