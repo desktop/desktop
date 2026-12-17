@@ -45,6 +45,10 @@ import { enablePullRequestActions } from '../../lib/feature-flag'
 import { CICheckReRunButton } from './ci-check-re-run-button'
 import groupBy from 'lodash/groupBy'
 import { toSentence } from '../../lib/to_sentence'
+import {
+  getAgentMergeActionLabel,
+  parseAgentMergeEnrollment,
+} from '../../lib/agent-merge'
 
 const BlankSlateImage = encodePathAsUrl(
   __dirname,
@@ -175,7 +179,36 @@ class AgentMergeEnrollmentStatus extends React.PureComponent<
         : enrollment === null
         ? 'Agent merge is not enabled or not available'
         : 'Agent merge is enabled for this pull request'
-    return <span role="status">{status}</span>
+    return (
+      <div>
+        <span role="status">{status}</span>
+        {enrollment !== 'loading' &&
+          enrollment !== 'error' &&
+          enrollment !== null &&
+          this.renderSavedActions(enrollment)}
+      </div>
+    )
+  }
+
+  private renderSavedActions(enrollment: IAPIAgentMergeEnrollment) {
+    const { actions, unknownActions } = parseAgentMergeEnrollment(enrollment)
+    const known =
+      actions.length > 0
+        ? `Saved actions: ${toSentence(actions.map(getAgentMergeActionLabel))}.`
+        : unknownActions.length > 0
+        ? "GitHub Desktop can't show the saved actions."
+        : 'Saved actions: None.'
+    const unknown =
+      actions.length > 0 && unknownActions.length > 0
+        ? " Other saved actions aren't shown in GitHub Desktop."
+        : ''
+
+    return (
+      <p className="agent-merge-saved-actions">
+        {known}
+        {unknown}
+      </p>
+    )
   }
 }
 
