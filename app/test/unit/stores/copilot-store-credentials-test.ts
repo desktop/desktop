@@ -253,7 +253,9 @@ describe('CopilotStore session credential wiring', () => {
       accessToken: account.token,
       expiresAt: now + 2 * 60 * 60 * 1000,
     })
-    await store.createPlanningClient(account)
+    const client = await store.createPlanningClient(account)
+    // The host creates the SDK client once a call reaches it.
+    assert.deepStrictEqual(await client.stop(), [])
     const env = clientOptions[0].env
     assert.ok(env)
     assert.equal(env.GIT_AUTHOR_NAME, identity.name)

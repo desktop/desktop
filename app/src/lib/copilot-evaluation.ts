@@ -152,6 +152,61 @@ function createLiveClient(repositoryPath: string, home: string): CopilotClient {
   })
 }
 
+/**
+ * Adapt a live SDK client for evaluation planning.
+ *
+ * In the app the SDK host gives each session an in-memory filesystem; the
+ * evaluation harness runs the SDK directly, so it does the same here and
+ * disposes them when the client stops.
+ */
+function getLivePlanningClient(
+  sdk: CopilotClient,
+  clientName: string
+): ICopilotPlanningClient {
+  const fileSystems: ICopilotInMemorySessionFsProvider[] = []
+  let stopped = false
+  const disposeFileSystems = () => {
+    stopped = true
+    fileSystems.splice(0).forEach(fs => fs.dispose())
+  }
+  return getCopilotPlanningClient(
+    {
+      createSession: config => sdk.createSession(config),
+      stop: async () => {
+        try {
+          return await sdk.stop()
+        } finally {
+          disposeFileSystems()
+        }
+      },
+      forceStop: async () => {
+        try {
+          await sdk.forceStop()
+        } finally {
+          disposeFileSystems()
+        }
+      },
+    },
+    config =>
+      sdk.createSession({
+        ...config,
+        clientName,
+        enableFileHooks: false,
+        enableConfigDiscovery: false,
+        enableSkills: false,
+        createSessionFsProvider: () => {
+          const fs = createCopilotInMemorySessionFsProvider()
+          if (stopped) {
+            fs.dispose()
+          } else {
+            fileSystems.push(fs)
+          }
+          return fs
+        },
+      })
+  )
+}
+
 /** List models with explicit credentials and an isolated, owned SDK runtime. */
 export async function listCopilotEvaluationModels(
   signal?: AbortSignal
@@ -595,18 +650,10 @@ export async function runCopilotEvaluation(
             const client =
               request.transport.kind === 'fixture'
                 ? fixtureClient(() => fixtureContent(request, input, turn))
-                : (() => {
-                    const sdk = createLiveClient(repositoryPath, home)
-                    return getCopilotPlanningClient(sdk, config =>
-                      sdk.createSession({
-                        ...config,
-                        clientName: 'github/desktop-evals/assisted-commit',
-                        enableFileHooks: false,
-                        enableConfigDiscovery: false,
-                        enableSkills: false,
-                      })
-                    )
-                  })()
+                : getLivePlanningClient(
+                    createLiveClient(repositoryPath, home),
+                    'github/desktop-evals/assisted-commit'
+                  )
             return observeClient(client, mode, request.model, turns)
           },
         }
@@ -723,14 +770,9 @@ export async function runCopilotEvaluation(
                 ? fixtureClient(() =>
                     commitMessageFixtureContent(request, turn)
                   )
-                : getCopilotPlanningClient(liveSdk, config =>
-                    liveSdk.createSession({
-                      ...config,
-                      clientName: 'github/desktop-evals/commit-message',
-                      enableFileHooks: false,
-                      enableConfigDiscovery: false,
-                      enableSkills: false,
-                    })
+                : getLivePlanningClient(
+                    liveSdk,
+                    'github/desktop-evals/commit-message'
                   )
             const client = observeClient(
               rawClient,
@@ -739,8 +781,6 @@ export async function runCopilotEvaluation(
               turns
             )
             let session: ICopilotPlanningSession | undefined
-            const fileSystems: ICopilotInMemorySessionFsProvider[] = []
-            let disposed = false
             const deadline = new AbortController()
             const combinedSignal =
               signal === undefined
@@ -804,15 +844,6 @@ export async function runCopilotEvaluation(
                       mode: 'append',
                       content: systemPrompt,
                     },
-                    createSessionFsProvider: () => {
-                      const fs = createCopilotInMemorySessionFsProvider()
-                      if (disposed) {
-                        fs.dispose()
-                      } else {
-                        fileSystems.push(fs)
-                      }
-                      return fs
-                    },
                   }),
                 {
                   signal: combinedSignal,
@@ -852,16 +883,11 @@ export async function runCopilotEvaluation(
               throw combinedSignal.aborted ? cancellationError() : error
             } finally {
               clearTimeout(timer)
-              try {
-                await disposeCopilotPlanningClient(
-                  client,
-                  session ?? null,
-                  combinedSignal.aborted
-                )
-              } finally {
-                disposed = true
-                fileSystems.forEach(fs => fs.dispose())
-              }
+              await disposeCopilotPlanningClient(
+                client,
+                session ?? null,
+                combinedSignal.aborted
+              )
               if (!commitFailed && combinedSignal.aborted) {
                 throw cancellationError()
               }
