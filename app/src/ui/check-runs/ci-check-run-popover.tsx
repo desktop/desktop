@@ -119,7 +119,8 @@ interface IAgentMergeRowState {
   readonly visibilityDenied: boolean
   readonly expanded: boolean
   readonly selectedActions: ReadonlyArray<string> | null
-  readonly submitting: boolean
+  readonly submitting: false | 'update' | 'disable'
+  readonly unassigned: boolean
   readonly writeError: string | null
   /** Whether the saved actions may be stale until a refresh reads them. */
   readonly enrollmentPending: boolean
@@ -146,6 +147,7 @@ export class AgentMergeRow extends React.PureComponent<
     expanded: false,
     selectedActions: null,
     submitting: false,
+    unassigned: false,
     writeError: null,
     enrollmentPending: false,
   }
@@ -168,6 +170,7 @@ export class AgentMergeRow extends React.PureComponent<
         expanded: false,
         selectedActions: null,
         submitting: false,
+        unassigned: false,
         writeError: null,
       })
       this.refresh()
@@ -231,6 +234,9 @@ export class AgentMergeRow extends React.PureComponent<
                 ? enrollment
                 : 'error',
             selectedActions: null,
+            unassigned:
+              this.state.unassigned &&
+              (enrollment === null || enrollment === 'error'),
             enrollmentPending: false,
           })
         }
@@ -332,7 +338,7 @@ export class AgentMergeRow extends React.PureComponent<
 
     const write = Symbol()
     this.activeWrite = write
-    this.setState({ submitting: true, writeError: null })
+    this.setState({ submitting: 'update', writeError: null, unassigned: false })
     const { dispatcher, localRepository, pullRequest } = this.props
     const result = await dispatcher
       .updateAgentMergeEnrollment(
@@ -363,6 +369,59 @@ export class AgentMergeRow extends React.PureComponent<
     this.refresh()
   }
 
+  private canUnassign() {
+    const { account, pullRequest } = this.props
+    const { capabilities, enrollment, enrollmentPending } = this.state
+    return (
+      account.isCopilotDesktopEnabled === true &&
+      account.endpoint === pullRequest.base.gitHubRepository.endpoint &&
+      this.activeRead !== null &&
+      !enrollmentPending &&
+      enrollment !== null &&
+      typeof enrollment !== 'string' &&
+      typeof capabilities !== 'string' &&
+      capabilities.viewerCanSeeAgentMerge === true &&
+      capabilities.viewerCanDisableAgentMerge === true
+    )
+  }
+
+  private onUnassign = async () => {
+    if (this.activeWrite !== null || !this.canUnassign()) {
+      return
+    }
+
+    const write = Symbol()
+    this.activeWrite = write
+    this.setState({ submitting: 'disable', writeError: null })
+    const { dispatcher, localRepository, pullRequest } = this.props
+    const result = await dispatcher
+      .disableAgentMergeEnrollment(
+        pullRequest.base.gitHubRepository,
+        localRepository,
+        pullRequest.pullRequestNumber
+      )
+      .catch(error => {
+        log.warn('Could not unassign Copilot', error)
+        return getAgentMergeErrorKind(error)
+      })
+    if (this.activeWrite !== write) {
+      return
+    }
+    this.activeWrite = null
+    this.invalidateRead()
+    this.setState({
+      submitting: false,
+      selectedActions: null,
+      enrollment: 'loading',
+      unassigned: result === true,
+      writeError:
+        result === true
+          ? null
+          : getAgentMergeErrorMessage(result || 'unavailable', 'disable'),
+    })
+    this.refresh()
+  }
+
   public render() {
     const { enrollment, capabilities, visibilityDenied, expanded } = this.state
     if (visibilityDenied) {
@@ -381,7 +440,12 @@ export class AgentMergeRow extends React.PureComponent<
     return renderAgentMergeRow(
       <div>
         <div role="status">
-          <div>{status}</div>
+          {this.state.unassigned && (
+            <div>Copilot unassigned from this pull request.</div>
+          )}
+          {(!this.state.unassigned || enrollment !== null) && (
+            <div>{status}</div>
+          )}
           <div>{getAgentMergePermissionSummary(capabilities)}</div>
         </div>
         {saved !== null && this.renderSavedActions(saved)}
@@ -396,7 +460,8 @@ export class AgentMergeRow extends React.PureComponent<
       this.state.submitting,
       this.state.writeError,
       this.getSubmission(),
-      this.onSubmit
+      this.onSubmit,
+      this.canUnassign() ? this.onUnassign : undefined
     )
   }
 
@@ -451,11 +516,13 @@ function renderAgentMergeRow(
   editable: boolean,
   selectedActions: ReadonlyArray<string> | null,
   onActionChange: (action: AgentMergeAction) => () => void,
-  submitting: boolean,
+  operation: IAgentMergeRowState['submitting'],
   writeError: string | null,
   submission: ReadonlyArray<string> | 'pending' | 'empty' | 'unchanged',
-  onSubmit: () => void
+  onSubmit: () => void,
+  onUnassign: (() => void) | undefined
 ) {
+  const submitting = operation !== false
   const available =
     typeof capabilities !== 'string' &&
     capabilities.viewerCanSeeAgentMerge === true
@@ -529,26 +596,31 @@ function renderAgentMergeRow(
               ))}
             </fieldset>
           )}
-          {(submitting || (editable && actions.length > 0)) && (
+          {(operation === 'update' || (editable && actions.length > 0)) && (
             <>
               <Button
                 onClick={onSubmit}
                 disabled={submitting || typeof submission === 'string'}
               >
                 {saved === null
-                  ? submitting
+                  ? operation === 'update'
                     ? 'Enabling agent merge…'
                     : 'Watch and fix'
-                  : submitting
+                  : operation === 'update'
                   ? 'Applying…'
                   : 'Apply'}
               </Button>
               {saved !== null && !submitting && submission === 'unchanged' && (
                 <p>No changes to apply.</p>
               )}
-              {writeError !== null && <p role="alert">{writeError}</p>}
             </>
           )}
+          {(onUnassign !== undefined || operation === 'disable') && (
+            <Button onClick={onUnassign} disabled={submitting}>
+              {operation === 'disable' ? 'Unassigning…' : 'Unassign Copilot'}
+            </Button>
+          )}
+          {writeError !== null && <p role="alert">{writeError}</p>}
         </div>
       )}
     </div>
