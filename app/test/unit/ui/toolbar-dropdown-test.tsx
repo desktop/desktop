@@ -692,6 +692,11 @@ describe('Current branch pull request button', () => {
       fireEvent.click(
         await view.findByRole('checkbox', { name: 'Address review feedback' })
       )
+      fireEvent.click(view.getByRole('button', disclosure))
+      assert.match(
+        view.getByRole('status').textContent ?? '',
+        /Unsaved changes/
+      )
       const nextPR = new PullRequest(
         pr.created,
         pr.title,
@@ -710,6 +715,7 @@ describe('Current branch pull request button', () => {
         />
       )
       await view.findByText(watching)
+      assert.strictEqual(view.queryByText('Unsaved changes'), null)
       fireEvent.click(view.getByRole('button', disclosure))
       assert.ok(
         await view.findByRole('group', { name: 'Actions (local draft)' })
@@ -1315,6 +1321,62 @@ describe('Current branch pull request button', () => {
 
   const apply = { name: 'Apply' }
   const noChanges = 'No changes to apply.'
+
+  it('only shows unsaved changes while collapsed and clears them after a revert or save', async () => {
+    const view = await openEnrolledRow(['fix_ci'])
+    const details = view.getByRole('button', disclosure)
+    const unsaved = 'Unsaved changes'
+    const fix = { name: 'Fix failed Actions workflows' }
+    const review = { name: 'Address review feedback' }
+
+    // Removing the final action is dirty even though it cannot be applied.
+    fireEvent.click(view.getByRole('checkbox', fix))
+    assert.strictEqual(view.queryByText(unsaved), null)
+    fireEvent.click(details)
+    assert.match(view.getByRole('status').textContent ?? '', /Unsaved changes/)
+    fireEvent.click(details)
+    fireEvent.click(view.getByRole('checkbox', fix))
+    fireEvent.click(details)
+    assert.strictEqual(view.queryByText(unsaved), null)
+
+    fireEvent.click(details)
+    fireEvent.click(view.getByRole('checkbox', review))
+    const pending = deferred<IAPIAgentMergeEnrollment>()
+    updateEnrollment = () => pending.promise
+    fireEvent.click(view.getByRole('button', apply))
+    fireEvent.click(details)
+    assert.ok(view.getByText(unsaved))
+
+    const saved = {
+      ...enrollment,
+      allowed_actions: ['fix_ci', 'respond_to_reviewers'],
+    }
+    fetchEnrollment = async () => saved
+    pending.resolve(saved)
+    await view.findByText(/Saved actions: .*Address review feedback/)
+    assert.strictEqual(view.queryByText(unsaved), null)
+  })
+
+  it('keeps unsaved unenrolled changes while refreshing, then clears them when enrollment changes', async () => {
+    const view = await openUnenrolledRow()
+    fireEvent.click(
+      view.getByRole('checkbox', { name: 'Address review feedback' })
+    )
+    fireEvent.click(view.getByRole('button', disclosure))
+    const unsaved = 'Unsaved changes'
+    assert.ok(view.getByText(unsaved))
+
+    const pending = deferred<IAPIAgentMergeEnrollment>()
+    fetchEnrollment = () => pending.promise
+    setFocus(false)
+    setFocus(true)
+    assert.ok(view.getByText(loading))
+    assert.ok(view.getByText(unsaved))
+
+    pending.resolve(enrollment)
+    await view.findByText(watching)
+    assert.strictEqual(view.queryByText(unsaved), null)
+  })
 
   async function openEnrolledRow(
     allowed_actions: ReadonlyArray<string> = [
