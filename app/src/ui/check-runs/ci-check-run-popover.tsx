@@ -117,6 +117,12 @@ interface IAgentMergeRowProps {
   readonly pullRequest: PullRequest
 }
 
+interface IAgentMergeDraftBasis {
+  readonly identity: string
+  readonly savedActions: ReadonlyArray<string> | null
+  readonly offeredActions: ReadonlyArray<string> | null
+}
+
 interface IAgentMergeRowState {
   readonly enrollment: IAPIAgentMergeEnrollment | null | 'loading' | 'error'
   readonly capabilities: IAPIAgentMergeCapabilities | 'loading' | 'unavailable'
@@ -124,7 +130,7 @@ interface IAgentMergeRowState {
   readonly expanded: boolean
   readonly selectedActions: ReadonlyArray<string> | null
   /** The saved and offered actions the local draft was staged against. */
-  readonly draftBasis: string | null
+  readonly draftBasis: IAgentMergeDraftBasis | null
   readonly submitting: false | 'update' | 'disable'
   readonly unassigned: boolean
   readonly writeError: string | null
@@ -186,7 +192,8 @@ export class AgentMergeRow extends React.PureComponent<
       (this.state.visibilityDenied ||
         (!this.isReading() &&
           (!this.canEditActions() ||
-            this.getDraftBasis() !== this.state.draftBasis)))
+            JSON.stringify(this.getDraftBasis()) !==
+              JSON.stringify(this.state.draftBasis))))
     ) {
       // Keep a draft only while fresh reads confirm what it was staged against.
       this.setState({ selectedActions: null })
@@ -285,14 +292,15 @@ export class AgentMergeRow extends React.PureComponent<
     )
   }
 
-  private getDraftBasis() {
+  private getDraftBasis(): IAgentMergeDraftBasis | null {
     const { capabilities, enrollment } = this.state
     return typeof enrollment === 'string' || typeof capabilities === 'string'
       ? null
-      : JSON.stringify([
-          enrollment?.allowed_actions ?? null,
-          capabilities.agentMerge?.availableActions ?? null,
-        ])
+      : {
+          identity: agentMergeIdentity(this.props),
+          savedActions: enrollment?.allowed_actions ?? null,
+          offeredActions: capabilities.agentMerge?.availableActions ?? null,
+        }
   }
 
   private canEditActions() {
@@ -334,17 +342,23 @@ export class AgentMergeRow extends React.PureComponent<
     })
   }
 
-  /**
-   * The complete action list to save: saved actions that remain selected,
-   * including unknown and unavailable ones, then newly selected actions.
-   */
   private getSubmission() {
     const { enrollment, selectedActions } = this.state
     if (typeof enrollment === 'string' || this.state.enrollmentPending) {
       return 'pending'
     }
     const saved = enrollment?.allowed_actions ?? []
-    const selected = selectedActions ?? saved
+    return this.getSelectionChange(saved, selectedActions ?? saved)
+  }
+
+  /**
+   * The complete action list to save: saved actions that remain selected,
+   * including unknown and unavailable ones, then newly selected actions.
+   */
+  private getSelectionChange(
+    saved: ReadonlyArray<string>,
+    selected: ReadonlyArray<string>
+  ) {
     const actions = [
       ...saved.filter(a => selected.includes(a)),
       ...agentMergeActions.filter(
@@ -457,7 +471,14 @@ export class AgentMergeRow extends React.PureComponent<
   }
 
   public render() {
-    const { enrollment, capabilities, visibilityDenied, expanded } = this.state
+    const {
+      enrollment,
+      capabilities,
+      visibilityDenied,
+      expanded,
+      selectedActions,
+      draftBasis,
+    } = this.state
     if (visibilityDenied) {
       return null
     }
@@ -481,6 +502,13 @@ export class AgentMergeRow extends React.PureComponent<
             <div>{status}</div>
           )}
           <div>{getAgentMergePermissionSummary(capabilities)}</div>
+          {!expanded &&
+            selectedActions !== null &&
+            draftBasis?.identity === agentMergeIdentity(this.props) &&
+            this.getSelectionChange(
+              draftBasis.savedActions ?? [],
+              selectedActions
+            ) !== 'unchanged' && <div>Unsaved changes</div>}
         </div>
         {saved !== null && this.renderSavedActions(saved)}
       </div>,
@@ -489,7 +517,7 @@ export class AgentMergeRow extends React.PureComponent<
       saved,
       capabilities,
       this.canEditActions(),
-      this.state.selectedActions,
+      selectedActions,
       this.onActionChange,
       this.state.submitting,
       this.state.writeError,
