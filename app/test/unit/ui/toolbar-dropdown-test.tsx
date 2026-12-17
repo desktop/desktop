@@ -589,9 +589,11 @@ describe('Current branch pull request button', () => {
       setFocus(false)
       setFocus(true)
       assert.ok(view.getByRole('group', checklist).matches(':disabled'))
-      assert.strictEqual(
-        view.queryByRole('checkbox', { name: 'Address review feedback' }),
-        null
+      assert.ok(
+        view.getByRole('checkbox', {
+          name: 'Address review feedback',
+          checked: true,
+        })
       )
       pending.resolve({
         ...capabilities,
@@ -649,6 +651,10 @@ describe('Current branch pull request button', () => {
         checked: true,
       })
     )
+    const applyButton = view.getByRole('button', { name: 'Apply' })
+    assert.strictEqual(applyButton.getAttribute('aria-disabled'), 'true')
+    fireEvent.click(applyButton)
+    assert.strictEqual(updates.length, 0)
     fireEvent.click(
       view.getByRole('checkbox', { name: 'Fix failed Actions workflows' })
     )
@@ -752,7 +758,7 @@ describe('Current branch pull request button', () => {
     )
   })
 
-  it('reinitializes from fresh REST scope arriving after permissions', async () => {
+  it('discards a draft when a refresh returns changed saved actions', async () => {
     fetchEnrollment = async () => enrollment
     fetchCapabilities = async () => ({
       ...capabilities,
@@ -769,13 +775,22 @@ describe('Current branch pull request button', () => {
     )
     await view.findByText(watching)
     fireEvent.click(view.getByRole('button', disclosure))
+    fireEvent.click(
+      await view.findByRole('checkbox', { name: 'Address review feedback' })
+    )
     const pending = deferred<IAPIAgentMergeEnrollment>()
     fetchEnrollment = () => pending.promise
     setFocus(false)
     setFocus(true)
-    await view.findByRole('group', { name: 'Actions (local draft)' })
-    fireEvent.click(
-      view.getByRole('checkbox', { name: 'Address review feedback' })
+    await waitFor(() =>
+      assert.strictEqual(view.queryByText(permissionsLoading) === null, true)
+    )
+    assert.ok(view.getByRole('group', checklist).matches(':disabled'))
+    assert.ok(
+      view.getByRole('checkbox', {
+        name: 'Address review feedback',
+        checked: true,
+      })
     )
     pending.resolve({
       ...enrollment,
@@ -1482,20 +1497,88 @@ describe('Current branch pull request button', () => {
     )
   })
 
-  it('does not apply a draft while saved actions refresh', async () => {
+  for (const order of ['capabilities', 'enrollment'] as const) {
+    it(`keeps a draft across an unchanged refresh with ${order} first, but not while pending`, async () => {
+      const view = await openEnrolledRow()
+      const review = { name: 'Address review feedback' }
+      fireEvent.click(view.getByRole('checkbox', review))
+      const saved = deferred<IAPIAgentMergeEnrollment>()
+      const granted = deferred<IAPIAgentMergeCapabilities>()
+      const allowed_actions = ['fix_ci', 'resolve_merge_conflicts']
+      fetchEnrollment = () => saved.promise
+      fetchCapabilities = () => granted.promise
+      setFocus(false)
+      setFocus(true)
+      const pendingGroup = view.getByRole('group', checklist)
+      assert.ok(pendingGroup.matches(':disabled'))
+      assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
+      assert.strictEqual(view.queryByRole('button', apply), null)
+
+      const first = () =>
+        order === 'capabilities'
+          ? granted.resolve(canEnroll)
+          : saved.resolve({
+              ...enrollment,
+              allowed_actions: [...allowed_actions, 'future_action'],
+            })
+      const second = () =>
+        order === 'capabilities'
+          ? saved.resolve({
+              ...enrollment,
+              allowed_actions: [...allowed_actions, 'future_action'],
+            })
+          : granted.resolve(canEnroll)
+      first()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.ok(view.getByRole('group', checklist).matches(':disabled'))
+      assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
+      assert.strictEqual(view.queryByRole('button', apply), null)
+
+      second()
+      await view.findByRole('group', { name: 'Actions (local draft)' })
+      assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
+      updateEnrollment = async () => enrollment
+      fetchEnrollment = async () => enrollment
+      fetchCapabilities = async () => canEnroll
+      fireEvent.click(view.getByRole('button', apply))
+      assert.deepStrictEqual(updates, [
+        [
+          remote,
+          42,
+          [
+            'fix_ci',
+            'resolve_merge_conflicts',
+            'future_action',
+            'respond_to_reviewers',
+          ],
+        ],
+      ])
+    })
+  }
+
+  it('ignores a stale read when keeping a draft across refocus', async () => {
     const view = await openEnrolledRow()
-    const pending = deferred<IAPIAgentMergeEnrollment>()
-    fetchEnrollment = () => pending.promise
+    const review = { name: 'Address review feedback' }
+    fireEvent.click(view.getByRole('checkbox', review))
+    const stale = deferred<IAPIAgentMergeEnrollment>()
+    fetchEnrollment = () => stale.promise
     setFocus(false)
     setFocus(true)
+    setFocus(false)
+    fetchEnrollment = async () => ({
+      ...enrollment,
+      allowed_actions: ['fix_ci', 'resolve_merge_conflicts', 'future_action'],
+    })
+    setFocus(true)
     await view.findByRole('group', { name: 'Actions (local draft)' })
-    fireEvent.click(
-      view.getByRole('checkbox', { name: 'Address review feedback' })
+    stale.resolve({ ...enrollment, allowed_actions: ['respond_to_reviewers'] })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
+    assert.ok(
+      view.getByText(
+        /Saved actions: Fix failed Actions workflows and Resolve merge conflicts/
+      )
     )
-    const button = view.getByRole('button', apply)
-    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
-    fireEvent.click(button)
-    assert.strictEqual(updates.length, 0)
   })
 
   it('explains an unchanged empty saved list without writing', async () => {
