@@ -227,6 +227,7 @@ describe('Current branch pull request button', () => {
   const loading = 'Checking agent merge status…'
   const watching = 'Agent merge is enabled for this pull request'
   const notFound = 'Agent merge is not enabled or not available'
+  const cannotWatch = 'Copilot cannot watch this pull request'
   const permissionsLoading = 'Checking agent merge permissions…'
   const permissionsUnavailable = 'Agent merge permissions unavailable'
   const permissionsPrefix = 'GitHub-reported permissions (not eligibility):'
@@ -281,6 +282,7 @@ describe('Current branch pull request button', () => {
   const requests: Array<readonly [Account, string, string, number]> = []
   const capabilityRequests: typeof requests = []
   const capabilities: IAPIAgentMergeCapabilities = {
+    state: 'OPEN',
     viewerCanSeeAgentMerge: true,
     viewerCanEnableAgentMerge: false,
     viewerCanDisableAgentMerge: false,
@@ -1210,6 +1212,81 @@ describe('Current branch pull request button', () => {
     await view.findByRole('button', watchAndFix)
     return view
   }
+
+  for (const state of ['CLOSED', 'MERGED'] as const) {
+    it(`shows why Copilot cannot watch a ${state.toLowerCase()} PR in Checks`, async () => {
+      fetchCapabilities = async () => ({ ...canEnroll, state })
+      const view = toolbar(pr, successfulChecks, { account: enabledAccount })
+      fireEvent.click(view.getByRole('button', { name }))
+      const dialog = within(
+        view.getByRole('dialog', { name: '#42 Update docs' })
+      )
+      assert.ok(await dialog.findByText(cannotWatch))
+      fireEvent.click(dialog.getByRole('button', disclosure))
+      assert.strictEqual(dialog.queryByRole('button', watchAndFix), null)
+      assert.strictEqual(dialog.queryByRole('checkbox'), null)
+    })
+  }
+
+  it('discards an edit when a refresh confirms closure but still permits cleanup', async () => {
+    const granted = { ...canEnroll, viewerCanDisableAgentMerge: true }
+    fetchCapabilities = async () => granted
+    fetchEnrollment = async () => enrollment
+    const view = render(
+      <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
+    )
+    await view.findByText(watching)
+    fireEvent.click(view.getByRole('button', disclosure))
+    const action = { name: 'Address review feedback' }
+    fireEvent.click(await view.findByRole('checkbox', action))
+    assert.ok(view.getByRole('button', { name: 'Apply' }))
+
+    fetchCapabilities = async () => ({ ...granted, state: 'CLOSED' })
+    setFocus(false)
+    setFocus(true)
+    await view.findByText(cannotWatch)
+    assert.strictEqual(view.queryByRole('button', { name: 'Apply' }), null)
+    assert.ok(view.getByRole('group', checklist).matches(':disabled'))
+    assert.strictEqual(
+      view.getByRole('checkbox', action).matches(':checked'),
+      false
+    )
+    assert.strictEqual(updates.length, 0)
+    fetchEnrollment = async () => null
+    fireEvent.click(view.getByRole('button', { name: 'Unassign Copilot' }))
+    await view.findByText('Copilot unassigned from this pull request.')
+    assert.ok(view.getByText(cannotWatch))
+    assert.strictEqual(disables.length, 1)
+
+    fetchCapabilities = async () => {
+      throw new Error('Temporary refresh failure')
+    }
+    setFocus(false)
+    setFocus(true)
+    await view.findByText(permissionsUnavailable)
+    assert.ok(view.getByText(cannotWatch))
+    assert.strictEqual(view.queryByRole('button', watchAndFix), null)
+
+    fetchCapabilities = async () => granted
+    setFocus(false)
+    setFocus(true)
+    assert.ok(await view.findByRole('button', watchAndFix))
+    assert.strictEqual(view.queryByText(cannotWatch), null)
+  })
+
+  it('keeps explicit visibility denial ahead of the closed status', async () => {
+    fetchCapabilities = async () => ({
+      ...canEnroll,
+      state: 'CLOSED',
+      viewerCanSeeAgentMerge: false,
+    })
+    const view = toolbar(pr, successfulChecks, { account: enabledAccount })
+    fireEvent.click(view.getByRole('button', { name }))
+    await waitFor(() => {
+      assert.strictEqual(view.queryByRole('button', disclosure) === null, true)
+    })
+    assert.strictEqual(view.queryByText(cannotWatch), null)
+  })
 
   it('guides focus to an action and blocks enrollment with an empty selection', async () => {
     fetchCapabilities = async () => canEnroll
