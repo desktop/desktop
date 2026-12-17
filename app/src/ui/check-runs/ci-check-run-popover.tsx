@@ -158,6 +158,7 @@ export class AgentMergeRow extends React.PureComponent<
 > {
   private activeRead: symbol | null = null
   private activeWrite: symbol | null = null
+  private readonly firstAction = React.createRef<Checkbox>()
 
   public readonly state: IAgentMergeRowState = {
     enrollment: 'loading',
@@ -357,7 +358,20 @@ export class AgentMergeRow extends React.PureComponent<
       })
   }
 
-  private toggle = () => this.setState(s => ({ expanded: !s.expanded }))
+  private toggle = () =>
+    this.setState(
+      s => ({ expanded: !s.expanded }),
+      () => {
+        if (
+          this.state.expanded &&
+          !this.state.submitting &&
+          this.canEditActions() &&
+          this.getSubmission() === 'empty'
+        ) {
+          this.firstAction.current?.focus()
+        }
+      }
+    )
 
   private isReading() {
     const { capabilities, enrollment, enrollmentPending } = this.state
@@ -424,7 +438,10 @@ export class AgentMergeRow extends React.PureComponent<
       return 'pending'
     }
     const saved = enrollment?.allowed_actions ?? []
-    return this.getSelectionChange(saved, selectedActions ?? saved)
+    const selected = selectedActions ?? saved
+    return selected.length === 0
+      ? 'empty'
+      : this.getSelectionChange(saved, selected)
   }
 
   /**
@@ -596,6 +613,7 @@ export class AgentMergeRow extends React.PureComponent<
       capabilities,
       this.canEditActions(),
       selectedActions,
+      this.firstAction,
       this.onActionChange,
       this.state.submitting,
       this.state.writeError,
@@ -655,6 +673,7 @@ function renderAgentMergeRow(
   capabilities: IAgentMergeRowState['capabilities'],
   editable: boolean,
   selectedActions: ReadonlyArray<string> | null,
+  firstAction: React.Ref<Checkbox>,
   onActionChange: (action: AgentMergeAction) => () => void,
   operation: IAgentMergeRowState['submitting'],
   writeError: string | null,
@@ -674,6 +693,11 @@ function renderAgentMergeRow(
       ? saved?.allowed_actions.includes(action) || selected.includes(action)
       : available.includes(action.toUpperCase())
   )
+  const selectionRequired =
+    editable && !submitting && actions.length > 0 && submission === 'empty'
+  const selectionDescription = selectionRequired
+    ? 'agent-merge-selection-required'
+    : undefined
 
   return (
     <div className="ci-check-run-agent-merge">
@@ -726,6 +750,10 @@ function renderAgentMergeRow(
               {actions.map(action => (
                 <Checkbox
                   key={action}
+                  ref={action === actions[0] ? firstAction : undefined}
+                  ariaDescribedBy={
+                    action === actions[0] ? selectionDescription : undefined
+                  }
                   label={getAgentMergeActionLabel(action)}
                   onChange={onActionChange(action)}
                   value={
@@ -739,9 +767,13 @@ function renderAgentMergeRow(
           )}
           {(operation === 'update' || (editable && actions.length > 0)) && (
             <>
+              <p id="agent-merge-selection-required" aria-live="polite">
+                {selectionRequired ? 'Select at least one action.' : null}
+              </p>
               <Button
                 onClick={onSubmit}
                 disabled={submitting || typeof submission === 'string'}
+                ariaDescribedBy={selectionDescription}
               >
                 {saved === null
                   ? operation === 'update'
