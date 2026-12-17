@@ -1,5 +1,6 @@
 import assert from 'node:assert'
 import { after, before, describe, it, mock, TestContext } from 'node:test'
+import { writeFile } from 'fs/promises'
 import { join } from 'node:path'
 import * as React from 'react'
 import { exec } from 'dugite'
@@ -13,6 +14,7 @@ import type { Dispatcher } from '../../../src/ui/dispatcher'
 import { pathExists } from '../../../src/lib/path-exists'
 import type { GitObjectFormat } from '../../../src/lib/git/rev-parse'
 import { getRepositoryObjectFormat } from '../../../src/lib/git'
+import { withLocalGitEnvironment } from '../../../src/lib/git/execution-environment'
 import { createTempDirectory } from '../../helpers/temp'
 import { fireEvent, render, screen, waitFor } from '../../helpers/ui/render'
 
@@ -36,10 +38,7 @@ const carol = new Account(
 )
 
 let creation: typeof import('../../../src/ui/add-repository/create-repository')
-let configuredObjectFormat: GitObjectFormat = 'sha1'
 let initializedObjectFormat: GitObjectFormat | undefined
-let objectFormatDetection: () => Promise<GitObjectFormat> = async () =>
-  configuredObjectFormat
 const originalPreviewFeatures = process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
 
 before(async () => {
@@ -47,7 +46,6 @@ before(async () => {
   mock.module('../../../src/lib/git/init.ts', {
     namedExports: {
       ...GitInitialization,
-      getDefaultObjectFormat: () => objectFormatDetection(),
       initGitRepository: async (
         path: string,
         objectFormat?: GitObjectFormat
@@ -286,11 +284,8 @@ describe('Create Repository account picker', () => {
       name: 'Hash algorithm',
       hidden: true,
     })
-    assert.strictEqual(select.value, 'sha1')
-    assert.strictEqual(
-      select.selectedOptions[0].textContent,
-      'SHA-1 (Git default)'
-    )
+    assert.strictEqual(select.value, 'git-default')
+    assert.strictEqual(select.selectedOptions[0].textContent, 'Use Git default')
     const hashAlgorithmLink = screen.getByRole('link', {
       name: 'Hash algorithms',
       hidden: true,
@@ -327,69 +322,65 @@ describe('Create Repository account picker', () => {
     assert.strictEqual(h.postError.mock.callCount(), 0)
   })
 
-  it('selects SHA-256 when it is Git’s configured default', async t => {
+  it('uses an included SHA-256 Git default when the selector says Use Git default', async t => {
+    const configPath = await createTempDirectory(t)
+    const globalConfig = join(configPath, 'global-config')
+    const includedConfig = join(configPath, 'included-config')
+    await writeFile(globalConfig, `[include]\n\tpath = "${includedConfig}"\n`)
+    await writeFile(includedConfig, '[init]\n\tdefaultObjectFormat = sha256\n')
     t.after(() => {
-      configuredObjectFormat = 'sha1'
-    })
-    configuredObjectFormat = 'sha256'
-    const { view } = await renderCreateRepository(t, [alice])
-    const select = screen.getByRole<HTMLSelectElement>('combobox', {
-      name: 'Hash algorithm',
-      hidden: true,
+      initializedObjectFormat = undefined
     })
 
-    assert.strictEqual(select.value, 'sha256')
-    assert.strictEqual(
-      select.selectedOptions[0].textContent,
-      'SHA-256 (Git default)'
+    const h = await withLocalGitEnvironment(
+      {
+        GIT_CONFIG_GLOBAL: globalConfig,
+        GIT_CONFIG_NOSYSTEM: '1',
+      },
+      async () => {
+        const handle = await renderCreateRepository(t, [])
+        const select = screen.getByRole<HTMLSelectElement>('combobox', {
+          name: 'Hash algorithm',
+          hidden: true,
+        })
+        assert.strictEqual(select.value, 'git-default')
+        await handle.create()
+        return handle
+      }
     )
-    assert.strictEqual(
-      Array.from(select.options).find(option => option.value === 'sha1')
-        ?.textContent,
-      'SHA-1'
-    )
-    assert.strictEqual(
-      view.container.querySelector('#sha256-repository-warning'),
-      null
-    )
-  })
-
-  it('creates with Git’s own default if hash detection fails', async t => {
-    const expectedDefaultObjectFormat =
-      await GitInitialization.getDefaultObjectFormat()
-    objectFormatDetection = async () => {
-      throw new Error('detection failed')
-    }
-    t.after(() => {
-      objectFormatDetection = async () => configuredObjectFormat
-    })
-    const h = await renderCreateRepository(t, [])
-    const select = screen.getByRole<HTMLSelectElement>('combobox', {
-      name: 'Hash algorithm',
-      hidden: true,
-    })
-    assert.strictEqual(select.value, 'git-default')
-    assert.strictEqual(
-      select.selectedOptions[0].textContent,
-      'Git default (not detected)'
-    )
-
-    await h.create()
 
     assert.strictEqual(initializedObjectFormat, undefined)
-    assert.strictEqual(
-      await getRepositoryObjectFormat(h.added.path),
-      expectedDefaultObjectFormat
-    )
-    assert.strictEqual(
-      h.postError.mock.callCount(),
-      0,
-      h.postError.mock.calls
-        .map(call => {
-          const error = call.arguments[0]
-          return error instanceof Error ? error.message : String(error)
+    assert.strictEqual(await getRepositoryObjectFormat(h.added.path), 'sha256')
+  })
+
+  it('creates SHA-1 when explicitly selected over an included SHA-256 Git default', async t => {
+    const configPath = await createTempDirectory(t)
+    const globalConfig = join(configPath, 'global-config')
+    const includedConfig = join(configPath, 'included-config')
+    await writeFile(globalConfig, `[include]\n\tpath = "${includedConfig}"\n`)
+    await writeFile(includedConfig, '[init]\n\tdefaultObjectFormat = sha256\n')
+    t.after(() => {
+      initializedObjectFormat = undefined
+    })
+
+    const h = await withLocalGitEnvironment(
+      {
+        GIT_CONFIG_GLOBAL: globalConfig,
+        GIT_CONFIG_NOSYSTEM: '1',
+      },
+      async () => {
+        const handle = await renderCreateRepository(t, [])
+        const select = screen.getByRole<HTMLSelectElement>('combobox', {
+          name: 'Hash algorithm',
+          hidden: true,
         })
-        .join('; ')
+        fireEvent.change(select, { target: { value: 'sha1' } })
+        await handle.create()
+        return handle
+      }
     )
+
+    assert.strictEqual(initializedObjectFormat, 'sha1')
+    assert.strictEqual(await getRepositoryObjectFormat(h.added.path), 'sha1')
   })
 })

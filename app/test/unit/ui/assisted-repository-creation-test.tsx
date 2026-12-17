@@ -47,7 +47,6 @@ describe('repository creation during assisted runs', () => {
       />
     )
     await waitFor(() => assert.strictEqual(ref.current?.state.fullPath, root))
-    await waitFor(() => assert.ok(ref.current?.state.defaultObjectFormat))
     fireEvent.click(
       screen.getByRole('checkbox', {
         name: 'Initialize this repository with a README',
@@ -140,7 +139,6 @@ describe('repository creation during assisted runs', () => {
     )
     try {
       await waitFor(() => assert.strictEqual(ref.current?.state.fullPath, root))
-      await waitFor(() => assert.ok(ref.current?.state.defaultObjectFormat))
       const button = screen.getByRole('button', {
         name: /Create repository/i,
         hidden: true,
