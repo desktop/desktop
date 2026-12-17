@@ -37,6 +37,7 @@ import {
   PullRequest,
 } from '../../models/pull-request'
 import { LinkButton } from '../lib/link-button'
+import { Button } from '../lib/button'
 import { enablePullRequestActions } from '../../lib/feature-flag'
 import { CICheckReRunButton } from './ci-check-re-run-button'
 import groupBy from 'lodash/groupBy'
@@ -80,6 +81,9 @@ interface ICICheckRunPopoverProps {
   /** Pull request identity to show when opened from the toolbar PR item. */
   readonly pullRequest?: PullRequest
 
+  /** Whether the repository's account has Copilot enabled in Desktop. */
+  readonly isCopilotDesktopEnabled: boolean
+
   readonly anchor: HTMLElement | null
 
   /** Callback for when popover closes */
@@ -90,6 +94,34 @@ interface ICICheckRunPopoverState {
   readonly checkRuns: ReadonlyArray<IRefCheck>
   readonly checkRunSummary: string
   readonly loadingActionWorkflows: boolean
+}
+
+function AgentMergeRow() {
+  const [expanded, toggle] = React.useReducer((value: boolean) => !value, false)
+
+  return (
+    <div className="ci-check-run-agent-merge">
+      <Octicon symbol={octicons.copilot} />
+      <span>Copilot can watch this pull request</span>
+      <Button
+        ariaLabel="About agent merge"
+        tooltip="About agent merge"
+        ariaExpanded={expanded}
+        ariaControls={expanded ? 'agent-merge-description' : undefined}
+        onClick={toggle}
+      >
+        <Octicon
+          symbol={expanded ? octicons.chevronUp : octicons.chevronDown}
+        />
+      </Button>
+      {expanded && (
+        <p id="agent-merge-description">
+          With agent merge, Copilot can help fix failing checks and address
+          review feedback as it comes in.
+        </p>
+      )}
+    </div>
+  )
 }
 
 /** The CI Check Runs Popover. */
@@ -458,7 +490,7 @@ export class CICheckRunPopover extends React.PureComponent<
   }
 
   public render() {
-    const { pullRequest } = this.props
+    const { pullRequest, isCopilotDesktopEnabled } = this.props
 
     return (
       <div className="ci-check-list-popover">
@@ -481,6 +513,11 @@ export class CICheckRunPopover extends React.PureComponent<
           <div className="ci-check-run-list-wrapper">
             {pullRequest !== undefined &&
               this.renderPullRequestHeader(pullRequest)}
+            {pullRequest !== undefined && isCopilotDesktopEnabled && (
+              <AgentMergeRow
+                key={getPullRequestURL(pullRequest) ?? this.props.prNumber}
+              />
+            )}
             {this.renderHeader()}
             {this.renderList()}
           </div>

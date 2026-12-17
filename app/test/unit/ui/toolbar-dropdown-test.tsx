@@ -131,7 +131,7 @@ describe('Current branch pull request button', () => {
   function toolbar(
     currentPullRequest: PullRequest | null,
     checks: ICombinedRefCheck | null = null,
-    initiallyOpen = false
+    { initiallyOpen = false, isCopilotDesktopEnabled = false } = {}
   ) {
     const repository = new Repository('/tmp/test-repo', 1, remote, false)
     const repositoryState = createMinimalRepositoryState({ kind: 'idle' })
@@ -156,6 +156,7 @@ describe('Current branch pull request button', () => {
           isLoadingPullRequests={false}
           shouldNudge={false}
           showCIStatusPopover={open}
+          isCopilotDesktopEnabled={isCopilotDesktopEnabled}
           emoji={new Map()}
           enableFocusTrap={true}
           underlineLinks={false}
@@ -167,6 +168,8 @@ describe('Current branch pull request button', () => {
 
   const name = 'Show checks for pull request #42 Update docs'
   const badgeName = '#42 Checks: Successful'
+  const copilotMessage = 'Copilot can watch this pull request'
+  const disclosure = { name: 'About agent merge' }
 
   const development = __DEV__
   beforeEach(() => {
@@ -193,9 +196,50 @@ describe('Current branch pull request button', () => {
       'https://github.com/owner/repo/pull/42'
     )
     assert.ok(dialog.getByText('Checks Summary'))
+    assert.strictEqual(dialog.queryByText(copilotMessage), null)
+    assert.strictEqual(dialog.queryByRole('button', disclosure), null)
     assert.ok(dialog.getByText('Checks will appear here when available'))
     fireEvent.click(button)
     assert.strictEqual(view.queryByText('Checks Summary'), null)
+  })
+
+  it('expands and collapses the Copilot explanation without changing checks', () => {
+    const view = toolbar(pr, successfulChecks, {
+      isCopilotDesktopEnabled: true,
+    })
+    fireEvent.click(view.getByRole('button', { name }))
+    const dialog = within(view.getByRole('dialog'))
+    assert.ok(dialog.getByText(copilotMessage))
+    const toggle = dialog.getByRole('button', disclosure)
+    const explanation = /Copilot can help fix failing checks/
+    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
+    assert.strictEqual(dialog.queryByText(explanation), null)
+
+    fireEvent.click(toggle)
+    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'true')
+    assert.strictEqual(
+      toggle.getAttribute('aria-controls'),
+      dialog.getByText(explanation).id
+    )
+    assert.ok(dialog.getByText('CI'))
+
+    fireEvent.click(toggle)
+    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
+    assert.strictEqual(dialog.queryByText(explanation), null)
+    assert.ok(dialog.getByText('CI'))
+  })
+
+  it('starts collapsed when reopening a PR with no checks', () => {
+    const view = toolbar(pr, null, { isCopilotDesktopEnabled: true })
+    const button = view.getByRole('button', { name })
+    fireEvent.click(button)
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.ok(view.getByRole('button', { ...disclosure, expanded: true }))
+
+    fireEvent.click(button)
+    fireEvent.click(button)
+    assert.ok(view.getByRole('button', { ...disclosure, expanded: false }))
+    assert.ok(view.getByText('Checks will appear here when available'))
   })
 
   it('distinguishes fork refs and links to the base repository PR', () => {
@@ -228,12 +272,16 @@ describe('Current branch pull request button', () => {
   })
 
   it('anchors externally opened checks to the standalone button', async () => {
-    const view = toolbar(pr, successfulChecks, true)
+    const view = toolbar(pr, successfulChecks, {
+      initiallyOpen: true,
+      isCopilotDesktopEnabled: true,
+    })
     assert.ok(!view.queryByRole('button', { name: badgeName }))
     const button = view.getByRole('button', { name })
     assert.strictEqual(button.getAttribute('aria-expanded'), 'true')
     const dialog = within(view.getByRole('dialog'))
     assert.strictEqual(dialog.queryByText('#42 Update docs'), null)
+    assert.strictEqual(dialog.queryByText(copilotMessage), null)
     await waitFor(() =>
       assert.ok(view.getByRole('dialog').style.getPropertyValue('left'))
     )
@@ -241,7 +289,9 @@ describe('Current branch pull request button', () => {
   })
 
   it('initially focuses the Checks action rather than the GitHub link', async () => {
-    const view = toolbar(pr, successfulChecks)
+    const view = toolbar(pr, successfulChecks, {
+      isCopilotDesktopEnabled: true,
+    })
     const button = view.getByRole('button', { name })
     button.focus()
     fireEvent.click(button)
@@ -279,12 +329,15 @@ describe('Current branch pull request button', () => {
     })
     process.env = { ...env, GITHUB_DESKTOP_PREVIEW_FEATURES: '0' }
     Object.assign(globalThis, { __DEV__: false })
-    const view = toolbar(pr, successfulChecks)
+    const view = toolbar(pr, successfulChecks, {
+      isCopilotDesktopEnabled: true,
+    })
     assert.strictEqual(view.queryByRole('button', { name }), null)
     const badge = view.getByRole('button', { name: badgeName })
     fireEvent.click(badge)
     const dialog = within(view.getByRole('dialog'))
     assert.strictEqual(dialog.queryByText('#42 Update docs'), null)
+    assert.strictEqual(dialog.queryByText(copilotMessage), null)
     assert.strictEqual(
       dialog.queryByRole('link', { name: 'View on GitHub' }),
       null
@@ -367,6 +420,7 @@ describe('ToolbarDropdown focus trap', () => {
         isLoadingPullRequests={false}
         shouldNudge={false}
         showCIStatusPopover={false}
+        isCopilotDesktopEnabled={false}
         emoji={new Map()}
         enableFocusTrap={true}
         underlineLinks={false}
