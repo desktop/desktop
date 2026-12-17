@@ -31,14 +31,14 @@ function createAccountsStore(
   return new AccountsStore(dataStore, new AsyncInMemoryStore())
 }
 
-function createDotComAccount(login = 'octocat'): Account {
+function createDotComAccount(login = 'octocat', id = 1): Account {
   return new Account(
     login,
     getDotComAPIEndpoint(),
     'test-token',
     [],
     'https://avatars.githubusercontent.com/u/1',
-    1,
+    id,
     login,
     'free'
   )
@@ -69,7 +69,7 @@ describe('SignInStore', () => {
   describe('beginDotComSignIn', () => {
     it('retains a second login and refreshes a repeated login after authentication', async () => {
       const first = createDotComAccount()
-      const second = createDotComAccount('second-user')
+      const second = createDotComAccount('second-user', 2)
       const refreshed = first.withToken('refreshed-token')
       await accountsStore.addAccount(first)
       signInStore.onDidAuthenticate(account => {
@@ -387,6 +387,18 @@ describe('SignInStore', () => {
         async () => renamedAccount
       )
       const results: SignInResult[] = []
+      const migrations: Array<{
+        endpoint: string
+        previousLogin: string
+        nextLogin: string
+      }> = []
+      accountsStore.onAccountLoginMigrated(migration => {
+        migrations.push({
+          endpoint: migration.endpoint,
+          previousLogin: migration.previousLogin,
+          nextLogin: migration.account.login,
+        })
+      })
       store.beginSignInForAccount(
         getDotComAPIEndpoint(),
         'old-octocat',
@@ -414,6 +426,13 @@ describe('SignInStore', () => {
         (await accountsStore.getAll()).map(a => a.login),
         ['renamed-octocat']
       )
+      assert.deepStrictEqual(migrations, [
+        {
+          endpoint: getDotComAPIEndpoint(),
+          previousLogin: 'old-octocat',
+          nextLogin: 'renamed-octocat',
+        },
+      ])
     })
 
     it('rejects a different user ID even if the login matches expectedLogin', async t => {

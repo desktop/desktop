@@ -178,4 +178,171 @@ describe('managed commit identities', () => {
       assert.deepEqual(store.getCommitIdentitySettings(), previous)
     }
   })
+
+  it('migrates overrides and drops the stale login when adding a renamed account while signed in', async () => {
+    const data = new InMemoryStore()
+    const secure = new AsyncInMemoryStore()
+    const store = new AccountsStore(data, secure)
+    const enterprise = new Account(
+      'alice',
+      'https://enterprise.example.com/api/v3',
+      'ent-token',
+      [],
+      '',
+      1,
+      'Enterprise Alice'
+    )
+    await store.addAccount(alice)
+    await store.addAccount(enterprise)
+    store.updateCommitIdentitySettings('desktop', [
+      { endpoint, login: 'alice', name: 'Custom Alice' },
+    ])
+
+    const renamed = new Account(
+      'alice-renamed',
+      endpoint,
+      'new-token',
+      [
+        {
+          email: 'alice-renamed@users.noreply.github.com',
+          primary: true,
+          verified: true,
+          visibility: 'public',
+        },
+      ],
+      '',
+      1,
+      'Renamed Profile'
+    )
+    await store.addAccount(renamed)
+
+    assert.deepEqual(store.getCommitIdentitySettings().identities, [
+      {
+        endpoint,
+        login: 'alice-renamed',
+        name: 'Custom Alice',
+        email: 'alice-renamed@users.noreply.github.com',
+        nameOverridden: true,
+        emailOverridden: false,
+      },
+      {
+        endpoint: enterprise.endpoint,
+        login: 'alice',
+        name: 'Enterprise Alice',
+        email: lookupPreferredEmail(enterprise),
+        nameOverridden: false,
+        emailOverridden: false,
+      },
+    ])
+  })
+
+  it('migrates signed-out overrides when addAccount receives previousLogin after recovery', async () => {
+    const data = new InMemoryStore()
+    const secure = new AsyncInMemoryStore()
+    const store = new AccountsStore(data, secure)
+    await store.addAccount(alice)
+    store.updateCommitIdentitySettings('desktop', [
+      {
+        endpoint,
+        login: 'alice',
+        name: 'Work Author',
+        email: 'work@example.com',
+      },
+    ])
+    await store.removeAccount(alice)
+
+    const renamed = new Account(
+      'alice-new',
+      endpoint,
+      'fresh-token',
+      [],
+      '',
+      1,
+      'Alice New'
+    )
+    await store.addAccount(renamed, { accessToken: 'fresh-token' }, 'alice')
+
+    assert.deepEqual(store.getCommitIdentitySettings().identities, [
+      {
+        endpoint,
+        login: 'alice-new',
+        name: 'Work Author',
+        email: 'work@example.com',
+        nameOverridden: true,
+        emailOverridden: true,
+      },
+    ])
+  })
+
+  it('does not inherit unrelated destination-login overrides during rename migration and migrates before emitting updates', async () => {
+    const data = new InMemoryStore()
+    const secure = new AsyncInMemoryStore()
+    const store = new AccountsStore(data, secure)
+
+    const priorHolder = new Account(
+      'reused-login',
+      endpoint,
+      'other-token',
+      [],
+      '',
+      99,
+      'Other Person'
+    )
+    await store.addAccount(priorHolder)
+    await store.addAccount(alice)
+    store.updateCommitIdentitySettings('desktop', [
+      {
+        endpoint,
+        login: 'reused-login',
+        name: 'Other Person Custom',
+        email: 'other@example.com',
+      },
+      {
+        endpoint,
+        login: 'alice',
+        name: 'Alice Custom',
+        email: 'alice-custom@example.com',
+      },
+    ])
+    await store.removeAccount(priorHolder)
+    await store.removeAccount(alice)
+
+    let identityAtFirstEmit: string | undefined
+    store.onDidUpdate(() => {
+      if (identityAtFirstEmit === undefined) {
+        identityAtFirstEmit = store
+          .getCommitIdentitySettings()
+          .identities.find(
+            i => i.endpoint === endpoint && i.login === 'reused-login'
+          )?.email
+      }
+    })
+
+    const renamedAlice = new Account(
+      'reused-login',
+      endpoint,
+      'fresh-token',
+      [],
+      '',
+      1,
+      'Alice Renamed'
+    )
+    await store.addAccount(
+      renamedAlice,
+      { accessToken: 'fresh-token' },
+      'alice'
+    )
+
+    assert.equal(identityAtFirstEmit, 'alice-custom@example.com')
+    assert.deepEqual(store.getCommitIdentitySettings().identities, [
+      {
+        endpoint,
+        login: 'reused-login',
+        name: 'Alice Custom',
+        email: 'alice-custom@example.com',
+        nameOverridden: true,
+        emailOverridden: true,
+      },
+    ])
+  })
 })

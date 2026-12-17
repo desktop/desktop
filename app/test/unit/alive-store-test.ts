@@ -91,4 +91,49 @@ describe('AliveStore', () => {
     assert.strictEqual(bobSession.isOffline, false)
     assert.deepStrictEqual(bobSession.topics, ['bob'])
   })
+
+  it('replaces the Alive session when a renamed account deduplicates the old login', async t => {
+    FakeAliveSession.instances.length = 0
+    t.mock.method(API, 'fromAccount', (account: Account) =>
+      createMockAPI({
+        getAliveWebSocketURL: async () => `wss://alive/${account.login}`,
+        getAliveDesktopChannel: async () => ({
+          channel_name: account.login,
+          signed_channel: `signed-${account.login}`,
+        }),
+      })
+    )
+    const endpoint = 'https://api.github.com'
+    const oldAccount = new Account('old-login', endpoint, 'a', [], '', 1, '')
+    const renamedAccount = new Account(
+      'new-login',
+      endpoint,
+      'b',
+      [],
+      '',
+      1,
+      ''
+    )
+    const accountsStore = new AccountsStore(
+      new InMemoryStore(),
+      new AsyncInMemoryStore()
+    )
+    await accountsStore.addAccount(oldAccount)
+
+    const aliveStore = new AliveStoreClass(accountsStore)
+    aliveStore.setEnabled(true)
+    await waitFor(() => FakeAliveSession.instances.length === 1)
+    const [oldSession] = FakeAliveSession.instances
+    await waitFor(() => oldSession.topics.length === 1)
+
+    await accountsStore.addAccount(renamedAccount)
+    await waitFor(() => FakeAliveSession.instances.length === 2)
+    const [, newSession] = FakeAliveSession.instances
+    await waitFor(() => oldSession.isOffline && newSession.topics.length === 1)
+
+    assert.strictEqual(oldSession.isOffline, true)
+    assert.deepStrictEqual(oldSession.topics, [])
+    assert.strictEqual(newSession.url, 'wss://alive/new-login')
+    assert.deepStrictEqual(newSession.topics, ['new-login'])
+  })
 })

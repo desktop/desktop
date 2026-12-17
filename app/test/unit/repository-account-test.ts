@@ -494,4 +494,87 @@ describe('Repository account persistence', () => {
     assert.equal(removed.login, null)
     assert.equal(removed.accountEndpoint, null)
   })
+
+  it('migrates matching GitHub and local assignments to a renamed login without touching others', async t => {
+    const { db, store, github, apiRepository } = await setup()
+    t.after(async () => {
+      await setImmediate()
+      db.close()
+    })
+    const enterpriseGithub = await store.upsertGitHubRepository(
+      enterprise.endpoint,
+      apiRepository
+    )
+
+    const aliceGitHub = await store.updateRepositoryAccount(
+      await store.setGitHubRepository(
+        await store.addRepository('/alice-gh', undefined),
+        github
+      ),
+      'ALICE'
+    )
+    const aliceLocal = await store.updateRepositoryAccount(
+      await store.addRepository('/alice-local', undefined),
+      'alice',
+      endpoint
+    )
+    const bobGitHub = await store.updateRepositoryAccount(
+      await store.setGitHubRepository(
+        await store.addRepository('/bob-gh', undefined),
+        github
+      ),
+      'bob'
+    )
+    const enterpriseAlice = await store.updateRepositoryAccount(
+      await store.setGitHubRepository(
+        await store.addRepository('/ent-alice', undefined),
+        enterpriseGithub
+      ),
+      'alice'
+    )
+    const unassigned = await store.setGitHubRepository(
+      await store.addRepository('/unassigned', undefined),
+      github
+    )
+
+    const migrated = await store.migrateAccountLogin(
+      endpoint,
+      'alice',
+      'alice-renamed'
+    )
+    assert.deepEqual(
+      migrated.map(r => [r.id, r.login]),
+      [
+        [aliceGitHub.id, 'alice-renamed'],
+        [aliceLocal.id, 'alice-renamed'],
+      ]
+    )
+
+    const byId = new Map((await store.getAll()).map(r => [r.id, r]))
+    assert.equal(byId.get(aliceGitHub.id)?.login, 'alice-renamed')
+    assert.notEqual(
+      byId.get(aliceGitHub.id)?.gitHubRepository?.dbID,
+      aliceGitHub.gitHubRepository?.dbID
+    )
+    assert.deepEqual(getRepositoryAccountIdentity(byId.get(aliceLocal.id)!), {
+      endpoint,
+      login: 'alice-renamed',
+    })
+    assert.equal(byId.get(bobGitHub.id)?.login, 'bob')
+    assert.equal(byId.get(enterpriseAlice.id)?.login, 'alice')
+    assert.equal(byId.get(unassigned.id)?.login, null)
+
+    assert.deepEqual(
+      await store.migrateAccountLogin(endpoint, 'alice-renamed', ''),
+      []
+    )
+    assert.deepEqual(
+      await store.migrateAccountLogin(endpoint, 'alice-renamed', '   '),
+      []
+    )
+    assert.equal(
+      (await store.getAll()).find(r => r.id === aliceGitHub.id)?.login,
+      'alice-renamed'
+    )
+  })
 })

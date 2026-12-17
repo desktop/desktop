@@ -1,5 +1,5 @@
 import { AccountsStore } from './accounts-store'
-import { Account, accountEquals, getAccountKey } from '../../models/account'
+import { Account, getAccountKey, isSameAccount } from '../../models/account'
 import { API } from '../api'
 import { AliveSession, AliveEvent, Subscription } from '@github/alive-client'
 import { Emitter } from 'event-kit'
@@ -7,7 +7,7 @@ import { supportsAliveSessions } from '../endpoint-capabilities'
 
 /** Checks whether or not an account is included in a list of accounts. */
 function accountIncluded(account: Account, accounts: ReadonlyArray<Account>) {
-  return accounts.find(a => accountEquals(a, account))
+  return accounts.find(a => isSameAccount(a, account))
 }
 
 export interface IDesktopChecksFailedAliveEvent {
@@ -205,7 +205,7 @@ export class AliveStore {
     }
 
     const subscription = this.subscriptions.find(s =>
-      accountEquals(s.account, account)
+      isSameAccount(s.account, account)
     )
     if (subscription === undefined) {
       return
@@ -213,7 +213,7 @@ export class AliveStore {
 
     accountSession.session.unsubscribe([subscription.subscription])
     this.subscriptions = this.subscriptions.filter(
-      s => !accountEquals(s.account, account)
+      s => !isSameAccount(s.account, account)
     )
 
     this.sessionPerAccount.delete(getAccountKey(account))

@@ -49,6 +49,52 @@ export function refreshManagedCommitIdentities(
   return [...result.values()]
 }
 
+/**
+ * Migrate a managed commit identity when an account's login changes on the
+ * same endpoint, preserving user overrides. Pass `keepPrevious = true` to
+ * retain the old entry temporarily while asynchronous callers migrate
+ * repository assignments, then prune it afterward.
+ */
+export function migrateManagedCommitIdentity(
+  identities: ReadonlyArray<IManagedCommitIdentity>,
+  previousIdentity: IAccountIdentity,
+  account: Account,
+  keepPrevious = false
+): ReadonlyArray<IManagedCommitIdentity> {
+  const previousKey = getAccountKey(previousIdentity)
+  const nextKey = getAccountKey(account)
+  if (previousKey === nextKey) {
+    return identities
+  }
+
+  const previous = identities.find(i => getAccountKey(i) === previousKey)
+  if (previous === undefined) {
+    return identities
+  }
+
+  const migrated: IManagedCommitIdentity = {
+    endpoint: account.endpoint,
+    login: account.login,
+    name: previous.nameOverridden ? previous.name : account.friendlyName,
+    email: previous.emailOverridden
+      ? previous.email
+      : lookupPreferredEmail(account),
+    nameOverridden: previous.nameOverridden,
+    emailOverridden: previous.emailOverridden,
+  }
+
+  return identities.flatMap(identity => {
+    const key = getAccountKey(identity)
+    if (key === previousKey) {
+      return keepPrevious ? [identity, migrated] : [migrated]
+    }
+    if (key === nextKey) {
+      return []
+    }
+    return [identity]
+  })
+}
+
 /** Describe why a managed commit name is invalid, if it is. */
 export function getManagedCommitNameError(name: string): string | undefined {
   if (name.trim().length === 0) {

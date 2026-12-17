@@ -81,6 +81,16 @@ describe('account repositories', () => {
   it('only treats accounts with a new identity as previously unknown', () => {
     const refreshed = new Account('Alice', dotCom, 'new-token', [], '', 1, '')
     assert.strictEqual(isPreviouslyUnknownAccount([alice], refreshed), false)
+    const renamed = new Account(
+      'alice-renamed',
+      dotCom,
+      'new-token',
+      [],
+      '',
+      1,
+      ''
+    )
+    assert.strictEqual(isPreviouslyUnknownAccount([alice], renamed), false)
     const other = new Account('alice', enterprise, 'token', [], '', 1, '')
     assert.strictEqual(isPreviouslyUnknownAccount([alice], other), true)
   })

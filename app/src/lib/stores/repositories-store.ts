@@ -372,6 +372,72 @@ export class RepositoriesStore extends TypedBaseStore<
   }
 
   /**
+   * Migrate repository assignments on `endpoint` from `previousLogin` to
+   * `nextLogin` after a verified username rename, returning the updated
+   * repositories.
+   */
+  public async migrateAccountLogin(
+    endpoint: string,
+    previousLogin: string,
+    nextLogin: string
+  ): Promise<ReadonlyArray<Repository>> {
+    if (previousLogin.trim().length === 0 || nextLogin.trim().length === 0) {
+      return []
+    }
+    const previousIdentity: IAccountIdentity = {
+      endpoint,
+      login: previousLogin,
+    }
+    if (isSameAccount(previousIdentity, { endpoint, login: nextLogin })) {
+      return []
+    }
+    const migrated = await this.db.transaction(
+      'rw',
+      this.db.repositories,
+      this.db.gitHubRepositories,
+      this.db.owners,
+      async () => {
+        const updated = new Array<Repository>()
+        for (const record of await this.db.repositories.toArray()) {
+          if (record.id === undefined) {
+            continue
+          }
+          const repository = await this.toRepository(record)
+          if (
+            !isSameAccount(
+              previousIdentity,
+              getRepositoryAccountIdentity(repository)
+            )
+          ) {
+            continue
+          }
+          const ghRepo =
+            record.gitHubRepositoryID === null
+              ? null
+              : await this.getGitHubRepositoryForAccount(
+                  record.gitHubRepositoryID,
+                  nextLogin
+                )
+          const updatedRecord: IDatabaseRepository = {
+            ...record,
+            login: nextLogin,
+            gitHubRepositoryID: ghRepo?.dbID ?? null,
+            accountEndpoint:
+              ghRepo === null ? record.accountEndpoint ?? endpoint : null,
+          }
+          await this.db.repositories.put(updatedRecord)
+          updated.push(await this.toRepository(updatedRecord))
+        }
+        return updated
+      }
+    )
+    if (migrated.length > 0) {
+      this.emitUpdatedRepositories()
+    }
+    return migrated
+  }
+
+  /**
    * Add a tutorial repository.
    *
    * This method differs from the `addRepository` method in that it requires

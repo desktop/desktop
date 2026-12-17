@@ -5,6 +5,7 @@ import {
   getAccountKey,
   IAccountIdentity,
   isDotComAccount,
+  isSameAccountId,
 } from '../../models/account'
 import { fetchUser, EmailVisibility, getEnterpriseAPIURL } from '../api'
 import { fatalError } from '../fatal-error'
@@ -21,6 +22,7 @@ import {
   ICommitIdentitySettings,
   isCommitIdentitySettings,
   isValidManagedCommitIdentity,
+  migrateManagedCommitIdentity,
   refreshManagedCommitIdentities,
 } from '../managed-commit-identity'
 import {
@@ -86,6 +88,13 @@ interface IAccount {
   readonly plan?: string
 }
 
+/** An account whose login changed on an endpoint while keeping the same user ID. */
+export interface IAccountLoginMigration {
+  readonly endpoint: string
+  readonly previousLogin: string
+  readonly account: Account
+}
+
 /** The store for logged in accounts. */
 export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
   private dataStore: IDataStore
@@ -94,6 +103,13 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
   private accounts: ReadonlyArray<Account> = []
   private readonly credentials: CredentialSessions
   private commitIdentitySettings: ICommitIdentitySettings
+  private readonly retiredOnSignIn = new WeakMap<
+    Account,
+    ReadonlyArray<Account>
+  >()
+  private readonly loginMigrationHandlers = new Set<
+    (migration: IAccountLoginMigration) => void | Promise<void>
+  >()
 
   /** A promise that will resolve when the accounts have been loaded. */
   private loadingPromise: Promise<void>
@@ -217,6 +233,19 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     callback: (event: TokenRefreshEvent) => void
   ): Disposable {
     return this.emitter.on('token-refresh', callback)
+  }
+
+  /**
+   * Register a handler invoked (and awaited during `addAccount`) when an
+   * account's login changes on an endpoint while preserving its immutable ID.
+   */
+  public onAccountLoginMigrated(
+    handler: (migration: IAccountLoginMigration) => void | Promise<void>
+  ): Disposable {
+    this.loginMigrationHandlers.add(handler)
+    return new Disposable(() => {
+      this.loginMigrationHandlers.delete(handler)
+    })
   }
 
   /** Handle a rejected API token without leaving unhandled callback errors. */
@@ -354,13 +383,57 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
   }
 
   /** Add the account, or replace an existing account with the same identity. */
-  private onSignedIn = (account: Account) => {
+  private onSignedIn = (account: Account, previousLogin?: string) => {
     const key = getAccountKey(account)
+    const stale = this.accounts.filter(
+      a => isSameAccountId(a, account) && getAccountKey(a) !== key
+    )
+    if (stale.length > 0) {
+      for (const staleAccount of stale) {
+        this.credentials.retire(staleAccount)
+        this.commitIdentitySettings = {
+          ...this.commitIdentitySettings,
+          identities: migrateManagedCommitIdentity(
+            this.commitIdentitySettings.identities,
+            staleAccount,
+            account,
+            true
+          ),
+        }
+      }
+      this.retiredOnSignIn.set(account, stale)
+    }
+
+    if (
+      previousLogin !== undefined &&
+      previousLogin.toLowerCase() !== account.login.toLowerCase() &&
+      !stale.some(s => s.login.toLowerCase() === previousLogin.toLowerCase())
+    ) {
+      this.commitIdentitySettings = {
+        ...this.commitIdentitySettings,
+        identities: migrateManagedCommitIdentity(
+          this.commitIdentitySettings.identities,
+          { endpoint: account.endpoint, login: previousLogin },
+          account,
+          true
+        ),
+      }
+    }
+
+    const staleSet = new Set(stale)
     const existing = this.accounts.findIndex(a => getAccountKey(a) === key)
-    this.accounts =
-      existing === -1
-        ? sortAccounts([...this.accounts, account])
-        : this.accounts.map((a, i) => (i === existing ? account : a))
+    if (existing !== -1) {
+      this.accounts = this.accounts
+        .map((a, i) => (i === existing ? account : a))
+        .filter(a => !staleSet.has(a))
+    } else if (stale.length > 0) {
+      const firstStale = stale[0]
+      this.accounts = this.accounts
+        .map(a => (a === firstStale ? account : a))
+        .filter(a => !staleSet.has(a))
+    } else {
+      this.accounts = sortAccounts([...this.accounts, account])
+    }
     this.save()
   }
 
@@ -375,16 +448,27 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
   /**
    * Add the account, or refresh an existing endpoint and login identity.
    *
+   * If an existing signed-in account has the same `(endpoint, id)` under a
+   * different login, its stale session and credential are retired and removed.
+   * When `previousLogin` is supplied (for example after ID-verified recovery
+   * of a renamed account) or a stale login was retired, managed commit
+   * identities and registered migration handlers are updated before returning.
+   *
    * Returns a new signed-in snapshot. Previous snapshots retain their old session.
    */
   public async addAccount(
     account: Account,
-    credential: IOAuthToken = { accessToken: account.token }
+    credential: IOAuthToken = { accessToken: account.token },
+    previousLogin?: string
   ): Promise<Account | null> {
     await this.loadingPromise
     let authenticatedAccount: Account
     try {
-      authenticatedAccount = await this.credentials.add(account, credential)
+      authenticatedAccount = await this.credentials.add(
+        account,
+        credential,
+        previousLogin
+      )
     } catch (e) {
       log.error('Unable to save GitHub credentials in secure storage.')
 
@@ -400,6 +484,72 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
         )
       }
       return null
+    }
+
+    const retired = this.retiredOnSignIn.get(authenticatedAccount) ?? []
+    this.retiredOnSignIn.delete(authenticatedAccount)
+    for (const stale of retired) {
+      await this.deleteStoredAccount(stale)
+    }
+
+    const migratedLogins = retired.map(s => s.login)
+    if (
+      previousLogin !== undefined &&
+      previousLogin.toLowerCase() !==
+        authenticatedAccount.login.toLowerCase() &&
+      !migratedLogins.some(
+        login => login.toLowerCase() === previousLogin.toLowerCase()
+      )
+    ) {
+      migratedLogins.push(previousLogin)
+    }
+
+    const keysToPrune = new Set<string>()
+    for (const oldLogin of migratedLogins) {
+      const migration: IAccountLoginMigration = {
+        endpoint: authenticatedAccount.endpoint,
+        previousLogin: oldLogin,
+        account: authenticatedAccount,
+      }
+      let allSucceeded = true
+      await Promise.all(
+        [...this.loginMigrationHandlers].map(async handler => {
+          try {
+            await handler(migration)
+          } catch (error) {
+            allSucceeded = false
+            log.error(
+              `Error migrating account login from '${oldLogin}' to '${authenticatedAccount.login}'`,
+              error
+            )
+            this.emitError(error)
+          }
+        })
+      )
+      if (allSucceeded) {
+        keysToPrune.add(
+          getAccountKey({
+            endpoint: authenticatedAccount.endpoint,
+            login: oldLogin,
+          })
+        )
+      }
+    }
+
+    if (keysToPrune.size > 0) {
+      const activeKeys = new Set(this.accounts.map(getAccountKey))
+      const pruned = this.commitIdentitySettings.identities.filter(identity => {
+        const key = getAccountKey(identity)
+        return !keysToPrune.has(key) || activeKeys.has(key)
+      })
+      if (pruned.length !== this.commitIdentitySettings.identities.length) {
+        this.commitIdentitySettings = {
+          ...this.commitIdentitySettings,
+          identities: pruned,
+        }
+        this.saveCommitIdentitySettings()
+        this.emitUpdate(this.accounts)
+      }
     }
 
     return authenticatedAccount

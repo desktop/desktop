@@ -516,4 +516,155 @@ describe('AccountsStore', () => {
       )
     })
   })
+
+  describe('deduplicating renamed accounts on addAccount', () => {
+    it('retires and removes a stale login with the same (endpoint, id) while preserving order and notifying handlers', async () => {
+      const dataStore = new InMemoryStore()
+      const secureStore = new AsyncInMemoryStore()
+      const store = new AccountsStore(dataStore, secureStore)
+
+      const oldAccount = new Account(
+        'old-octocat',
+        'https://api.github.com',
+        'old-token',
+        [],
+        '',
+        42,
+        'Old Octocat'
+      )
+      const otherAccount = new Account(
+        'bob',
+        'https://api.github.com',
+        'bob-token',
+        [],
+        '',
+        99,
+        'Bob'
+      )
+      const sameIdOtherEndpoint = new Account(
+        'old-octocat',
+        'https://enterprise.example.com/api/v3',
+        'ent-token',
+        [],
+        '',
+        42,
+        'Enterprise Octocat'
+      )
+
+      const addedOld = await store.addAccount(oldAccount)
+      assert.ok(addedOld !== null)
+      await store.addAccount(otherAccount)
+      await store.addAccount(sameIdOtherEndpoint)
+
+      const oldTokenGetter = store.createTokenGetter(addedOld)
+      const migrations: Array<{
+        endpoint: string
+        previousLogin: string
+        nextLogin: string
+      }> = []
+      store.onAccountLoginMigrated(migration => {
+        migrations.push({
+          endpoint: migration.endpoint,
+          previousLogin: migration.previousLogin,
+          nextLogin: migration.account.login,
+        })
+      })
+
+      const renamedAccount = new Account(
+        'new-octocat',
+        'https://api.github.com',
+        'new-token',
+        [],
+        '',
+        42,
+        'New Octocat'
+      )
+      const addedNew = await store.addAccount(renamedAccount)
+      assert.ok(addedNew !== null)
+
+      assert.deepStrictEqual(
+        (await store.getAll()).map(a => `${a.endpoint}:${a.login}`),
+        [
+          'https://api.github.com:new-octocat',
+          'https://api.github.com:bob',
+          'https://enterprise.example.com/api/v3:old-octocat',
+        ]
+      )
+      await assert.rejects(oldTokenGetter(), AccountRequiresSignInError)
+      await assert.rejects(
+        store.resolveToken('https://api.github.com', 'old-token'),
+        AccountRequiresSignInError
+      )
+      assert.equal(
+        await secureStore.getItem(
+          'GitHub - https://api.github.com',
+          'old-octocat'
+        ),
+        null
+      )
+      assert.deepStrictEqual(migrations, [
+        {
+          endpoint: 'https://api.github.com',
+          previousLogin: 'old-octocat',
+          nextLogin: 'new-octocat',
+        },
+      ])
+
+      const reloaded = new AccountsStore(dataStore, secureStore)
+      assert.deepStrictEqual(
+        (await reloaded.getAll()).map(a => `${a.endpoint}:${a.login}`),
+        [
+          'https://api.github.com:new-octocat',
+          'https://api.github.com:bob',
+          'https://enterprise.example.com/api/v3:old-octocat',
+        ]
+      )
+    })
+
+    it('keeps the existing account intact if saving the renamed credential fails', async () => {
+      const dataStore = new InMemoryStore()
+      const secureStore = new AsyncInMemoryStore()
+      const store = new AccountsStore(dataStore, secureStore)
+      store.onDidError(() => {})
+
+      const oldAccount = new Account(
+        'old-octocat',
+        'https://api.github.com',
+        'old-token',
+        [],
+        '',
+        42,
+        'Old Octocat'
+      )
+      await store.addAccount(oldAccount)
+
+      const originalSetItem = secureStore.setItem.bind(secureStore)
+      secureStore.setItem = async (key, login, value) => {
+        if (login === 'new-octocat') {
+          throw new Error('keychain locked')
+        }
+        return originalSetItem(key, login, value)
+      }
+
+      const renamedAccount = new Account(
+        'new-octocat',
+        'https://api.github.com',
+        'new-token',
+        [],
+        '',
+        42,
+        'New Octocat'
+      )
+      const result = await store.addAccount(renamedAccount)
+      assert.equal(result, null)
+      assert.deepStrictEqual(
+        (await store.getAll()).map(a => a.login),
+        ['old-octocat']
+      )
+      assert.equal(
+        await store.resolveToken('https://api.github.com', 'old-token'),
+        'old-token'
+      )
+    })
+  })
 })

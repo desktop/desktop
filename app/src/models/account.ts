@@ -44,6 +44,22 @@ export function isSameAccount(
 }
 
 /**
+ * Whether both refer to the same account by endpoint and immutable user ID,
+ * regardless of login (for example after a username rename).
+ */
+export function isSameAccountId(
+  x: Pick<Account, 'endpoint' | 'id'>,
+  y: Pick<Account, 'endpoint' | 'id'> | null | undefined
+): boolean {
+  return (
+    y != null &&
+    x.id > 0 &&
+    x.id === y.id &&
+    x.endpoint.toLowerCase() === y.endpoint.toLowerCase()
+  )
+}
+
+/**
  * A GitHub account, representing the user found on GitHub The Website or GitHub Enterprise.
  *
  * This contains a token that will be used for operations that require authentication.

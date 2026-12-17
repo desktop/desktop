@@ -1,4 +1,9 @@
-import { IAccountIdentity, isSameAccount } from '../models/account'
+import {
+  Account,
+  IAccountIdentity,
+  isSameAccount,
+  isSameAccountId,
+} from '../models/account'
 import {
   Repository,
   RepositoryWithGitHubRepository,
@@ -88,11 +93,13 @@ export function getAccountRepositoryChanges(
 
 /**
  * Whether the account wasn't signed in before, as opposed to an existing
- * account signing in again to refresh its credentials.
+ * account signing in again to refresh its credentials or after renaming.
  */
 export function isPreviouslyUnknownAccount(
-  previous: ReadonlyArray<IAccountIdentity>,
-  account: IAccountIdentity
+  previous: ReadonlyArray<Account>,
+  account: Account
 ): boolean {
-  return !previous.some(p => isSameAccount(p, account))
+  return !previous.some(
+    p => isSameAccount(p, account) || isSameAccountId(p, account)
+  )
 }

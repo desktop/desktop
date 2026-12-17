@@ -16,6 +16,7 @@ import {
   CopilotStore,
   GitHubUserStore,
   GitStore,
+  IAccountLoginMigration,
   IssuesStore,
   PullRequestCoordinator,
   RepositoriesStore,
@@ -1196,6 +1197,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.accountsStore.onTokenInvalidated(account => {
       this._showPopup({ type: PopupType.InvalidatedToken, account })
     })
+    this.accountsStore.onAccountLoginMigrated(migration =>
+      this.migrateAccountLogin(migration)
+    )
 
     this.repositoriesStore.onDidUpdate(updateRepositories => {
       this.setRepositories(updateRepositories)
@@ -9789,6 +9793,33 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
     this.emitUpdate()
     return updated
+  }
+
+  private async migrateAccountLogin({
+    endpoint,
+    previousLogin,
+    account,
+  }: IAccountLoginMigration): Promise<void> {
+    const migrated = await this.repositoriesStore.migrateAccountLogin(
+      endpoint,
+      previousLogin,
+      account.login
+    )
+    if (migrated.length === 0) {
+      return
+    }
+    for (const repository of migrated) {
+      this.adoptRepository(repository)
+    }
+    this.setRepositories(await this.repositoriesStore.getAll())
+    const synchronization = this.synchronizeExternalAuthorship()
+    this.updateRepositorySelectionAfterRepositoriesChanged()
+    await synchronization
+    const selected = migrated.find(r => this.isSelectedRepository(r))
+    if (selected !== undefined) {
+      await this._refreshAuthor(selected)
+    }
+    this.emitUpdate()
   }
 
   /** This shouldn't be called directly. See 'Dispatcher'. */

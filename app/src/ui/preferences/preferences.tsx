@@ -1110,11 +1110,18 @@ export class Preferences extends React.Component<
         shouldRefreshAuthor = true
       }
 
+      const validCommitIdentityEdits =
+        this.state.commitIdentityMode === 'desktop'
+          ? this.state.commitIdentityEdits.filter(edit =>
+              this.props.commitIdentitySettings.identities.some(identity =>
+                isSameAccount(identity, edit)
+              )
+            )
+          : []
+
       await dispatcher.updateCommitIdentitySettings(
         this.state.commitIdentityMode,
-        this.state.commitIdentityMode === 'desktop'
-          ? this.state.commitIdentityEdits
-          : [],
+        validCommitIdentityEdits,
         this.state.manageExternalApplications
       )
 
