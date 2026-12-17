@@ -365,6 +365,7 @@ describe('API', () => {
 
     describe('fetchAgentMergeCapabilities', () => {
       const pullRequest = {
+        state: 'CLOSED',
         viewerCanSeeAgentMerge: true,
         viewerCanEnableAgentMerge: true,
         viewerCanDisableAgentMerge: false,
@@ -389,6 +390,10 @@ describe('API', () => {
         assert.equal(path, '/graphql')
         assert.ok(body && 'query' in body && typeof body.query === 'string')
         assert.match(body.query, /pullRequest\(number: \$number\)/)
+        assert.match(
+          body.query,
+          /pullRequest\(number: \$number\)\s*{\s*state\b/
+        )
         assert.match(body.query, /agentMerge\s*{\s*availableActions\s*}/)
         assert.doesNotMatch(body.query, /\b(enrollment|status|mutation)\b/)
         assert.ok('variables' in body)
@@ -406,6 +411,7 @@ describe('API', () => {
           { availableActions: [] },
         ]) {
           const denied = {
+            state: 'OPEN',
             viewerCanSeeAgentMerge: false,
             viewerCanEnableAgentMerge: null,
             viewerCanDisableAgentMerge: false,
@@ -461,6 +467,7 @@ describe('API', () => {
         assert.deepStrictEqual(
           await api.fetchAgentMergeCapabilities('octo', 'repo', 42),
           {
+            state: null,
             viewerCanSeeAgentMerge: false,
             viewerCanEnableAgentMerge: null,
             viewerCanDisableAgentMerge: null,
@@ -489,6 +496,8 @@ describe('API', () => {
         for (const capabilities of [
           null,
           {},
+          { ...pullRequest, state: null },
+          { ...pullRequest, state: 'UNKNOWN' },
           { ...pullRequest, viewerCanEnableAgentMerge: 'true' },
           { ...pullRequest, agentMerge: undefined },
           { ...pullRequest, agentMerge: {} },

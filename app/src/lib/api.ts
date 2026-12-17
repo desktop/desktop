@@ -173,6 +173,8 @@ export interface IAPIAgentMergeEnrollment {
 
 /** Viewer capabilities for Agent Merge, independent of REST enrollment. */
 export interface IAPIAgentMergeCapabilities {
+  /** The pull request state, or null when only a denial could be resolved. */
+  readonly state: 'OPEN' | 'CLOSED' | 'MERGED' | null
   /** Only true grants visibility or the corresponding permission. */
   readonly viewerCanSeeAgentMerge: boolean | null
   readonly viewerCanEnableAgentMerge: boolean | null
@@ -1392,6 +1394,7 @@ export class API {
       query AgentMergeCapabilities($owner: String!, $name: String!, $number: Int!) {
         repository(owner: $owner, name: $name) {
           pullRequest(number: $number) {
+            state
             viewerCanSeeAgentMerge
             viewerCanEnableAgentMerge
             viewerCanDisableAgentMerge
@@ -1423,6 +1426,7 @@ export class API {
         result?.data?.repository?.pullRequest?.viewerCanSeeAgentMerge === false
       ) {
         return {
+          state: null,
           viewerCanSeeAgentMerge: false,
           viewerCanEnableAgentMerge: null,
           viewerCanDisableAgentMerge: null,
@@ -1438,6 +1442,9 @@ export class API {
     const actions = capabilities?.agentMerge?.availableActions
     if (
       capabilities == null ||
+      (capabilities.state !== 'OPEN' &&
+        capabilities.state !== 'CLOSED' &&
+        capabilities.state !== 'MERGED') ||
       [
         capabilities.viewerCanSeeAgentMerge,
         capabilities.viewerCanEnableAgentMerge,
