@@ -2059,16 +2059,16 @@ describe('Current branch pull request button', () => {
   for (const [label, saved, kept] of [
     [
       'was not saved',
-      ['fix_ci', 'resolve_merge_conflicts', 'future_action'],
+      ['future_action', 'resolve_merge_conflicts', 'fix_ci'],
       true,
     ],
     [
       'was saved',
       [
+        'respond_to_reviewers',
         'fix_ci',
         'resolve_merge_conflicts',
         'future_action',
-        'respond_to_reviewers',
       ],
       false,
     ],
@@ -2106,8 +2106,76 @@ describe('Current branch pull request button', () => {
         kept ? null : 'true'
       )
       assert.strictEqual(updates.length, 1)
+      if (kept) {
+        updateEnrollment = async () => ({
+          ...enrollment,
+          allowed_actions: saved,
+        })
+        fireEvent.click(view.getByRole('button', apply))
+        assert.deepStrictEqual(updates[1]?.[2], [
+          ...saved,
+          'respond_to_reviewers',
+        ])
+      }
     })
   }
+
+  it('keeps an uncertain draft read-only when saved actions changed', async () => {
+    const view = await openEnrolledRow()
+    const review = { name: 'Address review feedback', checked: true }
+    fireEvent.click(
+      view.getByRole('checkbox', { name: 'Address review feedback' })
+    )
+    updateEnrollment = async () => {
+      throw new TypeError('offline')
+    }
+    fireEvent.click(view.getByRole('button', apply))
+    await view.findByRole('alert')
+
+    fetchEnrollment = async () => ({
+      ...enrollment,
+      allowed_actions: ['fix_ci', 'future_action', 'another_future_action'],
+    })
+    fireEvent.click(view.getByRole('button', { name: 'Try again' }))
+    await view.findByText(/Other saved actions:.*another_future_action/)
+    assert.match(
+      view.getByRole('alert').textContent ?? '',
+      /settings or permissions changed/
+    )
+    assert.ok(view.getByRole('checkbox', review).matches(':disabled'))
+    assert.ok(
+      view.getByRole('checkbox', {
+        name: 'another_future_action',
+        checked: true,
+      })
+    )
+    assert.strictEqual(view.queryByRole('button', apply), null)
+    assert.strictEqual(updates.length, 1)
+
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.ok(view.getByText('Unsaved changes'))
+    assert.ok(view.getByRole('button', { name: 'Try again' }))
+  })
+
+  it('does not retry an uncertain enrollment based on a 404', async () => {
+    const view = await openUnenrolledRow()
+    const action = { name: 'Fix failed Actions workflows' }
+    fireEvent.click(view.getByRole('checkbox', action))
+    updateEnrollment = async () => {
+      throw new TypeError('offline')
+    }
+    fireEvent.click(view.getByRole('button', watchAndFix))
+    await view.findByRole('alert')
+    fireEvent.click(view.getByRole('button', { name: 'Try again' }))
+    await view.findByText(/couldn't verify the saved agent merge settings/)
+    assert.ok(
+      view
+        .getByRole('checkbox', { ...action, checked: true })
+        .matches(':disabled')
+    )
+    assert.strictEqual(view.queryByRole('button', watchAndFix), null)
+    assert.strictEqual(updates.length, 1)
+  })
 
   it('reports a rejected apply inline and keeps the selection for another attempt', async () => {
     const view = await openEnrolledRow()
