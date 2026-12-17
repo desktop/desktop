@@ -462,10 +462,10 @@ describe('Current branch pull request button', () => {
   for (const [actions, summary] of [
     [
       ['respond_to_reviewers', 'future_action', 'fix_ci'],
-      "Saved actions: Fix failed Actions workflows and Address review feedback. Other saved actions aren't shown in GitHub Desktop.",
+      'Saved actions: Fix failed Actions workflows and Address review feedback. Other saved actions: future_action.',
     ],
     [['resolve_merge_conflicts'], 'Saved actions: Resolve merge conflicts.'],
-    [['future_action'], "GitHub Desktop can't show the saved actions."],
+    [['future_action'], 'Saved actions: future_action.'],
     [[], 'Saved actions: None.'],
   ] as const) {
     it(`shows confirmed saved scope for ${
@@ -487,7 +487,13 @@ describe('Current branch pull request button', () => {
         ['fix_ci', 'Fix failed Actions workflows'],
         ['respond_to_reviewers', 'Address review feedback'],
       ]
-      assert.strictEqual(group.getAllByRole('checkbox').length, 2)
+      const readOnly = actions.filter(
+        saved => !knownActions.some(([action]) => action === saved)
+      )
+      assert.strictEqual(
+        group.getAllByRole('checkbox').length,
+        2 + readOnly.length
+      )
       for (const [action, label] of knownActions) {
         const checkbox = group.getByRole('checkbox', {
           name: label,
@@ -495,10 +501,11 @@ describe('Current branch pull request button', () => {
         })
         assert.ok(checkbox.matches(':disabled'))
       }
-      assert.ok(
-        group.getByText(
+      assert.strictEqual(
+        group.queryByText(
           "Some available actions aren't shown in GitHub Desktop."
-        )
+        ) !== null,
+        !readOnly.some(action => action === 'future_action')
       )
       assert.ok(view.getByText(summary))
     })
@@ -516,7 +523,14 @@ describe('Current branch pull request button', () => {
     fireEvent.click(view.getByRole('button', disclosure))
     const group = within(view.getByRole('group', checklist))
     assert.ok(await group.findByText(noAvailableActions))
-    assert.strictEqual(group.queryByRole('checkbox'), null)
+    assert.ok(
+      group
+        .getByRole('checkbox', {
+          name: 'Fix failed Actions workflows',
+          checked: true,
+        })
+        .matches(':disabled')
+    )
     assert.ok(view.getByText('Saved actions: Fix failed Actions workflows.'))
 
     fetchCapabilities = async () => ({
@@ -602,10 +616,13 @@ describe('Current branch pull request button', () => {
       'resolve_merge_conflicts',
       'future_action',
     ])
-    assert.strictEqual(
-      view.queryByRole('checkbox', { name: 'Resolve merge conflicts' }),
-      null
-    )
+    for (const label of ['Resolve merge conflicts', 'future_action']) {
+      assert.ok(
+        view
+          .getByRole('checkbox', { name: label, checked: true })
+          .matches(':disabled')
+      )
+    }
     assert.ok(
       view.getByText(
         /Saved actions: Fix failed Actions workflows and Resolve merge conflicts/
@@ -1881,6 +1898,10 @@ describe('Current branch pull request button', () => {
 
   it('applies a changed selection once, preserving unknown and unavailable saved actions', async () => {
     const view = await openEnrolledRow()
+    assert.strictEqual(
+      view.getByRole('link', { name: 'Manage on GitHub' }).getAttribute('href'),
+      `${remote.htmlURL}/pull/42`
+    )
     const button = view.getByRole('button', apply)
     assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
     assert.ok(view.getByText(noChanges))
@@ -1918,6 +1939,20 @@ describe('Current branch pull request button', () => {
     await waitFor(() => assert.strictEqual(requests.length, 2))
     assert.ok(await view.findByText(noChanges))
     assert.strictEqual(updates.length, 1)
+  })
+
+  it('shows a saved unknown action read-only even when GitHub offers it', async () => {
+    const view = await openEnrolledRow(['future_action'], {
+      ...canEnroll,
+      agentMerge: { availableActions: ['FUTURE_ACTION'] },
+    })
+    assert.ok(
+      view
+        .getByRole('checkbox', { name: 'future_action', checked: true })
+        .matches(':disabled')
+    )
+    assert.ok(view.getByRole('link', { name: 'Manage on GitHub' }))
+    assert.strictEqual(view.queryByRole('button', apply), null)
   })
 
   it('does not write a selection that returns to the saved actions', async () => {
@@ -2235,7 +2270,15 @@ describe('Current branch pull request button', () => {
         })
         .matches(':disabled')
     )
-    assert.strictEqual(group.getAllByRole('checkbox').length, 1)
+    assert.ok(
+      group
+        .getByRole('checkbox', {
+          name: 'Fix failed Actions workflows',
+          checked: true,
+        })
+        .matches(':disabled')
+    )
+    assert.strictEqual(group.getAllByRole('checkbox').length, 2)
   })
 
   it('does not reveal a late enrollment after visibility was denied', async () => {
@@ -2249,9 +2292,9 @@ describe('Current branch pull request button', () => {
     fireEvent.click(view.getByRole('button', { name }))
     await new Promise(resolve => setImmediate(resolve))
     assert.strictEqual(view.queryByRole('button', disclosure), null)
-    pending.resolve(enrollment)
+    pending.resolve({ ...enrollment, allowed_actions: ['future_action'] })
     await new Promise(resolve => setImmediate(resolve))
-    assert.strictEqual(view.queryByText(savedActions), null)
+    assert.strictEqual(view.queryByText(/future_action/), null)
     assert.strictEqual(view.queryByRole('button', disclosure), null)
     assert.ok(view.getByText('CI'))
   })

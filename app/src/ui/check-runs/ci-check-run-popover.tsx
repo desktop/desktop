@@ -623,21 +623,25 @@ export class AgentMergeRow extends React.PureComponent<
       this.state.writeError,
       this.getSubmission(),
       this.onSubmit,
-      this.canUnassign() ? this.onUnassign : undefined
+      this.canUnassign() ? this.onUnassign : undefined,
+      getPullRequestURL(this.props.pullRequest)
     )
   }
 
   private renderSavedActions(enrollment: IAPIAgentMergeEnrollment) {
     const { actions, unknownActions } = parseAgentMergeEnrollment(enrollment)
+    const names = unknownActions.filter(isDisplayableSavedAction)
     const known =
       actions.length > 0
         ? `Saved actions: ${toSentence(actions.map(getAgentMergeActionLabel))}.`
+        : names.length > 0
+        ? `Saved actions: ${toSentence(names)}.`
         : unknownActions.length > 0
         ? "GitHub Desktop can't show the saved actions."
         : 'Saved actions: None.'
     const unknown =
-      actions.length > 0 && unknownActions.length > 0
-        ? " Other saved actions aren't shown in GitHub Desktop."
+      actions.length > 0 && names.length > 0
+        ? ` Other saved actions: ${toSentence(names)}.`
         : ''
 
     return (
@@ -647,6 +651,10 @@ export class AgentMergeRow extends React.PureComponent<
       </p>
     )
   }
+}
+
+function isDisplayableSavedAction(action: unknown): action is string {
+  return typeof action === 'string' && action.length > 0
 }
 
 function getAgentMergePermissionSummary(
@@ -683,7 +691,8 @@ function renderAgentMergeRow(
   writeError: string | null,
   submission: ReadonlyArray<string> | 'pending' | 'empty' | 'unchanged',
   onSubmit: () => void,
-  onUnassign: (() => void) | undefined
+  onUnassign: (() => void) | undefined,
+  pullRequestURL: string | null
 ) {
   const submitting = operation !== false
   const available =
@@ -697,6 +706,9 @@ function renderAgentMergeRow(
       ? saved?.allowed_actions.includes(action) || selected.includes(action)
       : available.includes(action.toUpperCase())
   )
+  const readOnlySavedActions = [
+    ...new Set((saved?.allowed_actions ?? []).filter(isDisplayableSavedAction)),
+  ].filter(action => !actions.some(known => known === action))
   const selectionRequired =
     editable && !submitting && actions.length > 0 && submission === 'empty'
   const selectionDescription = selectionRequired
@@ -745,7 +757,10 @@ function renderAgentMergeRow(
                 <p>No actions are available for this pull request.</p>
               ) : available.some(
                   action =>
-                    !actions.some(known => known.toUpperCase() === action)
+                    !actions.some(known => known.toUpperCase() === action) &&
+                    !readOnlySavedActions.some(
+                      saved => saved.toUpperCase() === action
+                    )
                 ) ? (
                 <p>Some available actions aren't shown in GitHub Desktop.</p>
               ) : null}
@@ -765,7 +780,33 @@ function renderAgentMergeRow(
                   }
                 />
               ))}
+              {readOnlySavedActions.map(action => {
+                const known = agentMergeActions.find(known => known === action)
+                return (
+                  <Checkbox
+                    key={action}
+                    label={
+                      known === undefined
+                        ? action
+                        : getAgentMergeActionLabel(known)
+                    }
+                    disabled={true}
+                    ariaDescribedBy="agent-merge-read-only"
+                    value={CheckboxValue.On}
+                  />
+                )
+              })}
             </fieldset>
+          )}
+          {readOnlySavedActions.length > 0 && (
+            <div>
+              <span id="agent-merge-read-only">
+                These actions are read-only in GitHub Desktop.
+              </span>{' '}
+              {pullRequestURL !== null && (
+                <LinkButton uri={pullRequestURL}>Manage on GitHub</LinkButton>
+              )}
+            </div>
           )}
           {(operation === 'update' || (editable && actions.length > 0)) && (
             <>
