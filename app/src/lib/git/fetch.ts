@@ -1,10 +1,41 @@
 import { git, IGitStringExecutionOptions } from './core'
+import { getConfigValue } from './config'
 import { Repository } from '../../models/repository'
 import { IFetchProgress } from '../../models/progress'
 import { FetchProgressParser, executionOptionsWithProgress } from '../progress'
 import { IRemote } from '../../models/remote'
 import { ITrackingBranch } from '../../models/branch'
 import { envForRemoteOperation } from './environment'
+
+/**
+ * In E2E runs (`__E2E__ && DESKTOP_E2E=1`), synthetic GitHub-backed fixture
+ * repositories keep `remote.<name>.url` as `https://github.com/...` so Desktop
+ * associates a `GitHubRepository`, while pointing `remote.<name>.pushurl` at a
+ * local bare repository so `git push` works offline. Redirecting fetch/pull
+ * via `-c url.<pushurl>.insteadOf=<remote.url>` keeps fetch/pull offline too
+ * without altering `git remote -v` output.
+ */
+export async function getE2ELocalPushUrlOverrideArgs(
+  repository: Repository,
+  remote: IRemote
+): Promise<ReadonlyArray<string>> {
+  if (!__E2E__ || process.env.DESKTOP_E2E !== '1') {
+    return []
+  }
+  const pushUrl = await getConfigValue(
+    repository,
+    `remote.${remote.name}.pushurl`,
+    true
+  ).catch(() => null)
+  if (
+    pushUrl &&
+    !/^(?:https?:\/\/|ssh:\/\/|git@)/i.test(pushUrl) &&
+    remote.url
+  ) {
+    return ['-c', `url.${pushUrl}.insteadOf=${remote.url}`]
+  }
+  return []
+}
 
 async function getFetchArgs(
   remote: string,
@@ -84,7 +115,14 @@ export async function fetch(
     progressCallback({ kind, title, value: 0, remote: remote.name })
   }
 
-  const args = await getFetchArgs(remote.name, progressCallback)
+  const e2eOverrideArgs = await getE2ELocalPushUrlOverrideArgs(
+    repository,
+    remote
+  )
+  const args = [
+    ...e2eOverrideArgs,
+    ...(await getFetchArgs(remote.name, progressCallback)),
+  ]
 
   await git(args, repository.path, 'fetch', opts)
 }
@@ -95,8 +133,12 @@ export async function fetchRefspec(
   remote: IRemote,
   refspec: string
 ): Promise<void> {
+  const e2eOverrideArgs = await getE2ELocalPushUrlOverrideArgs(
+    repository,
+    remote
+  )
   await git(
-    ['fetch', '--', remote.name, refspec],
+    [...e2eOverrideArgs, 'fetch', '--', remote.name, refspec],
     repository.path,
     'fetchRefspec',
     {

@@ -91,7 +91,8 @@ export class About extends React.Component<IAboutProps> {
   private get canCheckForUpdates() {
     return (
       __RELEASE_CHANNEL__ !== 'development' ||
-      this.props.allowDevelopment === true
+      this.props.allowDevelopment === true ||
+      (__E2E__ && process.env.DESKTOP_E2E === '1')
     )
   }
 

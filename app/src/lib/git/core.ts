@@ -255,6 +255,55 @@ export async function git(
   name: string,
   options?: IGitExecutionOptions
 ): Promise<IGitResult> {
+  if (__E2E__ && process.env.DESKTOP_E2E === '1') {
+    type GitDelayEntry = number | { delayMs: number; skipCalls?: number }
+    const delays = (
+      globalThis as { __desktopE2EGitDelays?: Record<string, GitDelayEntry> }
+    ).__desktopE2EGitDelays
+    if (delays) {
+      let subcmd = ''
+      for (let i = 0; i < args.length; i++) {
+        const a = args[i]
+        if (
+          a === '-c' ||
+          a === '-C' ||
+          a === '--git-dir' ||
+          a === '--work-tree'
+        ) {
+          i++
+          continue
+        }
+        if (a.startsWith('-')) {
+          continue
+        }
+        subcmd = a
+        break
+      }
+      const key =
+        delays[name] !== undefined
+          ? name
+          : delays[subcmd] !== undefined
+          ? subcmd
+          : delays['*'] !== undefined
+          ? '*'
+          : undefined
+      const entry = key !== undefined ? delays[key] : undefined
+      let delayMs = 0
+      if (typeof entry === 'number') {
+        delayMs = entry
+      } else if (entry && entry.delayMs > 0) {
+        if (entry.skipCalls && entry.skipCalls > 0) {
+          entry.skipCalls -= 1
+        } else {
+          delayMs = entry.delayMs
+        }
+      }
+      if (delayMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, delayMs))
+      }
+    }
+  }
+
   const defaultOptions: IGitExecutionOptions = {
     successExitCodes: new Set([0]),
     expectedErrors: new Set(),
