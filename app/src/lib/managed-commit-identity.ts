@@ -72,25 +72,15 @@ export function migrateManagedCommitIdentity(
     return identities
   }
 
-  const existingNext = identities.find(i => getAccountKey(i) === nextKey)
-  const nameOverridden = existingNext?.nameOverridden || previous.nameOverridden
-  const emailOverridden =
-    existingNext?.emailOverridden || previous.emailOverridden
   const migrated: IManagedCommitIdentity = {
     endpoint: account.endpoint,
     login: account.login,
-    name: existingNext?.nameOverridden
-      ? existingNext.name
-      : previous.nameOverridden
-      ? previous.name
-      : account.friendlyName,
-    email: existingNext?.emailOverridden
-      ? existingNext.email
-      : previous.emailOverridden
+    name: previous.nameOverridden ? previous.name : account.friendlyName,
+    email: previous.emailOverridden
       ? previous.email
       : lookupPreferredEmail(account),
-    nameOverridden,
-    emailOverridden,
+    nameOverridden: previous.nameOverridden,
+    emailOverridden: previous.emailOverridden,
   }
 
   return identities.flatMap(identity => {

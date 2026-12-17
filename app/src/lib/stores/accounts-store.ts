@@ -107,6 +107,7 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     Account,
     ReadonlyArray<Account>
   >()
+  private readonly pendingPreviousLogins = new Map<string, string>()
   private readonly loginMigrationHandlers = new Set<
     (migration: IAccountLoginMigration) => void | Promise<void>
   >()
@@ -404,6 +405,25 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
       this.retiredOnSignIn.set(account, stale)
     }
 
+    const pendingPreviousLogin = this.pendingPreviousLogins.get(key)
+    if (
+      pendingPreviousLogin !== undefined &&
+      pendingPreviousLogin.toLowerCase() !== account.login.toLowerCase() &&
+      !stale.some(
+        s => s.login.toLowerCase() === pendingPreviousLogin.toLowerCase()
+      )
+    ) {
+      this.commitIdentitySettings = {
+        ...this.commitIdentitySettings,
+        identities: migrateManagedCommitIdentity(
+          this.commitIdentitySettings.identities,
+          { endpoint: account.endpoint, login: pendingPreviousLogin },
+          account,
+          true
+        ),
+      }
+    }
+
     const staleSet = new Set(stale)
     const existing = this.accounts.findIndex(a => getAccountKey(a) === key)
     if (existing !== -1) {
@@ -446,6 +466,10 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     previousLogin?: string
   ): Promise<Account | null> {
     await this.loadingPromise
+    const accountKey = getAccountKey(account)
+    if (previousLogin !== undefined) {
+      this.pendingPreviousLogins.set(accountKey, previousLogin)
+    }
     let authenticatedAccount: Account
     try {
       authenticatedAccount = await this.credentials.add(account, credential)
@@ -464,6 +488,10 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
         )
       }
       return null
+    } finally {
+      if (this.pendingPreviousLogins.get(accountKey) === previousLogin) {
+        this.pendingPreviousLogins.delete(accountKey)
+      }
     }
 
     const retired = this.retiredOnSignIn.get(authenticatedAccount) ?? []
@@ -481,19 +509,6 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
         login => login.toLowerCase() === previousLogin.toLowerCase()
       )
     ) {
-      const migratedIdentities = migrateManagedCommitIdentity(
-        this.commitIdentitySettings.identities,
-        { endpoint: authenticatedAccount.endpoint, login: previousLogin },
-        authenticatedAccount,
-        true
-      )
-      if (migratedIdentities !== this.commitIdentitySettings.identities) {
-        this.commitIdentitySettings = {
-          ...this.commitIdentitySettings,
-          identities: migratedIdentities,
-        }
-        this.saveCommitIdentitySettings()
-      }
       migratedLogins.push(previousLogin)
     }
 
