@@ -923,6 +923,53 @@ describe('StatsStore', () => {
       assert.strictEqual(remaining?.commits, 1)
     })
 
+    it('preserves repeated commits in the same write-access repo during post', async () => {
+      statsDb = await createStatsDb()
+      const payloads: Array<Record<string, any>> = []
+      const postStarted = createDeferred<void>()
+      const releasePost = createDeferred<Response>()
+
+      const store = new StatsStore(
+        statsDb,
+        new TestActivityMonitor(),
+        async body => {
+          payloads.push(body)
+          if (payloads.length === 1) {
+            postStarted.resolve()
+            return releasePost.promise
+          }
+          return new Response(null, { status: 200 })
+        }
+      )
+
+      await store.increment('commitsToRepositoryWithoutWriteAccess', 1)
+      store.recordRepositoryCommitedInWithoutWriteAccess(10)
+
+      const reportPromise = store.reportStats([], [])
+      await postStarted.promise
+
+      await store.increment('commitsToRepositoryWithoutWriteAccess', 1)
+      store.recordRepositoryCommitedInWithoutWriteAccess(10)
+
+      releasePost.resolve(new Response(null, { status: 200 }))
+      await reportPromise
+
+      localStorage.removeItem('last-daily-stats-report')
+      await store.reportStats([], [])
+
+      assert.strictEqual(payloads.length, 2)
+      assert.strictEqual(payloads[0].commitsToRepositoryWithoutWriteAccess, 1)
+      assert.strictEqual(
+        payloads[0].repositoriesCommittedInWithoutWriteAccess,
+        1
+      )
+      assert.strictEqual(payloads[1].commitsToRepositoryWithoutWriteAccess, 1)
+      assert.strictEqual(
+        payloads[1].repositoriesCommittedInWithoutWriteAccess,
+        1
+      )
+    })
+
     it('clears dailyMeasures completely when no concurrent writes occur', async () => {
       statsDb = await createStatsDb()
       const activityMonitor = new TestActivityMonitor()

@@ -809,6 +809,8 @@ export class StatsStore implements IStatsStore {
   private optOut: boolean
   private usesShortLivedToken = false
   private reportingStats = false
+  private repositoriesCommittedInWithoutWriteAccessDuringReport: Set<number> | null =
+    null
 
   public constructor(
     private readonly db: StatsDatabase,
@@ -911,7 +913,11 @@ export class StatsStore implements IStatsStore {
 
     try {
       const now = Date.now()
-      const snapshot = await this.getDailyStatsSnapshot(accounts, repositories)
+      const snapshot = await this.getDailyStatsSnapshot(
+        accounts,
+        repositories,
+        true
+      )
 
       if (await this.postDailyStats(snapshot.payload)) {
         await this.clearReportedDailyStats(snapshot)
@@ -919,6 +925,7 @@ export class StatsStore implements IStatsStore {
       }
     } finally {
       this.reportingStats = false
+      this.repositoriesCommittedInWithoutWriteAccessDuringReport = null
     }
   }
 
@@ -981,39 +988,46 @@ export class StatsStore implements IStatsStore {
    * measures, launches, or activity recorded while the report was in flight.
    */
   private async clearReportedDailyStats(snapshot: IDailyStatsSnapshot) {
-    if (snapshot.launchKeys.length > 0) {
-      await this.db.launches.bulkDelete([...snapshot.launchKeys])
-    }
+    await this.db.transaction(
+      'rw',
+      this.db.launches,
+      this.db.dailyMeasures,
+      async () => {
+        if (snapshot.launchKeys.length > 0) {
+          await this.db.launches.bulkDelete([...snapshot.launchKeys])
+        }
 
-    await this.db.transaction('rw', this.db.dailyMeasures, async () => {
-      const current = await this.db.dailyMeasures.limit(1).first()
-      if (current === undefined) {
-        return
-      }
+        const current = await this.db.dailyMeasures.limit(1).first()
+        if (current === undefined) {
+          return
+        }
 
-      const currentWithDefaults: IDailyMeasures = {
-        ...DefaultDailyMeasures,
-        ...current,
-      }
-      const { remaining, hasRemainingData } = subtractReportedDailyMeasures(
-        currentWithDefaults,
-        snapshot.dailyMeasures
-      )
+        const currentWithDefaults: IDailyMeasures = {
+          ...DefaultDailyMeasures,
+          ...current,
+        }
+        const { remaining, hasRemainingData } = subtractReportedDailyMeasures(
+          currentWithDefaults,
+          snapshot.dailyMeasures
+        )
 
-      if (hasRemainingData) {
-        await this.db.dailyMeasures.put({ ...remaining, id: current.id })
-      } else {
-        await this.db.dailyMeasures.clear()
+        if (hasRemainingData) {
+          await this.db.dailyMeasures.put({ ...remaining, id: current.id })
+        } else {
+          await this.db.dailyMeasures.clear()
+        }
       }
-    })
+    )
 
     if (snapshot.repositoriesCommittedInWithoutWriteAccessIds.length > 0) {
       const reportedIds = new Set(
         snapshot.repositoriesCommittedInWithoutWriteAccessIds
       )
+      const repeatedIds =
+        this.repositoriesCommittedInWithoutWriteAccessDuringReport
       const remainingIds = getNumberArray(
         RepositoriesCommittedInWithoutWriteAccessKey
-      ).filter(id => !reportedIds.has(id))
+      ).filter(id => !reportedIds.has(id) || repeatedIds?.has(id) === true)
       if (remainingIds.length > 0) {
         setNumberArray(
           RepositoriesCommittedInWithoutWriteAccessKey,
@@ -1051,7 +1065,8 @@ export class StatsStore implements IStatsStore {
   /** Get the daily stats and a snapshot of the backing store records included. */
   private async getDailyStatsSnapshot(
     accounts: ReadonlyArray<Account>,
-    repositories: ReadonlyArray<Repository>
+    repositories: ReadonlyArray<Repository>,
+    trackConcurrentRepoIds = false
   ): Promise<IDailyStatsSnapshot> {
     const { launchStats, launchKeys } = await this.getAverageLaunchStats()
     const dailyMeasures = await this.getDailyMeasures()
@@ -1069,6 +1084,9 @@ export class StatsStore implements IStatsStore {
     const repositoriesCommittedInWithoutWriteAccessIds = getNumberArray(
       RepositoriesCommittedInWithoutWriteAccessKey
     )
+    if (trackConcurrentRepoIds) {
+      this.repositoriesCommittedInWithoutWriteAccessDuringReport = new Set()
+    }
     const repositoriesCommittedInWithoutWriteAccess =
       repositoriesCommittedInWithoutWriteAccessIds.length
     const diffMode = getShowSideBySideDiff() ? 'split' : 'unified'
@@ -1549,6 +1567,9 @@ export class StatsStore implements IStatsStore {
   public recordRepositoryCommitedInWithoutWriteAccess(
     gitHubRepositoryDbId: number
   ) {
+    this.repositoriesCommittedInWithoutWriteAccessDuringReport?.add(
+      gitHubRepositoryDbId
+    )
     const ids = getNumberArray(RepositoriesCommittedInWithoutWriteAccessKey)
     if (!ids.includes(gitHubRepositoryDbId)) {
       setNumberArray(RepositoriesCommittedInWithoutWriteAccessKey, [
