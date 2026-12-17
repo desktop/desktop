@@ -25,6 +25,7 @@ import {
   IAPIAgentMergeEnrollment,
 } from '../../../src/lib/api'
 import { Account } from '../../../src/models/account'
+import { APIError } from '../../../src/lib/http'
 import { createMockAPI } from '../../helpers/mock-api'
 import { deferred } from '../../helpers/copilot-assisted-commit'
 import { ICombinedRefCheck } from '../../../src/lib/ci-checks/ci-checks'
@@ -262,8 +263,14 @@ describe('Current branch pull request button', () => {
     readonly [GitHubRepository, number, ReadonlyArray<string>]
   > = []
   let updateEnrollment: () => Promise<IAPIAgentMergeEnrollment | null>
+  let disableEnrollment: () => Promise<boolean>
+  const disables: Array<readonly [GitHubRepository, Repository, number]> = []
   const rowProps = {
     dispatcher: createMockDispatcher({
+      disableAgentMergeEnrollment: (...args) => {
+        disables.push(args)
+        return disableEnrollment()
+      },
       updateAgentMergeEnrollment: (repository, _local, prNumber, actions) => {
         updates.push([repository, prNumber, actions])
         return updateEnrollment()
@@ -296,6 +303,8 @@ describe('Current branch pull request button', () => {
     capabilityRequests.length = 0
     fetchEnrollment = async () => null
     updates.length = 0
+    disables.length = 0
+    disableEnrollment = async () => true
     updateEnrollment = async () => {
       throw new Error('Unexpected agent merge write')
     }
@@ -1279,6 +1288,119 @@ describe('Current branch pull request button', () => {
     return view
   }
 
+  const unassign = { name: 'Unassign Copilot' }
+  const canDisable = { ...capabilities, viewerCanDisableAgentMerge: true }
+  const unassigned = 'Copilot unassigned from this pull request.'
+
+  it('unassigns without edit permission and refreshes both reads once', async () => {
+    const view = await openEnrolledRow(['future_action'], {
+      ...canDisable,
+      agentMerge: null,
+    })
+    const pending = deferred<boolean>()
+    disableEnrollment = () => pending.promise
+    const button = view.getByRole('button', unassign)
+    fireEvent.click(button)
+    fireEvent.click(button)
+    assert.ok(view.getByRole('button', { name: 'Unassigning…' }))
+    assert.strictEqual(view.queryByRole('button', apply), null)
+    assert.deepStrictEqual(disables, [[remote, rowProps.localRepository, 42]])
+    fetchEnrollment = async () => null
+    pending.resolve(true)
+    assert.ok(await view.findByText(unassigned))
+    assert.strictEqual(view.queryByRole('button', unassign), null)
+    assert.strictEqual(requests.length, 2)
+    assert.deepStrictEqual(capabilityRequests, requests)
+  })
+
+  it('distinguishes a successful DELETE from a failed refresh', async () => {
+    const view = await openEnrolledRow([], canDisable)
+    fetchEnrollment = () => Promise.reject(new TypeError('offline'))
+    fireEvent.click(view.getByRole('button', unassign))
+    assert.ok(await view.findByText('Could not load agent merge status'))
+    assert.ok(view.getByText(unassigned))
+    assert.strictEqual(view.queryByRole('button', unassign), null)
+  })
+
+  it('blocks Apply during unassignment and refreshes after a denial', async () => {
+    const view = await openEnrolledRow(['fix_ci'], {
+      ...canEnroll,
+      viewerCanDisableAgentMerge: true,
+    })
+    fireEvent.click(
+      view.getByRole('checkbox', { name: 'Address review feedback' })
+    )
+    disableEnrollment = async () => {
+      throw new APIError(new Response(null, { status: 403 }), null)
+    }
+    fetchCapabilities = async () => canEnroll
+    fireEvent.click(view.getByRole('button', unassign))
+    fireEvent.click(view.getByRole('button', apply))
+    assert.strictEqual(updates.length, 0)
+    assert.match(
+      (await view.findByRole('alert')).textContent ?? '',
+      /didn't allow you to unassign/
+    )
+    await view.findByText(watching)
+    assert.strictEqual(view.queryByRole('button', unassign), null)
+    assert.strictEqual(capabilityRequests.length, 2)
+  })
+
+  it('does not imply success when the account becomes unavailable', async () => {
+    const view = await openEnrolledRow([], canDisable)
+    disableEnrollment = async () => false
+    fireEvent.click(view.getByRole('button', unassign))
+    assert.match(
+      (await view.findByRole('alert')).textContent ?? '',
+      /unavailable/
+    )
+    assert.ok(await view.findByText(watching))
+    assert.strictEqual(view.queryByText(unassigned), null)
+  })
+
+  it('requires fresh enrollment and explicit disable permission', async () => {
+    const view = await openEnrolledRow([], canEnroll)
+    assert.strictEqual(view.queryByRole('button', unassign), null)
+    const pending = deferred<IAPIAgentMergeEnrollment>()
+    fetchEnrollment = () => pending.promise
+    fetchCapabilities = async () => canDisable
+    setFocus(false)
+    setFocus(true)
+    await view.findByText(/disable allowed/)
+    assert.strictEqual(view.queryByRole('button', unassign), null)
+    pending.resolve(enrollment)
+    await view.findByRole('button', unassign)
+    fetchCapabilities = async () => ({
+      ...canDisable,
+      viewerCanDisableAgentMerge: null,
+    })
+    setFocus(false)
+    setFocus(true)
+    assert.strictEqual(view.queryByRole('button', unassign), null)
+    await view.findByText(/disable unknown/)
+    assert.strictEqual(view.queryByRole('button', unassign), null)
+  })
+
+  for (const result of [true, false]) {
+    it(`ignores unassign result ${result} after switching accounts`, async () => {
+      const view = await openEnrolledRow([], canDisable)
+      const pending = deferred<boolean>()
+      disableEnrollment = () => pending.promise
+      fireEvent.click(view.getByRole('button', unassign))
+      view.rerender(
+        <AgentMergeRow {...rowProps} account={otherAccount} pullRequest={pr} />
+      )
+      await view.findByText(watching)
+      pending.resolve(result)
+      await new Promise(resolve => setTimeout(resolve, 0))
+      fireEvent.click(view.getByRole('button', disclosure))
+      assert.strictEqual(view.queryByRole('alert'), null)
+      assert.ok(view.getByText(watching))
+      assert.strictEqual(requests.length, 2)
+      assert.deepStrictEqual(capabilityRequests, requests)
+    })
+  }
+
   it('applies a changed selection once, preserving unknown and unavailable saved actions', async () => {
     const view = await openEnrolledRow()
     const button = view.getByRole('button', apply)
@@ -1420,7 +1542,7 @@ describe('Current branch pull request button', () => {
     })
   }
 
-  it('keeps explicit permissions on blur and renders no write controls', async () => {
+  it('keeps explicit permissions on blur but cannot unassign until refreshed', async () => {
     const interactive = (view: ReturnType<typeof render>) =>
       Array.from(
         view.container.querySelectorAll<HTMLElement>(
@@ -1446,12 +1568,16 @@ describe('Current branch pull request button', () => {
     })
     const granted = `${permissionsPrefix} enable not allowed; disable allowed.`
     assert.ok(await view.findByText(granted))
+    const button = view.getByRole('button', unassign)
+    assert.deepStrictEqual(interactive(view), [
+      view.getByRole('button', disclosure),
+      button,
+    ])
     setFocus(false)
     assert.ok(view.getByText(granted))
     assert.strictEqual(view.queryByText(permissionsUnavailable), null)
-    assert.deepStrictEqual(interactive(view), [
-      view.getByRole('button', disclosure),
-    ])
+    fireEvent.click(button)
+    assert.strictEqual(disables.length, 0)
 
     fetchCapabilities = async () => {
       throw new Error('GraphQL access unavailable')
