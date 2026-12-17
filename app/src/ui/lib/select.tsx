@@ -18,6 +18,9 @@ interface ISelectProps {
   /** Whether or not the select control is disabled. False by default. */
   readonly disabled?: boolean
 
+  /** The id of an element describing the select control. */
+  readonly ariaDescribedBy?: string
+
   /** Called when the user changes the selected valued. */
   readonly onChange?: (event: React.FormEvent<HTMLSelectElement>) => void
 }
@@ -67,6 +70,7 @@ export class Select extends React.Component<ISelectProps, ISelectState> {
           value={this.props.value}
           defaultValue={this.props.defaultValue}
           disabled={this.props.disabled}
+          aria-describedby={this.props.ariaDescribedBy}
         >
           {this.props.children}
         </select>

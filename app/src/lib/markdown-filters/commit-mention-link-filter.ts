@@ -60,7 +60,7 @@ export class CommitMentionLinkFilter implements INodeFilter {
    * Example: /desktop/desktop/commit/6fd7945...6fd7945
    */
   private readonly pullCommitPath =
-    /^pull\/(\d+)\/commits\/(?<sha>[0-9a-f]{7,40})$/
+    /^pull\/(\d+)\/commits\/(?<sha>[0-9a-f]{7,64})$/
 
   /** A regexp that matches a full issue, pull request, or discussion url
    * including the anchor */
@@ -74,7 +74,7 @@ export class CommitMentionLinkFilter implements INodeFilter {
         /(commit|pull|compare)/.source +
         '/' +
         /(\d+\/commits\/)?/.source +
-        /([0-9a-f]{7,40})/.source +
+        /([0-9a-f]{7,64})/.source +
         /\b/.source
     )
   }
@@ -210,7 +210,7 @@ export class CommitMentionLinkFilter implements INodeFilter {
     }
 
     const shas = range.split('...')
-    if (shas.length > 2) {
+    if (shas.length !== 2 || shas[0].length === 0 || shas[1].length === 0) {
       return null
     }
 

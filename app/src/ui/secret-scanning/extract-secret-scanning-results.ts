@@ -36,7 +36,7 @@ export function extractSecretScanningResults(
     }
 
     const locationsRegex =
-      /- commit: (?<commitSha>[a-f0-9]{40})\s+path: (?<path>.*?):(?<lineNumber>\d+)/g
+      /- commit: (?<commitSha>[a-f0-9]{40}(?:[a-f0-9]{24})?)\s+path: (?<path>.*?):(?<lineNumber>\d+)/g
     const locationMatches = [...locationDetails.matchAll(locationsRegex)]
     if (locationMatches.length === 0) {
       log.warn('Unable to parse Push Protection secret locations')

@@ -18,6 +18,9 @@ import { offsetFromNow } from '../../src/lib/offset-from'
 import { unlink } from 'fs/promises'
 import * as path from 'path'
 import noop from 'lodash/noop'
+import { createTempDirectory } from '../helpers/temp'
+import { initGitRepository } from '../../src/lib/git/init'
+import { makeCommit } from '../helpers/repository-scaffolding'
 
 describe('BranchPruner', () => {
   let gitStoreCache: GitStoreCache
@@ -86,6 +89,69 @@ describe('BranchPruner', () => {
 
     assert(!branchesAfterPruning.includes('deleted-branch-1'))
     assert(branchesAfterPruning.includes('not-deleted-branch-1'))
+  })
+
+  it('protects recently checked out branches from pruning with both Git object formats', async t => {
+    for (const objectFormat of ['sha1', 'sha256'] as const) {
+      const repoPath = await createTempDirectory(t)
+      await initGitRepository(repoPath, objectFormat)
+      await exec(['branch', '-m', 'main'], repoPath)
+      const repository = new Repository(repoPath, -1, null, false)
+      await makeCommit(repository, {
+        entries: [{ path: 'file.txt', contents: 'base\n' }],
+        commitMessage: 'Create main',
+      })
+
+      for (const branch of ['recently-checked-out', 'stale-branch']) {
+        await exec(['branch', branch], repoPath)
+        await exec(['config', `branch.${branch}.remote`, '.'], repoPath)
+        await exec(
+          ['config', `branch.${branch}.merge`, `refs/heads/${branch}`],
+          repoPath
+        )
+      }
+
+      await exec(
+        [
+          'reflog',
+          'expire',
+          '--expire=now',
+          '--expire-unreachable=now',
+          '--all',
+        ],
+        repoPath
+      )
+      await exec(['checkout', 'recently-checked-out'], repoPath)
+      await exec(['checkout', 'main'], repoPath)
+
+      const githubRepository = await setupRepository(
+        repoPath,
+        repositoriesStore,
+        repositoriesStateCache,
+        true,
+        'main',
+        new Date(offsetFromNow(-1, 'day'))
+      )
+      const branchPruner = new BranchPruner(
+        githubRepository,
+        gitStoreCache,
+        repositoriesStore,
+        repositoriesStateCache,
+        () => Promise.resolve()
+      )
+
+      await branchPruner.runOnce()
+
+      const branchesAfterPruning = await getBranchesFromGit(githubRepository)
+      assert(
+        branchesAfterPruning.includes('recently-checked-out'),
+        `expected recent branch to be protected in ${objectFormat}`
+      )
+      assert(
+        !branchesAfterPruning.includes('stale-branch'),
+        `expected stale branch to be pruned in ${objectFormat}`
+      )
+    }
   })
 
   it('does not prune if the last prune date is less than 24 hours ago', async t => {
