@@ -1556,7 +1556,13 @@ describe('Current branch pull request button', () => {
       assert.ok(view.queryByRole('alertdialog') === null)
       assert.ok(view.getByRole('dialog', checks))
 
+      // Resuming the trap keeps focus where the dialog returned it.
+      review.focus()
       view.setBehindDialog(false)
+      await new Promise(resolve => setTimeout(resolve, 0))
+      assert.ok(document.activeElement === review)
+
+      review.blur()
       fireEvent.keyDown(document.body, { key: 'Escape' })
       assert.ok(view.getByRole('alertdialog', discardPrompt))
       assert.ok(view.getByRole('dialog', checks))
@@ -1566,8 +1572,6 @@ describe('Current branch pull request button', () => {
           checked: true,
         })
       )
-      // Resuming the trap restores initial focus on the next tick.
-      await new Promise(resolve => setTimeout(resolve, 0))
     } finally {
       dialog.remove()
     }
