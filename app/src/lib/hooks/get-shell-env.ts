@@ -16,20 +16,46 @@ export type ShellEnvResult =
 const defaultWindowsPathExt =
   '.COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC'
 
-function getShellSpawnEnv(): NodeJS.ProcessEnv {
-  if (!__WIN32__) {
-    return {}
-  }
+const windowsUserProfileEnvVars = [
+  'HOME',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'USERPROFILE',
+  'LOCALAPPDATA',
+  'APPDATA',
+  'TEMP',
+  'TMP',
+]
 
+const findEnvValue = (env: NodeJS.ProcessEnv, name: string) =>
+  Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1]
+
+export const getWindowsShellSpawnEnv = (
+  env: NodeJS.ProcessEnv
+): NodeJS.ProcessEnv => {
   // Node/libuv omits PATHEXT when spawning with an empty env object on Windows,
   // which causes PowerShell to initialize PATHEXT to just ".CPL" and break
   // extensionless lookup for tools like git, git-lfs, or .cmd shims in hooks.
-  const pathExt =
-    Object.entries(process.env).find(
-      ([key]) => key.toUpperCase() === 'PATHEXT'
-    )?.[1] || defaultWindowsPathExt
+  const spawnEnv: NodeJS.ProcessEnv = {
+    PATHEXT: findEnvValue(env, 'PATHEXT') || defaultWindowsPathExt,
+  }
 
-  return { PATHEXT: pathExt }
+  // Git Bash uses these variables to reconstruct the user's profile folders.
+  // Forward only these standard Windows variables rather than Desktop's whole
+  // environment so the login shell remains the source of truth.
+  for (const name of windowsUserProfileEnvVars) {
+    const value = findEnvValue(env, name)
+
+    if (value !== undefined) {
+      spawnEnv[name] = value
+    }
+  }
+
+  return spawnEnv
+}
+
+function getShellSpawnEnv(): NodeJS.ProcessEnv {
+  return __WIN32__ ? getWindowsShellSpawnEnv(process.env) : {}
 }
 
 export const getShellEnv = async (
