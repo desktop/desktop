@@ -1175,6 +1175,7 @@ describe('Current branch pull request button', () => {
   })
 
   const watchAndFix = { name: 'Watch and fix' }
+  const selectionRequired = 'Select at least one action.'
   const canEnroll = { ...capabilities, viewerCanEnableAgentMerge: true }
 
   async function openUnenrolledRow(props = {}) {
@@ -1192,6 +1193,34 @@ describe('Current branch pull request button', () => {
     await view.findByRole('button', watchAndFix)
     return view
   }
+
+  it('guides focus to an action and blocks enrollment with an empty selection', async () => {
+    fetchCapabilities = async () => canEnroll
+    const view = toolbar(pr, successfulChecks, { account: enabledAccount })
+    fireEvent.click(view.getByRole('button', { name }))
+    await view.findByText(/enable allowed/)
+    fireEvent.click(view.getByRole('button', disclosure))
+    const first = view.getByRole('checkbox', {
+      name: 'Fix failed Actions workflows',
+    })
+    const button = view.getByRole('button', watchAndFix)
+    assert.ok(first === document.activeElement, 'first action receives focus')
+    assert.strictEqual(
+      first.getAttribute('aria-describedby'),
+      button.getAttribute('aria-describedby')
+    )
+    assert.strictEqual(
+      document.getElementById(button.getAttribute('aria-describedby') ?? '')
+        ?.textContent,
+      selectionRequired
+    )
+    fireEvent.click(button)
+    assert.strictEqual(updates.length, 0)
+
+    fireEvent.click(first)
+    assert.strictEqual(view.queryByText(selectionRequired), null)
+    assert.strictEqual(button.getAttribute('aria-disabled'), null)
+  })
 
   it('enrolls an unenrolled pull request once with the selected offered actions', async () => {
     const view = await openUnenrolledRow()
@@ -1293,6 +1322,10 @@ describe('Current branch pull request button', () => {
       )
       assert.strictEqual(view.queryAllByRole('button', watchAndFix).length, 0)
       assert.strictEqual(view.queryAllByRole('checkbox').length, 0)
+      assert.strictEqual(view.queryByText(selectionRequired), null)
+      if (label === 'no actions are offered') {
+        assert.ok(view.getByText(noAvailableActions))
+      }
     })
   }
 
@@ -2027,13 +2060,36 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(updates.length, 1)
   })
 
-  it('explains an unchanged empty saved list without writing', async () => {
+  it('explains an empty saved list without treating it as a draft', async () => {
     const view = await openEnrolledRow([])
     const button = view.getByRole('button', apply)
     assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
-    assert.ok(view.getByText(noChanges))
+    assert.ok(view.getByText(selectionRequired))
     fireEvent.click(button)
     assert.strictEqual(updates.length, 0)
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.strictEqual(view.queryByText('Unsaved changes'), null)
+  })
+
+  it('announces when the last action is deselected without moving focus or writing', async () => {
+    const view = await openEnrolledRow(['respond_to_reviewers'])
+    const checkbox = view.getByRole('checkbox', { checked: true })
+    checkbox.focus()
+    fireEvent.click(checkbox)
+    const message = view.getByText(selectionRequired)
+    assert.strictEqual(
+      message.closest('[aria-live="polite"]')?.textContent,
+      selectionRequired
+    )
+    assert.ok(checkbox === document.activeElement, 'focus stays on the action')
+    const button = view.getByRole('button', apply)
+    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
+    fireEvent.click(button)
+    assert.strictEqual(updates.length, 0)
+
+    fireEvent.click(checkbox)
+    assert.ok(view.getByText(noChanges))
+    assert.strictEqual(view.queryByText(selectionRequired), null)
   })
 
   for (const allowed_actions of [null, undefined, 'fix_ci']) {
