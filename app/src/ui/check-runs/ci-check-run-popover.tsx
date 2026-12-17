@@ -49,6 +49,7 @@ import groupBy from 'lodash/groupBy'
 import { toSentence } from '../../lib/to_sentence'
 import {
   AgentMergeAction,
+  AgentMergeErrorKind,
   agentMergeActions,
   canReplaceAgentMergeActions,
   getAgentMergeActionLabel,
@@ -148,7 +149,15 @@ interface IAgentMergeRowState {
   /** Whether the saved actions may be stale until a refresh reads them. */
   readonly enrollmentPending: boolean
   readonly confirmingDiscard: boolean
+  readonly enrollmentError: AgentMergeErrorKind | null
+  readonly capabilitiesError: AgentMergeErrorKind | null
+  /** Whether an apply failed without confirming that GitHub rejected it. */
+  readonly saveUnconfirmed: boolean
 }
+
+// GraphQL reports errors with HTTP 200, so unknown failures may be permanent.
+const isRecoverable = (kind: AgentMergeErrorKind | null) =>
+  kind === 'unavailable'
 
 type AgentMergeIdentity = Pick<IAgentMergeRowProps, 'account' | 'pullRequest'>
 const agentMergeIdentity = ({ account, pullRequest }: AgentMergeIdentity) =>
@@ -178,6 +187,9 @@ export class AgentMergeRow extends React.PureComponent<
     writeError: null,
     enrollmentPending: false,
     confirmingDiscard: false,
+    enrollmentError: null,
+    capabilitiesError: null,
+    saveUnconfirmed: false,
   }
 
   public componentDidMount() {
@@ -202,12 +214,16 @@ export class AgentMergeRow extends React.PureComponent<
         submitting: false,
         unassigned: false,
         writeError: null,
+        enrollmentError: null,
+        capabilitiesError: null,
+        saveUnconfirmed: false,
       })
       this.refresh()
     } else if (
       this.state.selectedActions !== null &&
       (this.state.visibilityDenied ||
         (!this.isReading() &&
+          !this.canRetryRead() &&
           (!this.canEditActions() ||
             JSON.stringify(this.getDraftBasis()) !==
               JSON.stringify(this.state.draftBasis))))
@@ -230,6 +246,21 @@ export class AgentMergeRow extends React.PureComponent<
 
   private invalidateRead = () => {
     this.activeRead = null
+  }
+
+  /** Whether reads failed only in ways a fresh read might resolve. */
+  private canRetryRead() {
+    const { enrollmentError, capabilitiesError, saveUnconfirmed } = this.state
+    const errors = [enrollmentError, capabilitiesError]
+    return (
+      errors.every(kind => kind === null || isRecoverable(kind)) &&
+      (saveUnconfirmed || errors.some(isRecoverable))
+    )
+  }
+
+  private onTryAgain = () => {
+    this.invalidateRead()
+    this.refresh()
   }
 
   private hasUnsavedChanges() {
@@ -323,36 +354,43 @@ export class AgentMergeRow extends React.PureComponent<
     const api = API.fromAccount(account)
     api
       .fetchAgentMergeEnrollment(owner.login, name, prNumber)
-      .catch<'error'>(error => {
+      .catch(error => {
         log.warn('Could not load Copilot agent merge enrollment', error)
-        return 'error'
+        return getAgentMergeErrorKind(error)
       })
       .then(enrollment => {
         if (this.activeRead === read) {
+          const failed = typeof enrollment === 'string'
           this.setState({
             // A malformed saved list can't be shown or replaced safely.
             enrollment:
-              typeof enrollment === 'string' ||
               enrollment === null ||
-              Array.isArray(enrollment.allowed_actions)
+              (!failed && Array.isArray(enrollment.allowed_actions))
                 ? enrollment
                 : 'error',
             unassigned:
-              this.state.unassigned &&
-              (enrollment === null || enrollment === 'error'),
+              this.state.unassigned && (enrollment === null || failed),
             enrollmentPending: false,
+            enrollmentError: failed ? enrollment : null,
+            saveUnconfirmed: this.state.saveUnconfirmed && failed,
+            writeError:
+              this.state.saveUnconfirmed && !failed
+                ? null
+                : this.state.writeError,
           })
         }
       })
     api
       .fetchAgentMergeCapabilities(owner.login, name, prNumber)
-      .catch<'unavailable'>(error => {
+      .catch(error => {
         log.warn('Could not load Copilot agent merge capabilities', error)
-        return 'unavailable'
+        return getAgentMergeErrorKind(error)
       })
-      .then(capabilities => {
+      .then(result => {
         if (this.activeRead === read) {
           this.setState(previous => {
+            const failed = typeof result === 'string'
+            const capabilities = failed ? 'unavailable' : result
             const state =
               typeof capabilities === 'string' ? null : capabilities.state
             // A failed refresh cannot undo a confirmed closure.
@@ -360,6 +398,7 @@ export class AgentMergeRow extends React.PureComponent<
               state === null ? previous.pullRequestClosed : state !== 'OPEN'
             return {
               capabilities,
+              capabilitiesError: failed ? result : null,
               pullRequestClosed: closed,
               selectedActions: closed ? null : previous.selectedActions,
               draftBasis: closed ? null : previous.draftBasis,
@@ -453,7 +492,11 @@ export class AgentMergeRow extends React.PureComponent<
 
   private getSubmission() {
     const { enrollment, selectedActions } = this.state
-    if (typeof enrollment === 'string' || this.state.enrollmentPending) {
+    if (
+      typeof enrollment === 'string' ||
+      this.state.enrollmentPending ||
+      this.state.saveUnconfirmed
+    ) {
       return 'pending'
     }
     const saved = enrollment?.allowed_actions ?? []
@@ -516,8 +559,20 @@ export class AgentMergeRow extends React.PureComponent<
     }
     this.activeWrite = null
     if (result === null || typeof result === 'string') {
-      const msg = getAgentMergeErrorMessage(result ?? 'unavailable', 'update')
-      return this.setState({ submitting: false, writeError: msg })
+      // GitHub may have saved a request that failed without a rejection.
+      const unconfirmed = result === 'unavailable' || result === 'unknown'
+      if (unconfirmed) {
+        // Reads that started before the write can't confirm its outcome.
+        this.invalidateRead()
+      }
+      const msg = unconfirmed
+        ? "GitHub Desktop couldn't confirm whether your agent merge changes were saved."
+        : getAgentMergeErrorMessage(result ?? 'unavailable', 'update')
+      return this.setState({
+        submitting: false,
+        writeError: msg,
+        saveUnconfirmed: unconfirmed,
+      })
     }
     // Earlier reads may predate the write; only a fresh read may replace it.
     this.invalidateRead()
@@ -552,7 +607,11 @@ export class AgentMergeRow extends React.PureComponent<
 
     const write = Symbol()
     this.activeWrite = write
-    this.setState({ submitting: 'disable', writeError: null })
+    this.setState({
+      submitting: 'disable',
+      writeError: null,
+      saveUnconfirmed: false,
+    })
     const { dispatcher, localRepository, pullRequest } = this.props
     const result = await dispatcher
       .disableAgentMergeEnrollment(
@@ -590,10 +649,15 @@ export class AgentMergeRow extends React.PureComponent<
       expanded,
       selectedActions,
       pullRequestClosed,
+      enrollmentError,
+      capabilitiesError,
     } = this.state
     if (visibilityDenied) {
       return null
     }
+    const readDenial = [enrollmentError, capabilitiesError].find(
+      kind => kind !== null && !isRecoverable(kind)
+    )
 
     const status = pullRequestClosed
       ? 'Copilot cannot watch this pull request'
@@ -617,6 +681,12 @@ export class AgentMergeRow extends React.PureComponent<
           <div>{getAgentMergePermissionSummary(capabilities)}</div>
           {!expanded && this.hasUnsavedChanges() && <div>Unsaved changes</div>}
         </div>
+        {readDenial !== undefined && (
+          <p>{getAgentMergeErrorMessage(readDenial, 'read')}</p>
+        )}
+        {this.canRetryRead() && (
+          <Button onClick={this.onTryAgain}>Try again</Button>
+        )}
         {saved !== null && this.renderSavedActions(saved)}
         {this.state.confirmingDiscard && this.hasUnsavedChanges() && (
           <div role="alertdialog" aria-labelledby="agent-merge-discard">
