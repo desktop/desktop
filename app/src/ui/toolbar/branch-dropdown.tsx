@@ -109,6 +109,14 @@ export class BranchDropdown extends React.Component<
   private openedFromPullRequestButton = false
   private checkRunPopover = React.createRef<CICheckRunPopover>()
 
+  /** Whether Branches may open; otherwise Checks asks to discard its draft. */
+  public canOpenBranches() {
+    return (
+      !this.props.showCIStatusPopover ||
+      this.checkRunPopover.current?.requestDismiss() !== false
+    )
+  }
+
   private renderBranchFoldout = (): JSX.Element | null => {
     const repositoryState = this.props.repositoryState
     if (
@@ -284,7 +292,10 @@ export class BranchDropdown extends React.Component<
             {pullRequestButton === null && this.renderPullRequestInfo()}
           </ToolbarDropdown>
           {this.props.showCIStatusPopover &&
-            this.renderPopover(pullRequestButton !== null)}
+            this.renderPopover(
+              pullRequestButton !== null,
+              currentState === 'open'
+            )}
         </Resizable>
         {pullRequestButton}
       </>
@@ -529,7 +540,10 @@ export class BranchDropdown extends React.Component<
     return true
   }
 
-  private renderPopover(hasPullRequestButton: boolean) {
+  private renderPopover(
+    hasPullRequestButton: boolean,
+    isBranchesOpen: boolean
+  ) {
     const pr = this.props.currentPullRequest
     const { checksAnchor } = this.state
     const { tip } = this.props.repositoryState.branchesState
@@ -566,6 +580,8 @@ export class BranchDropdown extends React.Component<
         anchor={checksAnchor}
         ref={this.checkRunPopover}
         closePopover={this.closePopover}
+        isBehindDialog={!this.props.enableFocusTrap}
+        pauseFocusTrap={!this.props.enableFocusTrap || isBranchesOpen}
       />
     )
   }

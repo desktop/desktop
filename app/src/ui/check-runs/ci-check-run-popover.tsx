@@ -102,6 +102,12 @@ interface ICICheckRunPopoverProps {
 
   /** Callback for when popover closes */
   readonly closePopover: (event?: MouseEvent) => void
+
+  /** Whether a dialog in front of Checks owns focus and Escape. */
+  readonly isBehindDialog?: boolean
+
+  /** Whether something in front of Checks owns focus. */
+  readonly pauseFocusTrap?: boolean
 }
 
 interface ICICheckRunPopoverState {
@@ -117,6 +123,8 @@ interface IAgentMergeRowProps {
   readonly pullRequest: PullRequest
   /** Completes a dismissal after the user confirms discarding the draft. */
   readonly onDiscard: () => void
+  /** Whether a dialog in front of Checks owns Escape. */
+  readonly isBehindDialog?: boolean
 }
 
 interface IAgentMergeDraftBasis {
@@ -240,15 +248,28 @@ export class AgentMergeRow extends React.PureComponent<
   }
 
   private onKeyDown = (event: KeyboardEvent) => {
+    const { target } = event
     if (
-      event.key === 'Escape' &&
-      (event.target === document.body ||
-        (event.target instanceof Element &&
-          event.target.closest('.ci-check-list-popover') !== null)) &&
-      this.hasUnsavedChanges()
+      event.key !== 'Escape' ||
+      this.props.isBehindDialog === true ||
+      !this.hasUnsavedChanges()
+    ) {
+      return
+    }
+    // A dialog still closing in front of Checks keeps Escape.
+    const inDialog =
+      target instanceof Element && target.closest('dialog') !== null
+    if (
+      inDialog ||
+      target === document.body ||
+      (target instanceof Element &&
+        target.closest('.ci-check-list-popover') !== null)
     ) {
       event.preventDefault()
       event.stopPropagation()
+      if (inDialog) {
+        return
+      }
       return this.state.confirmingDiscard
         ? this.onKeepEditing()
         : this.requestDismiss()
@@ -1145,6 +1166,7 @@ export class CICheckRunPopover extends React.PureComponent<
               : undefined
           }
           onClickOutside={this.props.closePopover}
+          pauseFocusTrap={this.props.pauseFocusTrap}
         >
           <div className="ci-check-run-list-wrapper">
             {pullRequest !== undefined &&
@@ -1154,6 +1176,7 @@ export class CICheckRunPopover extends React.PureComponent<
                 key={agentMergeIdentity({ account, pullRequest })}
                 ref={this.agentMergeRow}
                 onDiscard={this.props.closePopover}
+                isBehindDialog={this.props.isBehindDialog}
                 dispatcher={this.props.dispatcher}
                 localRepository={this.props.localRepository}
                 account={account}

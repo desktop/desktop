@@ -88,6 +88,8 @@ interface IPopoverProps {
   readonly ariaLabelledby?: string
   readonly ariaDescribedBy?: string
   readonly trapFocus?: boolean // Default: true
+  /** Stops trapping focus and Escape without dismissing. Default: false */
+  readonly pauseFocusTrap?: boolean
   /** Prefer an element within the popover on open, or focus the dialog itself. */
   readonly initialFocusSelector?: string
   readonly decoration?: PopoverDecoration // Default: none
@@ -117,7 +119,12 @@ export class Popover extends React.Component<IPopoverProps, IPopoverState> {
     const initialFocus = selector
       ? () => {
           const dialog = forceUnwrap('No popover', this.containerDivRef.current)
-          return dialog.querySelector<HTMLElement>(selector) ?? dialog
+          const { activeElement } = document
+          // Keep focus already inside, e.g. when a paused trap resumes.
+          return activeElement instanceof HTMLElement &&
+            dialog.contains(activeElement)
+            ? activeElement
+            : dialog.querySelector<HTMLElement>(selector) ?? dialog
         }
       : undefined
     this.focusTrapOptions = {
@@ -427,7 +434,12 @@ export class Popover extends React.Component<IPopoverProps, IPopoverState> {
     )
 
     return trapFocus !== false ? (
-      <FocusTrap focusTrapOptions={this.focusTrapOptions}>{content}</FocusTrap>
+      <FocusTrap
+        focusTrapOptions={this.focusTrapOptions}
+        paused={this.props.pauseFocusTrap === true}
+      >
+        {content}
+      </FocusTrap>
     ) : (
       content
     )
