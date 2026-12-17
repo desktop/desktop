@@ -1,6 +1,7 @@
 import assert from 'node:assert'
 import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 import * as React from 'react'
+import { act } from 'react-dom/test-utils'
 import { ToolbarDropdown } from '../../../src/ui/toolbar/dropdown'
 import { AgentMergeRow } from '../../../src/ui/check-runs/ci-check-run-popover'
 import { BranchDropdown } from '../../../src/ui/toolbar/branch-dropdown'
@@ -142,20 +143,27 @@ describe('Current branch pull request button', () => {
   function toolbar(
     currentPullRequest: PullRequest | null,
     checks: ICombinedRefCheck | null = null,
-    { initiallyOpen = false, account = disabledAccount } = {}
+    {
+      initiallyOpen = false,
+      account = disabledAccount,
+      branchRef = React.createRef<BranchDropdown>(),
+    } = {}
   ) {
     const repository = new Repository('/tmp/test-repo', 1, remote, false)
     const repositoryState = createMinimalRepositoryState({ kind: 'idle' })
     function Toolbar({
       currentPullRequest,
       account,
+      enableFocusTrap = true,
     }: {
       readonly currentPullRequest: PullRequest | null
       readonly account: Account
+      readonly enableFocusTrap?: boolean
     }) {
       const [open, setOpen] = React.useState(initiallyOpen)
       return (
         <BranchDropdown
+          ref={branchRef}
           dispatcher={createMockDispatcher({
             closeFoldout: async () => {},
             tryGetCommitStatus: () => checks,
@@ -177,7 +185,7 @@ describe('Current branch pull request button', () => {
           showCIStatusPopover={open}
           account={account}
           emoji={new Map()}
-          enableFocusTrap={true}
+          enableFocusTrap={enableFocusTrap}
           underlineLinks={false}
         />
       )
@@ -187,9 +195,18 @@ describe('Current branch pull request button', () => {
     )
     return {
       ...view,
+      branchRef,
       update: (nextPR: PullRequest, nextAccount = account) =>
         view.rerender(
           <Toolbar currentPullRequest={nextPR} account={nextAccount} />
+        ),
+      setBehindDialog: (behindDialog: boolean) =>
+        view.rerender(
+          <Toolbar
+            currentPullRequest={currentPullRequest}
+            account={account}
+            enableFocusTrap={!behindDialog}
+          />
         ),
     }
   }
@@ -1494,6 +1511,65 @@ describe('Current branch pull request button', () => {
     const prompt = within(view.getByRole('alertdialog', discardPrompt))
     fireEvent.click(prompt.getByRole('button', { name: 'Keep editing' }))
     assert.ok(document.activeElement === view.getByRole('button', disclosure))
+  })
+
+  it('asks before Branches opens from the menu and leaves clean Checks alone', async () => {
+    const { view, review } = await openDraftInChecks()
+    const branches = view.branchRef.current
+    assert.ok(branches !== null)
+
+    const canOpen = () => {
+      let result: boolean | undefined
+      act(() => {
+        result = branches.canOpenBranches()
+      })
+      return result
+    }
+
+    assert.strictEqual(canOpen(), true)
+    assert.ok(view.queryByRole('alertdialog') === null)
+    assert.ok(view.getByRole('dialog', checks))
+
+    fireEvent.click(review)
+    assert.strictEqual(canOpen(), false)
+    const prompt = within(view.getByRole('alertdialog', discardPrompt))
+    fireEvent.click(prompt.getByRole('button', { name: 'Keep editing' }))
+    assert.ok(view.getByRole('dialog', checks))
+    assert.ok(
+      view.getByRole('checkbox', {
+        name: 'Address review feedback',
+        checked: true,
+      })
+    )
+  })
+
+  it('lets a dialog in front of Checks own Escape without discarding', async () => {
+    const { view, review } = await openDraftInChecks()
+    fireEvent.click(review)
+    const dialog = document.body.appendChild(document.createElement('dialog'))
+    const cancel = dialog.appendChild(document.createElement('button'))
+    try {
+      view.setBehindDialog(true)
+      fireEvent.keyDown(cancel, { key: 'Escape' })
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      assert.ok(view.queryByRole('alertdialog') === null)
+      assert.ok(view.getByRole('dialog', checks))
+
+      view.setBehindDialog(false)
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      assert.ok(view.getByRole('alertdialog', discardPrompt))
+      assert.ok(view.getByRole('dialog', checks))
+      assert.ok(
+        view.getByRole('checkbox', {
+          name: 'Address review feedback',
+          checked: true,
+        })
+      )
+      // Resuming the trap restores initial focus on the next tick.
+      await new Promise(resolve => setTimeout(resolve, 0))
+    } finally {
+      dialog.remove()
+    }
   })
 
   async function openEnrolledRow(

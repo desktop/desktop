@@ -280,6 +280,7 @@ export class App extends React.Component<IAppProps, IAppState> {
   private updateIntervalHandle?: number
 
   private repositoryViewRef = React.createRef<RepositoryView>()
+  private branchDropdown = React.createRef<BranchDropdown>()
 
   /**
    * Gets a value indicating whether or not we're currently showing a
@@ -973,6 +974,10 @@ export class App extends React.Component<IAppProps, IAppState> {
       this.state.currentFoldout.type === FoldoutType.Branch
     ) {
       return this.props.dispatcher.closeFoldout(FoldoutType.Branch)
+    }
+
+    if (this.branchDropdown.current?.canOpenBranches() === false) {
+      return
     }
 
     return this.props.dispatcher.showFoldout({ type: FoldoutType.Branch })
@@ -3883,6 +3888,7 @@ export class App extends React.Component<IAppProps, IAppState> {
 
     return (
       <BranchDropdown
+        ref={this.branchDropdown}
         dispatcher={this.props.dispatcher}
         account={getAccountForRepository(this.state.accounts, repository)}
         isOpen={isOpen}

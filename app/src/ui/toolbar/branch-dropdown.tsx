@@ -109,6 +109,14 @@ export class BranchDropdown extends React.Component<
   private openedFromPullRequestButton = false
   private checkRunPopover = React.createRef<CICheckRunPopover>()
 
+  /** Whether Branches may open; otherwise Checks asks to discard its draft. */
+  public canOpenBranches() {
+    return (
+      !this.props.showCIStatusPopover ||
+      this.checkRunPopover.current?.requestDismiss() !== false
+    )
+  }
+
   private renderBranchFoldout = (): JSX.Element | null => {
     const repositoryState = this.props.repositoryState
     if (
@@ -566,6 +574,7 @@ export class BranchDropdown extends React.Component<
         anchor={checksAnchor}
         ref={this.checkRunPopover}
         closePopover={this.closePopover}
+        isBehindDialog={!this.props.enableFocusTrap}
       />
     )
   }
