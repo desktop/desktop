@@ -152,8 +152,8 @@ interface IAgentMergeRowState {
   readonly confirmingDiscard: boolean
   readonly enrollmentError: AgentMergeErrorKind | null
   readonly capabilitiesError: AgentMergeErrorKind | null
-  /** Whether an apply failed without confirming that GitHub rejected it. */
-  readonly saveUnconfirmed: boolean
+  /** The complete action list sent by an unconfirmed save. */
+  readonly saveUnconfirmed: ReadonlyArray<string> | null
 }
 
 // GraphQL reports errors with HTTP 200, so unknown failures may be permanent.
@@ -190,7 +190,7 @@ export class AgentMergeRow extends React.PureComponent<
     confirmingDiscard: false,
     enrollmentError: null,
     capabilitiesError: null,
-    saveUnconfirmed: false,
+    saveUnconfirmed: null,
   }
 
   public componentDidMount() {
@@ -217,14 +217,16 @@ export class AgentMergeRow extends React.PureComponent<
         writeError: null,
         enrollmentError: null,
         capabilitiesError: null,
-        saveUnconfirmed: false,
+        saveUnconfirmed: null,
       })
       this.refresh()
     } else if (
       this.state.selectedActions !== null &&
       (this.state.visibilityDenied ||
         (!this.isReading() &&
+          this.state.submitting !== 'update' &&
           !this.canRetryRead() &&
+          this.state.saveUnconfirmed === null &&
           (!this.canEditActions() ||
             JSON.stringify(this.getDraftBasis()) !==
               JSON.stringify(this.state.draftBasis))))
@@ -233,6 +235,12 @@ export class AgentMergeRow extends React.PureComponent<
       this.setState({ selectedActions: null })
     } else if (this.state.confirmingDiscard && !this.hasUnsavedChanges()) {
       this.setState({ confirmingDiscard: false })
+    } else if (
+      this.state.saveUnconfirmed !== null &&
+      this.activeRead !== null &&
+      !this.isReading()
+    ) {
+      this.reconcileSave(this.state.saveUnconfirmed)
     }
   }
 
@@ -255,7 +263,7 @@ export class AgentMergeRow extends React.PureComponent<
     const errors = [enrollmentError, capabilitiesError]
     return (
       errors.every(kind => kind === null || isRecoverable(kind)) &&
-      (saveUnconfirmed || errors.some(isRecoverable))
+      (saveUnconfirmed !== null || errors.some(isRecoverable))
     )
   }
 
@@ -373,11 +381,6 @@ export class AgentMergeRow extends React.PureComponent<
               this.state.unassigned && (enrollment === null || failed),
             enrollmentPending: false,
             enrollmentError: failed ? enrollment : null,
-            saveUnconfirmed: this.state.saveUnconfirmed && failed,
-            writeError:
-              this.state.saveUnconfirmed && !failed
-                ? null
-                : this.state.writeError,
           })
         }
       })
@@ -397,6 +400,13 @@ export class AgentMergeRow extends React.PureComponent<
             // A failed refresh cannot undo a confirmed closure.
             const closed =
               state === null ? previous.pullRequestClosed : state !== 'OPEN'
+            const denied =
+              typeof capabilities === 'string' ||
+              capabilities.viewerCanSeeAgentMerge === null
+                ? previous.visibilityDenied
+                : !capabilities.viewerCanSeeAgentMerge
+            const clearSave =
+              (closed || denied) && previous.saveUnconfirmed !== null
             return {
               capabilities,
               capabilitiesError: failed ? result : null,
@@ -405,15 +415,62 @@ export class AgentMergeRow extends React.PureComponent<
               draftBasis: closed ? null : previous.draftBasis,
               confirmingDiscard: !closed && previous.confirmingDiscard,
               // Only a new explicit visibility decision supersedes a denial.
-              visibilityDenied:
-                typeof capabilities === 'string' ||
-                capabilities.viewerCanSeeAgentMerge === null
-                  ? previous.visibilityDenied
-                  : !capabilities.viewerCanSeeAgentMerge,
+              visibilityDenied: denied,
+              saveUnconfirmed: clearSave ? null : previous.saveUnconfirmed,
+              writeError: clearSave ? null : previous.writeError,
             }
           })
         }
       })
+  }
+
+  private reconcileSave(actions: ReadonlyArray<string>) {
+    const { capabilities, draftBasis, enrollmentError, writeError } = this.state
+    if (
+      enrollmentError !== null ||
+      typeof capabilities === 'string' ||
+      capabilities.state !== 'OPEN' ||
+      capabilities.viewerCanSeeAgentMerge !== true
+    ) {
+      return
+    }
+
+    const basis = this.getDraftBasis()
+    const saved = basis?.savedActions ?? null
+    // REST 404 does not prove that the pull request is unenrolled.
+    const verified = saved !== null && canReplaceAgentMergeActions(saved)
+    const matches = (expected: ReadonlyArray<string> | null) =>
+      verified &&
+      expected !== null &&
+      saved.length === expected.length &&
+      saved.every(action => expected.includes(action))
+
+    if (matches(actions)) {
+      this.setState({
+        saveUnconfirmed: null,
+        writeError: null,
+        selectedActions: null,
+      })
+    } else if (
+      matches(draftBasis?.savedActions ?? null) &&
+      this.canEditActions() &&
+      basis?.identity === draftBasis?.identity &&
+      JSON.stringify(basis?.offeredActions) ===
+        JSON.stringify(draftBasis?.offeredActions)
+    ) {
+      this.setState({
+        saveUnconfirmed: null,
+        writeError: null,
+        draftBasis: basis,
+      })
+    } else {
+      const message = verified
+        ? 'Agent merge settings or permissions changed on GitHub. Your draft was kept. Review the settings on GitHub or try checking again.'
+        : "GitHub Desktop couldn't verify the saved agent merge settings. Try checking again or review the pull request on GitHub."
+      if (message !== writeError) {
+        this.setState({ writeError: message })
+      }
+    }
   }
 
   private toggle = () =>
@@ -474,6 +531,7 @@ export class AgentMergeRow extends React.PureComponent<
     const { enrollment, capabilities } = this.state
     if (
       !this.canEditActions() ||
+      this.state.saveUnconfirmed !== null ||
       typeof enrollment === 'string' ||
       typeof capabilities === 'string' ||
       !capabilities.agentMerge?.availableActions?.includes(action.toUpperCase())
@@ -496,7 +554,7 @@ export class AgentMergeRow extends React.PureComponent<
     if (
       typeof enrollment === 'string' ||
       this.state.enrollmentPending ||
-      this.state.saveUnconfirmed
+      this.state.saveUnconfirmed !== null
     ) {
       return 'pending'
     }
@@ -572,7 +630,7 @@ export class AgentMergeRow extends React.PureComponent<
       return this.setState({
         submitting: false,
         writeError: msg,
-        saveUnconfirmed: unconfirmed,
+        saveUnconfirmed: unconfirmed ? actions : null,
       })
     }
     // Earlier reads may predate the write; only a fresh read may replace it.
@@ -611,7 +669,7 @@ export class AgentMergeRow extends React.PureComponent<
     this.setState({
       submitting: 'disable',
       writeError: null,
-      saveUnconfirmed: false,
+      saveUnconfirmed: null,
     })
     const { dispatcher, localRepository, pullRequest } = this.props
     const result = await dispatcher
@@ -704,7 +762,7 @@ export class AgentMergeRow extends React.PureComponent<
       saved,
       capabilities,
       pullRequestClosed,
-      this.canEditActions(),
+      this.canEditActions() && this.state.saveUnconfirmed === null,
       selectedActions,
       this.firstAction,
       this.onActionChange,
@@ -794,7 +852,8 @@ function renderAgentMergeRow(
   const actions = agentMergeActions.filter(action =>
     available === null
       ? saved?.allowed_actions.includes(action) || selected.includes(action)
-      : available.includes(action.toUpperCase())
+      : available.includes(action.toUpperCase()) ||
+        (!editable && selectedActions?.includes(action) === true)
   )
   const readOnlySavedActions = [
     ...new Set((saved?.allowed_actions ?? []).filter(isDisplayableSavedAction)),
