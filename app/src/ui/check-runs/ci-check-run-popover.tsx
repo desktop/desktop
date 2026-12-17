@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { GitHubRepository } from '../../models/github-repository'
 import { Repository } from '../../models/repository'
+import { Account, getAccountKey } from '../../models/account'
 import type { Disposable } from 'event-kit'
 import { Dispatcher } from '../dispatcher'
 import {
@@ -13,8 +14,10 @@ import {
 } from '../../lib/ci-checks/ci-checks'
 import { Octicon, syncClockwise } from '../octicons'
 import {
+  API,
   APICheckConclusion,
   APICheckStatus,
+  IAPIAgentMergeEnrollment,
   IAPIWorkflowJobStep,
 } from '../../lib/api'
 import {
@@ -81,8 +84,8 @@ interface ICICheckRunPopoverProps {
   /** Pull request identity to show when opened from the toolbar PR item. */
   readonly pullRequest?: PullRequest
 
-  /** Whether the repository's account has Copilot enabled in Desktop. */
-  readonly isCopilotDesktopEnabled: boolean
+  /** The repository's signed-in account. */
+  readonly account: Account | null
 
   readonly anchor: HTMLElement | null
 
@@ -96,13 +99,68 @@ interface ICICheckRunPopoverState {
   readonly loadingActionWorkflows: boolean
 }
 
-function AgentMergeRow() {
+interface IAgentMergeRowProps {
+  readonly account: Account
+  readonly pullRequest: PullRequest
+}
+
+interface IAgentMergeRowState {
+  readonly enrollment: IAPIAgentMergeEnrollment | null | 'loading' | 'error'
+}
+
+class AgentMergeEnrollmentStatus extends React.PureComponent<
+  IAgentMergeRowProps,
+  IAgentMergeRowState
+> {
+  private mounted = false
+  public readonly state: IAgentMergeRowState = { enrollment: 'loading' }
+
+  public componentDidMount() {
+    this.mounted = true
+    const { account, pullRequest } = this.props
+    const { owner, name } = pullRequest.base.gitHubRepository
+    API.fromAccount(account)
+      .fetchAgentMergeEnrollment(
+        owner.login,
+        name,
+        pullRequest.pullRequestNumber
+      )
+      .catch<'error'>(error => {
+        log.warn('Could not load Copilot agent merge enrollment', error)
+        return 'error'
+      })
+      .then(enrollment => {
+        if (this.mounted) {
+          this.setState({ enrollment })
+        }
+      })
+  }
+
+  public componentWillUnmount() {
+    this.mounted = false
+  }
+
+  public render() {
+    const { enrollment } = this.state
+    const status =
+      enrollment === 'loading'
+        ? 'Checking agent merge status…'
+        : enrollment === 'error'
+        ? 'Could not load agent merge status'
+        : enrollment === null
+        ? 'Agent merge is not enabled or not available'
+        : 'Agent merge is enabled for this pull request'
+    return <span role="status">{status}</span>
+  }
+}
+
+function AgentMergeRow(props: IAgentMergeRowProps) {
   const [expanded, toggle] = React.useReducer((value: boolean) => !value, false)
 
   return (
     <div className="ci-check-run-agent-merge">
       <Octicon symbol={octicons.copilot} />
-      <span>Copilot can watch this pull request</span>
+      <AgentMergeEnrollmentStatus {...props} />
       <Button
         ariaLabel="About agent merge"
         tooltip="About agent merge"
@@ -490,7 +548,12 @@ export class CICheckRunPopover extends React.PureComponent<
   }
 
   public render() {
-    const { pullRequest, isCopilotDesktopEnabled } = this.props
+    const { pullRequest, account } = this.props
+    const baseRepository = pullRequest?.base.gitHubRepository
+    const showAgentMerge =
+      pullRequest !== undefined &&
+      account?.isCopilotDesktopEnabled === true &&
+      account.endpoint === baseRepository?.endpoint
 
     return (
       <div className="ci-check-list-popover">
@@ -513,9 +576,13 @@ export class CICheckRunPopover extends React.PureComponent<
           <div className="ci-check-run-list-wrapper">
             {pullRequest !== undefined &&
               this.renderPullRequestHeader(pullRequest)}
-            {pullRequest !== undefined && isCopilotDesktopEnabled && (
+            {showAgentMerge && (
               <AgentMergeRow
-                key={getPullRequestURL(pullRequest) ?? this.props.prNumber}
+                key={`${getAccountKey(account)}/${baseRepository.fullName}/${
+                  pullRequest.pullRequestNumber
+                }`}
+                account={account}
+                pullRequest={pullRequest}
               />
             )}
             {this.renderHeader()}
