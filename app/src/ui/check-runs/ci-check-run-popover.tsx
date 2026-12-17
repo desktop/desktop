@@ -46,6 +46,7 @@ import { toSentence } from '../../lib/to_sentence'
 import {
   AgentMergeAction,
   agentMergeActions,
+  canReplaceAgentMergeActions,
   getAgentMergeActionLabel,
   getAgentMergeErrorKind,
   getAgentMergeErrorMessage,
@@ -120,6 +121,8 @@ interface IAgentMergeRowState {
   readonly selectedActions: ReadonlyArray<string> | null
   readonly submitting: boolean
   readonly writeError: string | null
+  /** Whether the saved actions may be stale until a refresh reads them. */
+  readonly enrollmentPending: boolean
 }
 
 type AgentMergeIdentity = Pick<IAgentMergeRowProps, 'account' | 'pullRequest'>
@@ -144,6 +147,7 @@ export class AgentMergeRow extends React.PureComponent<
     selectedActions: null,
     submitting: false,
     writeError: null,
+    enrollmentPending: false,
   }
 
   public componentDidMount() {
@@ -201,6 +205,7 @@ export class AgentMergeRow extends React.PureComponent<
     this.setState(s => ({
       capabilities: 'loading',
       selectedActions: null,
+      enrollmentPending: true,
       // Enrolling requires this read to reconfirm that the PR isn't enrolled.
       enrollment:
         s.visibilityDenied || s.enrollment === null ? 'loading' : s.enrollment,
@@ -217,7 +222,17 @@ export class AgentMergeRow extends React.PureComponent<
       })
       .then(enrollment => {
         if (this.activeRead === read) {
-          this.setState({ enrollment, selectedActions: null })
+          this.setState({
+            // A malformed saved list can't be shown or replaced safely.
+            enrollment:
+              typeof enrollment === 'string' ||
+              enrollment === null ||
+              Array.isArray(enrollment.allowed_actions)
+                ? enrollment
+                : 'error',
+            selectedActions: null,
+            enrollmentPending: false,
+          })
         }
       })
     api
@@ -251,6 +266,8 @@ export class AgentMergeRow extends React.PureComponent<
       account.endpoint === pullRequest.base.gitHubRepository.endpoint &&
       !visibilityDenied &&
       typeof enrollment !== 'string' &&
+      (enrollment === null ||
+        canReplaceAgentMergeActions(enrollment.allowed_actions)) &&
       typeof capabilities !== 'string' &&
       capabilities.viewerCanSeeAgentMerge === true &&
       capabilities.viewerCanEnableAgentMerge === true &&
@@ -278,13 +295,36 @@ export class AgentMergeRow extends React.PureComponent<
     })
   }
 
-  private onWatchAndFix = async () => {
+  /**
+   * The complete action list to save: saved actions that remain selected,
+   * including unknown and unavailable ones, then newly selected actions.
+   */
+  private getSubmission() {
     const { enrollment, selectedActions } = this.state
-    const actions = agentMergeActions.filter(a => selectedActions?.includes(a))
+    if (typeof enrollment === 'string' || this.state.enrollmentPending) {
+      return 'pending'
+    }
+    const saved = enrollment?.allowed_actions ?? []
+    const selected = selectedActions ?? saved
+    const actions = [
+      ...saved.filter(a => selected.includes(a)),
+      ...agentMergeActions.filter(
+        a => selected.includes(a) && !saved.includes(a)
+      ),
+    ]
+    return actions.length === saved.length &&
+      actions.every(a => saved.includes(a))
+      ? 'unchanged'
+      : actions.length === 0
+      ? 'empty'
+      : actions
+  }
+
+  private onSubmit = async () => {
+    const actions = this.getSubmission()
     if (
       this.activeWrite !== null ||
-      enrollment !== null ||
-      actions.length === 0 ||
+      typeof actions === 'string' ||
       !this.canEditActions()
     ) {
       return
@@ -302,7 +342,7 @@ export class AgentMergeRow extends React.PureComponent<
         actions
       )
       .catch(error => {
-        log.warn('Could not enable Copilot agent merge', error)
+        log.warn('Could not update Copilot agent merge', error)
         return getAgentMergeErrorKind(error)
       })
     if (this.activeWrite !== write) {
@@ -317,7 +357,7 @@ export class AgentMergeRow extends React.PureComponent<
     this.invalidateRead()
     this.setState({
       submitting: false,
-      enrollment: result,
+      enrollment: Array.isArray(result.allowed_actions) ? result : 'loading',
       selectedActions: null,
     })
     this.refresh()
@@ -355,7 +395,8 @@ export class AgentMergeRow extends React.PureComponent<
       this.onActionChange,
       this.state.submitting,
       this.state.writeError,
-      this.onWatchAndFix
+      this.getSubmission(),
+      this.onSubmit
     )
   }
 
@@ -412,7 +453,8 @@ function renderAgentMergeRow(
   onActionChange: (action: AgentMergeAction) => () => void,
   submitting: boolean,
   writeError: string | null,
-  onWatchAndFix: () => void
+  submission: ReadonlyArray<string> | 'pending' | 'empty' | 'unchanged',
+  onSubmit: () => void
 ) {
   const available =
     typeof capabilities !== 'string' &&
@@ -487,14 +529,23 @@ function renderAgentMergeRow(
               ))}
             </fieldset>
           )}
-          {saved === null && (submitting || (editable && actions.length > 0)) && (
+          {(submitting || (editable && actions.length > 0)) && (
             <>
               <Button
-                onClick={onWatchAndFix}
-                disabled={submitting || selected.length === 0}
+                onClick={onSubmit}
+                disabled={submitting || typeof submission === 'string'}
               >
-                {submitting ? 'Enabling agent merge…' : 'Watch and fix'}
+                {saved === null
+                  ? submitting
+                    ? 'Enabling agent merge…'
+                    : 'Watch and fix'
+                  : submitting
+                  ? 'Applying…'
+                  : 'Apply'}
               </Button>
+              {saved !== null && !submitting && submission === 'unchanged' && (
+                <p>No changes to apply.</p>
+              )}
               {writeError !== null && <p role="alert">{writeError}</p>}
             </>
           )}

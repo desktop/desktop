@@ -1254,6 +1254,172 @@ describe('Current branch pull request button', () => {
     )
   })
 
+  const apply = { name: 'Apply' }
+  const noChanges = 'No changes to apply.'
+
+  async function openEnrolledRow(
+    allowed_actions: ReadonlyArray<string> = [
+      'fix_ci',
+      'resolve_merge_conflicts',
+      'future_action',
+    ],
+    granted: IAPIAgentMergeCapabilities = canEnroll
+  ) {
+    fetchEnrollment = async () => ({ ...enrollment, allowed_actions })
+    fetchCapabilities = async () => granted
+    const view = render(
+      <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
+    )
+    await view.findByText(watching)
+    fireEvent.click(view.getByRole('button', disclosure))
+    await waitFor(() => assert.strictEqual(view.queryByText(loading), null))
+    await waitFor(() =>
+      assert.strictEqual(view.queryByText(permissionsLoading), null)
+    )
+    return view
+  }
+
+  it('applies a changed selection once, preserving unknown and unavailable saved actions', async () => {
+    const view = await openEnrolledRow()
+    const button = view.getByRole('button', apply)
+    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
+    assert.ok(view.getByText(noChanges))
+
+    fireEvent.click(
+      view.getByRole('checkbox', { name: 'Fix failed Actions workflows' })
+    )
+    fireEvent.click(
+      view.getByRole('checkbox', { name: 'Address review feedback' })
+    )
+    assert.strictEqual(button.getAttribute('aria-disabled'), null)
+    assert.strictEqual(view.queryByText(noChanges), null)
+
+    const pending = deferred<IAPIAgentMergeEnrollment>()
+    updateEnrollment = () => pending.promise
+    fireEvent.click(button)
+    fireEvent.click(button)
+    const busy = view.getByRole('button', { name: 'Applying…' })
+    assert.strictEqual(busy.getAttribute('aria-disabled'), 'true')
+    assert.ok(view.getByRole('group').matches(':disabled'))
+    const next = [
+      'resolve_merge_conflicts',
+      'future_action',
+      'respond_to_reviewers',
+    ]
+    assert.deepStrictEqual(updates, [[remote, 42, next]])
+
+    fetchEnrollment = async () => ({ ...enrollment, allowed_actions: next })
+    pending.resolve({ ...enrollment, allowed_actions: next })
+    assert.ok(
+      await view.findByText(
+        /Saved actions: Resolve merge conflicts and Address review feedback/
+      )
+    )
+    await waitFor(() => assert.strictEqual(requests.length, 2))
+    assert.ok(await view.findByText(noChanges))
+    assert.strictEqual(updates.length, 1)
+  })
+
+  it('does not write a selection that returns to the saved actions', async () => {
+    const view = await openEnrolledRow()
+    const fix = { name: 'Fix failed Actions workflows' }
+    fireEvent.click(view.getByRole('checkbox', fix))
+    fireEvent.click(view.getByRole('checkbox', fix))
+    const button = view.getByRole('button', apply)
+    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
+    assert.ok(view.getByText(noChanges))
+    fireEvent.click(button)
+    assert.strictEqual(updates.length, 0)
+  })
+
+  it('reports a failed apply inline and keeps the selection for another attempt', async () => {
+    const view = await openEnrolledRow()
+    fireEvent.click(
+      view.getByRole('checkbox', { name: 'Address review feedback' })
+    )
+    updateEnrollment = () => Promise.reject(new TypeError('offline'))
+    fireEvent.click(view.getByRole('button', apply))
+    assert.strictEqual(
+      (await view.findByRole('alert')).textContent,
+      'Copilot agent merge is unavailable. Try again later.'
+    )
+    assert.ok(
+      view.getByText(
+        /Saved actions: Fix failed Actions workflows and Resolve merge conflicts/
+      )
+    )
+    assert.ok(
+      view.getByRole('checkbox', {
+        name: 'Address review feedback',
+        checked: true,
+      })
+    )
+    assert.strictEqual(
+      view.getByRole('button', apply).getAttribute('aria-disabled'),
+      null
+    )
+  })
+
+  it('does not apply a draft while saved actions refresh', async () => {
+    const view = await openEnrolledRow()
+    const pending = deferred<IAPIAgentMergeEnrollment>()
+    fetchEnrollment = () => pending.promise
+    setFocus(false)
+    setFocus(true)
+    await view.findByRole('group', { name: 'Actions (local draft)' })
+    fireEvent.click(
+      view.getByRole('checkbox', { name: 'Address review feedback' })
+    )
+    const button = view.getByRole('button', apply)
+    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
+    fireEvent.click(button)
+    assert.strictEqual(updates.length, 0)
+  })
+
+  it('explains an unchanged empty saved list without writing', async () => {
+    const view = await openEnrolledRow([])
+    const button = view.getByRole('button', apply)
+    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
+    assert.ok(view.getByText(noChanges))
+    fireEvent.click(button)
+    assert.strictEqual(updates.length, 0)
+  })
+
+  for (const allowed_actions of [null, undefined, 'fix_ci']) {
+    it(`fails closed for a malformed saved list ${JSON.stringify(
+      allowed_actions
+    )}`, async () => {
+      // Simulates an unvalidated REST response.
+      fetchEnrollment = async () =>
+        JSON.parse(JSON.stringify({ ...enrollment, allowed_actions }))
+      fetchCapabilities = async () => canEnroll
+      const view = render(
+        <AgentMergeRow
+          {...rowProps}
+          account={enabledAccount}
+          pullRequest={pr}
+        />
+      )
+      assert.ok(await view.findByText('Could not load agent merge status'))
+      fireEvent.click(view.getByRole('button', disclosure))
+      assert.strictEqual(view.queryByRole('button', apply), null)
+      assert.strictEqual(view.queryAllByRole('checkbox').length, 0)
+    })
+  }
+
+  for (const [label, saved, granted] of [
+    ['duplicate saved actions', ['fix_ci', 'fix_ci'], canEnroll],
+    ['an empty saved action', ['fix_ci', ''], canEnroll],
+    ['enable is not allowed', ['fix_ci'], capabilities],
+  ] as const) {
+    it(`offers no Apply for ${label}`, async () => {
+      const view = await openEnrolledRow(saved, granted)
+      assert.ok(view.getByRole('group', checklist).matches(':disabled'))
+      assert.strictEqual(view.queryByRole('button', apply), null)
+      assert.strictEqual(updates.length, 0)
+    })
+  }
+
   it('keeps explicit permissions on blur and renders no write controls', async () => {
     const interactive = (view: ReturnType<typeof render>) =>
       Array.from(
