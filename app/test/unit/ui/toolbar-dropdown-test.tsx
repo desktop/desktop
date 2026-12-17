@@ -15,7 +15,8 @@ import { createMockDispatcher } from '../../helpers/mock-dispatcher'
 import { TipState } from '../../../src/models/tip'
 import { Branch, BranchType } from '../../../src/models/branch'
 import { BranchesTab } from '../../../src/models/branches-tab'
-import { IRepositoryState } from '../../../src/lib/app-state'
+import { IRepositoryState, SelectionType } from '../../../src/lib/app-state'
+import { App } from '../../../src/ui/app'
 import { Dispatcher } from '../../../src/ui/dispatcher'
 import { fireEvent, render, waitFor, within } from '../../helpers/ui/render'
 import {
@@ -1518,23 +1519,31 @@ describe('Current branch pull request button', () => {
 
   it('asks before Branches opens from the menu and leaves clean Checks alone', async () => {
     const { view, review } = await openDraftInChecks()
-    const branches = view.branchRef.current
-    assert.ok(branches !== null)
-
-    const canOpen = () => {
-      let result: boolean | undefined
+    const showFoldout = mock.fn(async () => {})
+    // The App's own menu handler, which Cmd/Ctrl+B reaches through
+    // the native menu accelerator.
+    const app = Object.assign(Object.create(App.prototype), {
+      props: { dispatcher: createMockDispatcher({ showFoldout }) },
+      state: {
+        errorCount: 0,
+        currentFoldout: null,
+        selectedState: { type: SelectionType.Repository },
+      },
+      branchDropdown: view.branchRef,
+    })
+    const showBranchesFromMenu = () =>
       act(() => {
-        result = branches.canOpenBranches()
+        App.prototype['onMenuEvent'].call(app, 'show-branches')
       })
-      return result
-    }
 
-    assert.strictEqual(canOpen(), true)
+    showBranchesFromMenu()
+    assert.strictEqual(showFoldout.mock.callCount(), 1)
     assert.ok(view.queryByRole('alertdialog') === null)
     assert.ok(view.getByRole('dialog', checks))
 
     fireEvent.click(review)
-    assert.strictEqual(canOpen(), false)
+    showBranchesFromMenu()
+    assert.strictEqual(showFoldout.mock.callCount(), 1)
     const prompt = within(view.getByRole('alertdialog', discardPrompt))
     fireEvent.click(prompt.getByRole('button', { name: 'Keep editing' }))
     assert.ok(view.getByRole('dialog', checks))
