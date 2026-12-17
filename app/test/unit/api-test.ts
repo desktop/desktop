@@ -363,6 +363,133 @@ describe('API', () => {
       return { api, requests }
     }
 
+    describe('fetchAgentMergeActivity', () => {
+      const sessionURL = 'https://github.com/Octo/Repo/sessions/session-123'
+      const status = {
+        presentation: { message: 'Copilot is fixing a failing check.' },
+        expiresAt: '2026-12-17T23:59:00Z',
+        expiredPresentation: { message: 'Refreshing Copilot activity.' },
+        activeSession: { id: 'session-123', url: sessionURL },
+      }
+      const activity = (
+        viewerCanSeeAgentMerge: boolean | null,
+        value: object | null = status
+      ) => ({
+        data: {
+          repository: {
+            pullRequest: {
+              viewerCanSeeAgentMerge,
+              agentMerge: { status: value },
+            },
+          },
+        },
+      })
+
+      it('reads the scoped presentation, deadline, and authorized URL', async () => {
+        const { api, requests } = createAPI(Response.json(activity(true)))
+        assert.deepStrictEqual(
+          await api.fetchAgentMergeActivity('octo', 'repo', 42),
+          {
+            message: status.presentation.message,
+            expiresAt: Date.parse(status.expiresAt),
+            expiredMessage: status.expiredPresentation.message,
+            sessionURL,
+          }
+        )
+        const [{ method, path, body }] = requests
+        assert.strictEqual(method, 'POST')
+        assert.strictEqual(path, '/graphql')
+        assert.ok(body && 'query' in body && typeof body.query === 'string')
+        assert.match(body.query, /pullRequest\(number: \$number\)/)
+        assert.match(body.query, /activeSession\s*{\s*id url\s*}/)
+        assert.doesNotMatch(
+          body.query,
+          /\b(availableActions|activityChannel)\b/
+        )
+        assert.ok('variables' in body)
+        assert.deepStrictEqual(body.variables, {
+          owner: 'octo',
+          name: 'repo',
+          number: 42,
+        })
+      })
+
+      it('withholds status without an explicit grant or backend activity', async () => {
+        for (const body of [
+          activity(false),
+          activity(null),
+          activity(true, null),
+        ]) {
+          const { api } = createAPI(Response.json(body))
+          assert.strictEqual(
+            await api.fetchAgentMergeActivity('octo', 'repo', 42),
+            null
+          )
+        }
+      })
+
+      it('does not invent a link or deadline when the server omits them', async () => {
+        const { api } = createAPI(
+          Response.json(
+            activity(true, {
+              ...status,
+              expiresAt: null,
+              expiredPresentation: null,
+              activeSession: null,
+            })
+          )
+        )
+        assert.deepStrictEqual(
+          await api.fetchAgentMergeActivity('octo', 'repo', 42),
+          {
+            message: status.presentation.message,
+            expiresAt: null,
+            expiredMessage: null,
+            sessionURL: null,
+          }
+        )
+      })
+
+      it('keeps the message but drops invalid or out-of-scope session URLs', async () => {
+        for (const url of [
+          sessionURL.replace('https:', 'http:'),
+          sessionURL.replace('github.com', 'github.com.example.com'),
+          sessionURL.replace('github.com', 'user@github.com'),
+          sessionURL.replace('/Repo/', '/OtherRepo/'),
+          sessionURL.replace('/sessions/', '/pull/'),
+          sessionURL.replace('session-123', 'Session-123'),
+          `${sessionURL}?redirect=elsewhere`,
+          `${sessionURL}#fragment`,
+        ]) {
+          const { api } = createAPI(
+            Response.json(
+              activity(true, {
+                ...status,
+                activeSession: { id: 'session-123', url },
+              })
+            )
+          )
+          const result = await api.fetchAgentMergeActivity('octo', 'repo', 42)
+          assert.strictEqual(result?.message, status.presentation.message)
+          assert.strictEqual(result?.sessionURL, null)
+        }
+      })
+
+      it('rejects GraphQL partial errors and malformed presentations', async () => {
+        for (const body of [
+          { ...activity(true), errors: [{ message: 'Service unavailable' }] },
+          activity(true, { ...status, expiresAt: 'unknown' }),
+          activity(true, { ...status, presentation: { message: [] } }),
+        ]) {
+          const { api } = createAPI(Response.json(body))
+          await assert.rejects(
+            api.fetchAgentMergeActivity('octo', 'repo', 42),
+            APIError
+          )
+        }
+      })
+    })
+
     describe('fetchAgentMergeCapabilities', () => {
       const pullRequest = {
         state: 'CLOSED',
