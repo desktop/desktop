@@ -1162,31 +1162,54 @@ describe('AppStore repository accounts', () => {
 
       const errors: Array<Error> = []
       const errorSub = appStore.onDidError(error => errors.push(error))
-      t.after(async () => {
+      const pendingRefreshes: Array<Promise<void>> = []
+      const originalRefreshAfterAccountChange =
+        appStore['refreshSelectedRepositoryAfterAccountChange'].bind(appStore)
+      t.mock.method(
+        appStore,
+        'refreshSelectedRepositoryAfterAccountChange',
+        () => {
+          const promise = originalRefreshAfterAccountChange()
+          pendingRefreshes.push(promise)
+          return promise
+        }
+      )
+
+      const drainRefreshes = async () => {
+        while (pendingRefreshes.length > 0) {
+          const batch = pendingRefreshes.splice(0, pendingRefreshes.length)
+          await Promise.all(batch)
+        }
+      }
+
+      try {
+        await stores.accountsStore.addAccount(renamedAccount)
+        await drainRefreshes()
+
+        assert.deepEqual(errors, [])
+        assert.equal(openGitStore.repository.login, 'desktop-rename-new')
+        assert.equal(
+          stores.accountsStore
+            .getCommitIdentitySettings()
+            .identities.some(
+              i => i.endpoint === endpoint && i.login === 'desktop-rename-old'
+            ),
+          false
+        )
+      } finally {
         errorSub.dispose()
         appStore['selectedRepository'] = previousSelected
+        appStore['stopPullRequestUpdater']()
+        await drainRefreshes()
         stores.accountsStore.updateCommitIdentitySettings(
           previousSettings.mode,
           previousSettings.identities
         )
         await stores.accountsStore.removeAccount(oldAccount)
         await stores.accountsStore.removeAccount(renamedAccount)
-        await setTimeout(100)
-      })
-
-      await stores.accountsStore.addAccount(renamedAccount)
-      await setTimeout(100)
-
-      assert.deepEqual(errors, [])
-      assert.equal(openGitStore.repository.login, 'desktop-rename-new')
-      assert.equal(
-        stores.accountsStore
-          .getCommitIdentitySettings()
-          .identities.some(
-            i => i.endpoint === endpoint && i.login === 'desktop-rename-old'
-          ),
-        false
-      )
+        await stores.repositoriesStore.removeRepository(repository)
+        await drainRefreshes()
+      }
     })
 
     it('deduplicates and migrates assignments without offering manage-repositories when adding a renamed account while signed in', async t => {
