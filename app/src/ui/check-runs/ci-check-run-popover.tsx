@@ -119,6 +119,8 @@ interface IAgentMergeRowState {
   readonly visibilityDenied: boolean
   readonly expanded: boolean
   readonly selectedActions: ReadonlyArray<string> | null
+  /** The saved and offered actions the local draft was staged against. */
+  readonly draftBasis: string | null
   readonly submitting: false | 'update' | 'disable'
   readonly unassigned: boolean
   readonly writeError: string | null
@@ -146,6 +148,7 @@ export class AgentMergeRow extends React.PureComponent<
     visibilityDenied: false,
     expanded: false,
     selectedActions: null,
+    draftBasis: null,
     submitting: false,
     unassigned: false,
     writeError: null,
@@ -174,7 +177,12 @@ export class AgentMergeRow extends React.PureComponent<
         writeError: null,
       })
       this.refresh()
-    } else if (this.state.selectedActions !== null && !this.canEditActions()) {
+    } else if (
+      this.state.selectedActions !== null &&
+      !this.isReading() &&
+      (!this.canEditActions() || this.getDraftBasis() !== this.state.draftBasis)
+    ) {
+      // Keep a draft only while fresh reads confirm what it was staged against.
       this.setState({ selectedActions: null })
     }
   }
@@ -207,7 +215,6 @@ export class AgentMergeRow extends React.PureComponent<
     // Recovering from a denial must not reveal saved scope until REST confirms it.
     this.setState(s => ({
       capabilities: 'loading',
-      selectedActions: null,
       enrollmentPending: true,
       // Enrolling requires this read to reconfirm that the PR isn't enrolled.
       enrollment:
@@ -233,7 +240,6 @@ export class AgentMergeRow extends React.PureComponent<
               Array.isArray(enrollment.allowed_actions)
                 ? enrollment
                 : 'error',
-            selectedActions: null,
             unassigned:
               this.state.unassigned &&
               (enrollment === null || enrollment === 'error'),
@@ -264,6 +270,25 @@ export class AgentMergeRow extends React.PureComponent<
 
   private toggle = () => this.setState(s => ({ expanded: !s.expanded }))
 
+  private isReading() {
+    const { capabilities, enrollment, enrollmentPending } = this.state
+    return (
+      enrollmentPending ||
+      capabilities === 'loading' ||
+      enrollment === 'loading'
+    )
+  }
+
+  private getDraftBasis() {
+    const { capabilities, enrollment } = this.state
+    return typeof enrollment === 'string' || typeof capabilities === 'string'
+      ? null
+      : JSON.stringify([
+          enrollment?.allowed_actions ?? null,
+          capabilities.agentMerge?.availableActions ?? null,
+        ])
+  }
+
   private canEditActions() {
     const { account, pullRequest } = this.props
     const { capabilities, enrollment, visibilityDenied } = this.state
@@ -271,6 +296,7 @@ export class AgentMergeRow extends React.PureComponent<
       account.isCopilotDesktopEnabled === true &&
       account.endpoint === pullRequest.base.gitHubRepository.endpoint &&
       !visibilityDenied &&
+      !this.isReading() &&
       typeof enrollment !== 'string' &&
       (enrollment === null ||
         canReplaceAgentMergeActions(enrollment.allowed_actions)) &&
@@ -297,6 +323,7 @@ export class AgentMergeRow extends React.PureComponent<
         selectedActions: selected.includes(action)
           ? selected.filter(saved => saved !== action)
           : [...selected, action],
+        draftBasis: this.getDraftBasis(),
       }
     })
   }
@@ -528,12 +555,12 @@ function renderAgentMergeRow(
     capabilities.viewerCanSeeAgentMerge === true
       ? capabilities.agentMerge?.availableActions ?? null
       : null
+  const selected = selectedActions ?? saved?.allowed_actions ?? []
   const actions = agentMergeActions.filter(action =>
     available === null
-      ? saved?.allowed_actions.includes(action)
+      ? saved?.allowed_actions.includes(action) || selected.includes(action)
       : available.includes(action.toUpperCase())
   )
-  const selected = selectedActions ?? saved?.allowed_actions ?? []
 
   return (
     <div className="ci-check-run-agent-merge">
@@ -565,7 +592,8 @@ function renderAgentMergeRow(
               </legend>
               {editable && (
                 <p>
-                  Changes are local only and reset when permissions refresh.
+                  Changes are local only and reset if agent merge settings or
+                  permissions change.
                 </p>
               )}
               {available === null ? (
