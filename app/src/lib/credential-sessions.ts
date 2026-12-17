@@ -100,7 +100,7 @@ export interface ICredentialSessionsDelegate {
    * Called synchronously with the swap, so the owner's account list never
    * disagrees with the installed session.
    */
-  readonly onSignedIn: (account: Account) => void
+  readonly onSignedIn: (account: Account, previousLogin?: string) => void
 }
 
 /**
@@ -178,7 +178,8 @@ export class CredentialSessions {
    */
   public async add(
     account: Account,
-    credential: IOAuthToken
+    credential: IOAuthToken,
+    previousLogin?: string
   ): Promise<Account> {
     const authenticated = account.withToken(credential.accessToken)
     await this.write(account, async () => {
@@ -194,7 +195,7 @@ export class CredentialSessions {
       if (!this.sessionsByAccount.has(account)) {
         this.inheritSession(authenticated, account)
       }
-      this.delegate.onSignedIn(authenticated)
+      this.delegate.onSignedIn(authenticated, previousLogin)
     })
     return authenticated
   }

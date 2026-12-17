@@ -107,7 +107,6 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     Account,
     ReadonlyArray<Account>
   >()
-  private readonly pendingPreviousLogins = new Map<string, string>()
   private readonly loginMigrationHandlers = new Set<
     (migration: IAccountLoginMigration) => void | Promise<void>
   >()
@@ -384,7 +383,7 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
   }
 
   /** Add the account, or replace an existing account with the same identity. */
-  private onSignedIn = (account: Account) => {
+  private onSignedIn = (account: Account, previousLogin?: string) => {
     const key = getAccountKey(account)
     const stale = this.accounts.filter(
       a => isSameAccountId(a, account) && getAccountKey(a) !== key
@@ -405,19 +404,16 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
       this.retiredOnSignIn.set(account, stale)
     }
 
-    const pendingPreviousLogin = this.pendingPreviousLogins.get(key)
     if (
-      pendingPreviousLogin !== undefined &&
-      pendingPreviousLogin.toLowerCase() !== account.login.toLowerCase() &&
-      !stale.some(
-        s => s.login.toLowerCase() === pendingPreviousLogin.toLowerCase()
-      )
+      previousLogin !== undefined &&
+      previousLogin.toLowerCase() !== account.login.toLowerCase() &&
+      !stale.some(s => s.login.toLowerCase() === previousLogin.toLowerCase())
     ) {
       this.commitIdentitySettings = {
         ...this.commitIdentitySettings,
         identities: migrateManagedCommitIdentity(
           this.commitIdentitySettings.identities,
-          { endpoint: account.endpoint, login: pendingPreviousLogin },
+          { endpoint: account.endpoint, login: previousLogin },
           account,
           true
         ),
@@ -466,13 +462,13 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     previousLogin?: string
   ): Promise<Account | null> {
     await this.loadingPromise
-    const accountKey = getAccountKey(account)
-    if (previousLogin !== undefined) {
-      this.pendingPreviousLogins.set(accountKey, previousLogin)
-    }
     let authenticatedAccount: Account
     try {
-      authenticatedAccount = await this.credentials.add(account, credential)
+      authenticatedAccount = await this.credentials.add(
+        account,
+        credential,
+        previousLogin
+      )
     } catch (e) {
       log.error('Unable to save GitHub credentials in secure storage.')
 
@@ -488,10 +484,6 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
         )
       }
       return null
-    } finally {
-      if (this.pendingPreviousLogins.get(accountKey) === previousLogin) {
-        this.pendingPreviousLogins.delete(accountKey)
-      }
     }
 
     const retired = this.retiredOnSignIn.get(authenticatedAccount) ?? []
