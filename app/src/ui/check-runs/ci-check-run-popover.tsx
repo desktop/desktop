@@ -136,6 +136,7 @@ interface IAgentMergeDraftBasis {
 interface IAgentMergeRowState {
   readonly enrollment: IAPIAgentMergeEnrollment | null | 'loading' | 'error'
   readonly capabilities: IAPIAgentMergeCapabilities | 'loading' | 'unavailable'
+  readonly pullRequestClosed: boolean
   readonly visibilityDenied: boolean
   readonly expanded: boolean
   readonly selectedActions: ReadonlyArray<string> | null
@@ -167,6 +168,7 @@ export class AgentMergeRow extends React.PureComponent<
   public readonly state: IAgentMergeRowState = {
     enrollment: 'loading',
     capabilities: 'loading',
+    pullRequestClosed: false,
     visibilityDenied: false,
     expanded: false,
     selectedActions: null,
@@ -193,6 +195,7 @@ export class AgentMergeRow extends React.PureComponent<
       this.setState({
         enrollment: 'loading',
         capabilities: 'loading',
+        pullRequestClosed: false,
         visibilityDenied: false,
         expanded: false,
         selectedActions: null,
@@ -349,15 +352,26 @@ export class AgentMergeRow extends React.PureComponent<
       })
       .then(capabilities => {
         if (this.activeRead === read) {
-          this.setState(({ visibilityDenied }) => ({
-            capabilities,
-            // Only a new explicit visibility decision supersedes a denial.
-            visibilityDenied:
-              typeof capabilities === 'string' ||
-              capabilities.viewerCanSeeAgentMerge === null
-                ? visibilityDenied
-                : !capabilities.viewerCanSeeAgentMerge,
-          }))
+          this.setState(previous => {
+            const state =
+              typeof capabilities === 'string' ? null : capabilities.state
+            // A failed refresh cannot undo a confirmed closure.
+            const closed =
+              state === null ? previous.pullRequestClosed : state !== 'OPEN'
+            return {
+              capabilities,
+              pullRequestClosed: closed,
+              selectedActions: closed ? null : previous.selectedActions,
+              draftBasis: closed ? null : previous.draftBasis,
+              confirmingDiscard: !closed && previous.confirmingDiscard,
+              // Only a new explicit visibility decision supersedes a denial.
+              visibilityDenied:
+                typeof capabilities === 'string' ||
+                capabilities.viewerCanSeeAgentMerge === null
+                  ? previous.visibilityDenied
+                  : !capabilities.viewerCanSeeAgentMerge,
+            }
+          })
         }
       })
   }
@@ -403,6 +417,7 @@ export class AgentMergeRow extends React.PureComponent<
     return (
       account.isCopilotDesktopEnabled === true &&
       account.endpoint === pullRequest.base.gitHubRepository.endpoint &&
+      !this.state.pullRequestClosed &&
       !visibilityDenied &&
       !this.isReading() &&
       typeof enrollment !== 'string' &&
@@ -574,19 +589,21 @@ export class AgentMergeRow extends React.PureComponent<
       visibilityDenied,
       expanded,
       selectedActions,
+      pullRequestClosed,
     } = this.state
     if (visibilityDenied) {
       return null
     }
 
-    const status =
-      enrollment === 'loading'
-        ? 'Checking agent merge status…'
-        : enrollment === 'error'
-        ? 'Could not load agent merge status'
-        : enrollment === null
-        ? 'Agent merge is not enabled or not available'
-        : 'Agent merge is enabled for this pull request'
+    const status = pullRequestClosed
+      ? 'Copilot cannot watch this pull request'
+      : enrollment === 'loading'
+      ? 'Checking agent merge status…'
+      : enrollment === 'error'
+      ? 'Could not load agent merge status'
+      : enrollment === null
+      ? 'Agent merge is not enabled or not available'
+      : 'Agent merge is enabled for this pull request'
     const saved = typeof enrollment === 'string' ? null : enrollment
     return renderAgentMergeRow(
       <div>
@@ -594,9 +611,9 @@ export class AgentMergeRow extends React.PureComponent<
           {this.state.unassigned && (
             <div>Copilot unassigned from this pull request.</div>
           )}
-          {(!this.state.unassigned || enrollment !== null) && (
-            <div>{status}</div>
-          )}
+          {(pullRequestClosed ||
+            !this.state.unassigned ||
+            enrollment !== null) && <div>{status}</div>}
           <div>{getAgentMergePermissionSummary(capabilities)}</div>
           {!expanded && this.hasUnsavedChanges() && <div>Unsaved changes</div>}
         </div>
@@ -615,6 +632,7 @@ export class AgentMergeRow extends React.PureComponent<
       this.toggle,
       saved,
       capabilities,
+      pullRequestClosed,
       this.canEditActions(),
       selectedActions,
       this.firstAction,
@@ -683,6 +701,7 @@ function renderAgentMergeRow(
   toggle: () => void,
   saved: IAPIAgentMergeEnrollment | null,
   capabilities: IAgentMergeRowState['capabilities'],
+  pullRequestClosed: boolean,
   editable: boolean,
   selectedActions: ReadonlyArray<string> | null,
   firstAction: React.Ref<Checkbox>,
@@ -714,6 +733,9 @@ function renderAgentMergeRow(
   const selectionDescription = selectionRequired
     ? 'agent-merge-selection-required'
     : undefined
+  const showUpdate =
+    !pullRequestClosed &&
+    (operation === 'update' || (editable && actions.length > 0))
 
   return (
     <div className="ci-check-run-agent-merge">
@@ -808,7 +830,7 @@ function renderAgentMergeRow(
               )}
             </div>
           )}
-          {(operation === 'update' || (editable && actions.length > 0)) && (
+          {showUpdate && (
             <>
               <p id="agent-merge-selection-required" aria-live="polite">
                 {selectionRequired ? 'Select at least one action.' : null}
