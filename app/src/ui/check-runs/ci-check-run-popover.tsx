@@ -183,8 +183,10 @@ export class AgentMergeRow extends React.PureComponent<
       this.refresh()
     } else if (
       this.state.selectedActions !== null &&
-      !this.isReading() &&
-      (!this.canEditActions() || this.getDraftBasis() !== this.state.draftBasis)
+      (this.state.visibilityDenied ||
+        (!this.isReading() &&
+          (!this.canEditActions() ||
+            this.getDraftBasis() !== this.state.draftBasis)))
     ) {
       // Keep a draft only while fresh reads confirm what it was staged against.
       this.setState({ selectedActions: null })
@@ -361,6 +363,7 @@ export class AgentMergeRow extends React.PureComponent<
     const actions = this.getSubmission()
     if (
       this.activeWrite !== null ||
+      this.activeRead === null ||
       typeof actions === 'string' ||
       !this.canEditActions()
     ) {
@@ -587,15 +590,15 @@ function renderAgentMergeRow(
             With agent merge, Copilot can help fix failing checks and address
             review feedback as it comes in.
           </p>
-          {(saved !== null || editable) && (
+          {(saved !== null || editable || selectedActions !== null) && (
             <fieldset disabled={!editable || submitting}>
               <legend>
                 {editable ? 'Actions (local draft)' : 'Actions (read-only)'}
               </legend>
               {editable && (
                 <p>
-                  Changes are local only and reset if agent merge settings or
-                  permissions change.
+                  Changes are local only. A refresh may discard them if GitHub
+                  Desktop can't confirm the same actions and permissions.
                 </p>
               )}
               {available === null ? (

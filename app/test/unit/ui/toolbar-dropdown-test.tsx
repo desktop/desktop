@@ -875,6 +875,41 @@ describe('Current branch pull request button', () => {
     )
   })
 
+  it('discards a draft on a denial that arrives before enrollment, even if that read is dropped', async () => {
+    fetchEnrollment = async () => enrollment
+    const granted = { ...capabilities, viewerCanEnableAgentMerge: true }
+    fetchCapabilities = async () => granted
+    const view = render(
+      <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
+    )
+    await view.findByText(watching)
+    fireEvent.click(view.getByRole('button', disclosure))
+    fireEvent.click(
+      await view.findByRole('checkbox', { name: 'Address review feedback' })
+    )
+    fetchEnrollment = () => deferred<IAPIAgentMergeEnrollment>().promise
+    fetchCapabilities = async () => ({
+      ...granted,
+      viewerCanSeeAgentMerge: false,
+    })
+    setFocus(false)
+    setFocus(true)
+    await waitFor(() =>
+      assert.strictEqual(view.queryByRole('button', disclosure) === null, true)
+    )
+    setFocus(false)
+    fetchEnrollment = async () => enrollment
+    fetchCapabilities = async () => granted
+    setFocus(true)
+    await view.findByRole('group', { name: 'Actions (local draft)' })
+    assert.ok(
+      view.getByRole('checkbox', {
+        name: 'Address review feedback',
+        checked: false,
+      })
+    )
+  })
+
   it('distinguishes fork refs and reads the base repository enrollment', async () => {
     const fork = new GitHubRepository(
       'repo',
@@ -1579,6 +1614,22 @@ describe('Current branch pull request button', () => {
         /Saved actions: Fix failed Actions workflows and Resolve merge conflicts/
       )
     )
+  })
+
+  it('does not apply a draft while blurred until a refresh confirms it', async () => {
+    const view = await openEnrolledRow()
+    fireEvent.click(
+      view.getByRole('checkbox', { name: 'Address review feedback' })
+    )
+    const button = view.getByRole('button', apply)
+    setFocus(false)
+    fireEvent.click(button)
+    assert.strictEqual(updates.length, 0)
+    setFocus(true)
+    await view.findByRole('group', { name: 'Actions (local draft)' })
+    updateEnrollment = async () => enrollment
+    fireEvent.click(view.getByRole('button', apply))
+    assert.strictEqual(updates.length, 1)
   })
 
   it('explains an unchanged empty saved list without writing', async () => {
