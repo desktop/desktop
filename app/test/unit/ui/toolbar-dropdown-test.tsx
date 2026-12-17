@@ -23,6 +23,7 @@ import {
   API,
   APICheckConclusion,
   APICheckStatus,
+  IAPIAgentMergeActivity,
   IAPIAgentMergeCapabilities,
   IAPIAgentMergeEnrollment,
 } from '../../../src/lib/api'
@@ -35,6 +36,11 @@ import { dragAndDropManager } from '../../../src/lib/drag-and-drop-manager'
 import { DragType } from '../../../src/models/drag-drop'
 import { Foldout, FoldoutType } from '../../../src/lib/app-state'
 import { PopupType } from '../../../src/models/popup'
+import {
+  advanceTimersBy,
+  enableTestTimers,
+  resetTestTimers,
+} from '../../helpers/ui/timers'
 
 function createTestBranch(name = 'main'): Branch {
   return new Branch(
@@ -281,6 +287,13 @@ describe('Current branch pull request button', () => {
   }
   const requests: Array<readonly [Account, string, string, number]> = []
   const capabilityRequests: typeof requests = []
+  const activityRequests: typeof requests = []
+  const activity: IAPIAgentMergeActivity = {
+    message: 'Copilot is fixing a check.',
+    expiresAt: null,
+    expiredMessage: 'Copilot activity expired.',
+    sessionURL: 'https://github.com/owner/repo/sessions/session-42',
+  }
   const capabilities: IAPIAgentMergeCapabilities = {
     state: 'OPEN',
     viewerCanSeeAgentMerge: true,
@@ -312,6 +325,7 @@ describe('Current branch pull request button', () => {
     onDiscard: () => {},
   }
   let fetchCapabilities: () => Promise<IAPIAgentMergeCapabilities>
+  let fetchActivity: () => Promise<IAPIAgentMergeActivity | null>
   const foldouts: Array<Foldout> = []
   let focused = true
   let hidden = false
@@ -335,6 +349,7 @@ describe('Current branch pull request button', () => {
     Object.assign(globalThis, { __DEV__: true })
     requests.length = 0
     capabilityRequests.length = 0
+    activityRequests.length = 0
     fetchEnrollment = async () => null
     updates.length = 0
     disables.length = 0
@@ -344,8 +359,13 @@ describe('Current branch pull request button', () => {
       throw new Error('Unexpected agent merge write')
     }
     fetchCapabilities = async () => capabilities
+    fetchActivity = async () => null
     mock.method(API, 'fromAccount', (account: Account) =>
       createMockAPI({
+        fetchAgentMergeActivity: (owner, name, prNumber) => {
+          activityRequests.push([account, owner, name, prNumber])
+          return fetchActivity()
+        },
         fetchAgentMergeEnrollment: (owner, name, prNumber) => {
           requests.push([account, owner, name, prNumber])
           return fetchEnrollment()
@@ -358,8 +378,95 @@ describe('Current branch pull request button', () => {
     )
   })
   afterEach(() => {
+    resetTestTimers()
     mock.restoreAll()
     Object.assign(globalThis, { __DEV__: development })
+  })
+
+  it('shows activity in collapsed Checks and switches to the expired presentation', async () => {
+    const now = Date.UTC(2026, 11, 17)
+    enableTestTimers(['Date', 'setTimeout'], now)
+    fetchActivity = async () => ({ ...activity, expiresAt: now + 1000 })
+    const view = toolbar(pr, null, { account: enabledAccount })
+    fireEvent.click(view.getByRole('button', { name }))
+    await new Promise(resolve => setImmediate(resolve))
+
+    assert.deepStrictEqual(activityRequests, [
+      [enabledAccount, 'owner', 'repo', 42],
+    ])
+    assert.strictEqual(
+      view.getByRole('button', disclosure).getAttribute('aria-expanded'),
+      'false'
+    )
+    assert.ok(view.getByText('Copilot is fixing a check.'))
+    assert.strictEqual(
+      view.getByRole('link', { name: 'View session' }).getAttribute('href'),
+      activity.sessionURL
+    )
+    advanceTimersBy(999)
+    assert.ok(view.getByText('Copilot is fixing a check.'))
+    advanceTimersBy(1)
+    assert.ok(view.getByText('Copilot activity expired.'))
+    assert.strictEqual(view.queryByText('Copilot is fixing a check.'), null)
+    assert.strictEqual(view.queryByRole('link', { name: 'View session' }), null)
+  })
+
+  it('drops an old account activity response after switching accounts', async () => {
+    const pending = deferred<IAPIAgentMergeActivity>()
+    fetchActivity = () => pending.promise
+    const view = render(
+      <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
+    )
+    fetchActivity = async () => ({
+      ...activity,
+      message: 'New viewer activity',
+      sessionURL: null,
+    })
+    view.rerender(
+      <AgentMergeRow {...rowProps} account={otherAccount} pullRequest={pr} />
+    )
+    assert.ok(await view.findByText('New viewer activity'))
+    pending.resolve(activity)
+    await new Promise(resolve => setImmediate(resolve))
+
+    assert.deepStrictEqual(
+      activityRequests.map(([account]) => account),
+      [enabledAccount, otherAccount]
+    )
+    assert.ok(view.getByText('New viewer activity'))
+    assert.strictEqual(view.queryByText('Copilot is fixing a check.'), null)
+    assert.strictEqual(view.queryByRole('link', { name: 'View session' }), null)
+  })
+
+  it('clears activity on refresh and waits for a new explicit visibility grant', async () => {
+    fetchActivity = async () => activity
+    const view = render(
+      <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
+    )
+    assert.ok(await view.findByText('Copilot is fixing a check.'))
+    const pending = deferred<IAPIAgentMergeCapabilities>()
+    fetchCapabilities = () => pending.promise
+    setFocus(false)
+    setFocus(true)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.strictEqual(view.queryByText('Copilot is fixing a check.'), null)
+    pending.resolve({ ...capabilities, viewerCanSeeAgentMerge: null })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(view.getByRole('button', disclosure))
+    assert.strictEqual(view.queryByText('Copilot is fixing a check.'), null)
+    assert.strictEqual(view.queryByRole('link', { name: 'View session' }), null)
+  })
+
+  it('leaves enrollment and settings usable if activity cannot be loaded', async () => {
+    fetchActivity = async () => {
+      throw new Error('Activity request failed')
+    }
+    const view = await openEnrolledRow()
+    assert.ok(view.getByText(watching))
+    assert.ok(
+      view.getByRole('checkbox', { name: 'Fix failed Actions workflows' })
+    )
+    assert.strictEqual(view.queryByRole('link', { name: 'View session' }), null)
   })
 
   it('opens and closes Checks for the current pull request', () => {
