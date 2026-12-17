@@ -15,6 +15,15 @@
     display: flex;
     flex-direction: column;
     max-height: inherit;
+
+    &:has(#agent-merge-settings) {
+      overflow-y: auto;
+      scroll-padding-top: 35px;
+
+      .ci-check-run-list-container {
+        overflow: visible;
+      }
+    }
   }
 
   .ci-check-run-pr-header {
@@ -40,11 +49,16 @@
     padding: var(--spacing);
     border-bottom: var(--base-border);
 
-    > p {
+    #agent-merge-settings {
       grid-column: 2 / -1;
+      fieldset {
+        border: 0;
+        margin: var(--spacing-half) 0 0;
+        padding: 0;
+      }
     }
 
-    > p,
+    #agent-merge-settings > p,
     .agent-merge-saved-actions {
       margin: 0;
       color: var(--text-secondary-color);
