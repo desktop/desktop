@@ -260,7 +260,9 @@ function getRepositoryMenuBuilder(state: IAppState): MenuStateBuilder {
 
   const menuStateBuilder = new MenuStateBuilder()
 
-  const windowOpen = state.windowState !== 'hidden'
+  const windowOpen =
+    (__E2E__ && process.env.DESKTOP_E2E === '1') ||
+    state.windowState !== 'hidden'
   const inWelcomeFlow = state.showWelcomeFlow
   const repositoryActive = windowOpen && repositorySelected && !inWelcomeFlow
 
