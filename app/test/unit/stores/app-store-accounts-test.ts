@@ -1164,16 +1164,12 @@ describe('AppStore repository accounts', () => {
       const errorSub = appStore.onDidError(error => errors.push(error))
       const pendingRefreshes: Array<Promise<void>> = []
       const originalRefreshAfterAccountChange =
-        appStore['refreshSelectedRepositoryAfterAccountChange'].bind(appStore)
-      t.mock.method(
-        appStore,
-        'refreshSelectedRepositoryAfterAccountChange',
-        () => {
-          const promise = originalRefreshAfterAccountChange()
-          pendingRefreshes.push(promise)
-          return promise
-        }
-      )
+        appStore['refreshSelectedRepositoryAfterAccountChange']
+      appStore['refreshSelectedRepositoryAfterAccountChange'] = () => {
+        const promise = originalRefreshAfterAccountChange.call(appStore)
+        pendingRefreshes.push(promise)
+        return promise
+      }
 
       const drainRefreshes = async () => {
         while (pendingRefreshes.length > 0) {
@@ -1209,6 +1205,8 @@ describe('AppStore repository accounts', () => {
         await stores.accountsStore.removeAccount(renamedAccount)
         await stores.repositoriesStore.removeRepository(repository)
         await drainRefreshes()
+        appStore['refreshSelectedRepositoryAfterAccountChange'] =
+          originalRefreshAfterAccountChange
       }
     })
 
