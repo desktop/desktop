@@ -1379,7 +1379,9 @@ export class API {
    * Read the viewer's Agent Merge capabilities for a pull request.
    *
    * Throws on an inaccessible or incomplete response, including GraphQL errors
-   * returned with HTTP 200. This doesn't determine enrollment or saved actions.
+   * returned with HTTP 200, except that an explicit visibility denial is kept
+   * with every grant discarded. This doesn't determine enrollment or saved
+   * actions.
    */
   public async fetchAgentMergeCapabilities(
     owner: string,
@@ -1416,6 +1418,17 @@ export class API {
       })
     }
     if (errors?.length) {
+      // A resolved denial is still trustworthy beside sibling field errors.
+      if (
+        result?.data?.repository?.pullRequest?.viewerCanSeeAgentMerge === false
+      ) {
+        return {
+          viewerCanSeeAgentMerge: false,
+          viewerCanEnableAgentMerge: null,
+          viewerCanDisableAgentMerge: null,
+          agentMerge: null,
+        }
+      }
       throw new APIError(response, {
         message: errors.map(error => error.message).join(', '),
       })
