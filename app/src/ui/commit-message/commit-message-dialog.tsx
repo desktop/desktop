@@ -92,6 +92,9 @@ interface ICommitMessageDialogProps {
   /** Method to run when dialog is dismissed */
   readonly onDismissed: () => void
 
+  /** Shows a foldout, such as Branches from the "switch branches" link */
+  readonly onShowFoldout: (foldout: Foldout) => void
+
   /** Method to run when dialog is submitted */
   readonly onSubmitCommitMessage: (context: ICommitContext) => Promise<boolean>
 
@@ -193,7 +196,7 @@ export class CommitMessageDialog extends React.Component<
             onRefreshAuthor={this.onRefreshAuthor}
             onUpdateCommitEmail={this.onUpdateCommitEmail}
             onShowPopup={this.onShowPopup}
-            onShowFoldout={this.onShowFoldout}
+            onShowFoldout={this.props.onShowFoldout}
             onCommitSpellcheckEnabledChanged={
               this.onCommitSpellcheckEnabledChanged
             }
@@ -238,7 +241,6 @@ export class CommitMessageDialog extends React.Component<
     this.props.dispatcher.updateCommitEmail(this.props.repository, email)
 
   private onShowPopup = (p: Popup) => this.props.dispatcher.showPopup(p)
-  private onShowFoldout = (f: Foldout) => this.props.dispatcher.showFoldout(f)
 
   private onCommitSpellcheckEnabledChanged = (enabled: boolean) =>
     this.props.dispatcher.setCommitSpellcheckEnabled(enabled)

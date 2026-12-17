@@ -85,6 +85,7 @@ describe('assisted commit error details', () => {
           shouldShowGenerateCommitMessageCallOut={false}
           isShowingModal={false}
           isShowingFoldout={false}
+          onShowFoldout={() => {}}
           isExternalEditorAvailable={false}
           resolvedExternalEditor={null}
           onOpenInExternalEditor={() => {}}

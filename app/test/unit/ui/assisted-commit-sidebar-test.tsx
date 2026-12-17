@@ -92,6 +92,7 @@ describe('real assisted Changes sidebar wiring', () => {
           accounts={h.appStore['accounts']}
           isShowingModal={false}
           isShowingFoldout={false}
+          onShowFoldout={() => {}}
           onOpenInExternalEditor={() => {}}
           onChangesListScrolled={() => {}}
           shouldNudgeToCommit={false}
@@ -232,6 +233,7 @@ describe('real assisted Changes sidebar wiring', () => {
           accounts={h.appStore['accounts']}
           isShowingModal={false}
           isShowingFoldout={false}
+          onShowFoldout={() => {}}
           onOpenInExternalEditor={() => {}}
           onChangesListScrolled={() => {}}
           shouldNudgeToCommit={false}
@@ -362,6 +364,7 @@ describe('real assisted Changes sidebar wiring', () => {
         accounts={h.appStore['accounts']}
         isShowingModal={false}
         isShowingFoldout={false}
+        onShowFoldout={() => {}}
         onOpenInExternalEditor={() => {}}
         onChangesListScrolled={() => {}}
         shouldNudgeToCommit={false}
