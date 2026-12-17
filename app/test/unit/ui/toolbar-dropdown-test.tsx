@@ -239,14 +239,29 @@ describe('Current branch pull request button', () => {
   }
   const requests: Array<readonly [Account, string, string, number]> = []
   let fetchEnrollment: () => Promise<IAPIAgentMergeEnrollment | null>
-  let restoreAPI: () => void
+  let focused = true
+  let hidden = false
+
+  function setFocus(value: boolean) {
+    focused = value
+    fireEvent(window, new Event(value ? 'focus' : 'blur'))
+  }
+
+  function setHidden(value: boolean) {
+    hidden = value
+    fireEvent(document, new Event('visibilitychange'))
+  }
 
   const development = __DEV__
   beforeEach(() => {
+    focused = true
+    hidden = false
+    mock.method(document, 'hasFocus', () => focused)
+    mock.getter(document, 'hidden', () => hidden)
     Object.assign(globalThis, { __DEV__: true })
     requests.length = 0
     fetchEnrollment = async () => null
-    const fromAccount = mock.method(API, 'fromAccount', (account: Account) =>
+    mock.method(API, 'fromAccount', (account: Account) =>
       createMockAPI({
         fetchAgentMergeEnrollment: (owner, name, prNumber) => {
           requests.push([account, owner, name, prNumber])
@@ -254,10 +269,9 @@ describe('Current branch pull request button', () => {
         },
       })
     )
-    restoreAPI = () => fromAccount.mock.restore()
   })
   afterEach(() => {
-    restoreAPI()
+    mock.restoreAll()
     Object.assign(globalThis, { __DEV__: development })
   })
 
@@ -278,6 +292,8 @@ describe('Current branch pull request button', () => {
       'https://github.com/owner/repo/pull/42'
     )
     assert.ok(dialog.getByText('Checks Summary'))
+    setFocus(false)
+    setFocus(true)
     assert.strictEqual(requests.length, 0)
     assert.strictEqual(dialog.queryByRole('button', disclosure), null)
     assert.ok(dialog.getByText('Checks will appear here when available'))
@@ -399,7 +415,49 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(view.queryByText(watching), null)
   })
 
-  it('shows an enrollment read failure without hiding checks', async () => {
+  it('refreshes once on return and ignores an older response for the same PR', async () => {
+    const first = deferred<IAPIAgentMergeEnrollment>()
+    fetchEnrollment = () => first.promise
+    const view = toolbar(pr, null, { account: enabledAccount })
+    const button = view.getByRole('button', { name })
+    fireEvent.click(button)
+    setFocus(false)
+    setHidden(true)
+    setFocus(true)
+    assert.strictEqual(requests.length, 1)
+    fetchEnrollment = async () => null
+    setHidden(false)
+    setFocus(true)
+    assert.ok(await view.findByText(notFound))
+    first.resolve(enrollment)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(view.getByText(notFound))
+    fireEvent.click(button)
+    setFocus(false)
+    setFocus(true)
+    assert.strictEqual(requests.length, 2)
+  })
+
+  it('defers background identity changes until the latest account regains focus', async () => {
+    const view = toolbar(pr, null, { account: enabledAccount })
+    fireEvent.click(view.getByRole('button', { name }))
+    assert.ok(await view.findByText(notFound))
+    setFocus(false)
+    view.update(pr, otherAccount)
+    setHidden(true)
+    setHidden(false)
+    assert.strictEqual(requests.length, 1)
+    fetchEnrollment = async () => enrollment
+    setFocus(true)
+    view.update(pr, otherAccount)
+    assert.ok(await view.findByText(watching))
+    assert.deepStrictEqual(requests, [
+      [enabledAccount, 'owner', 'repo', 42],
+      [otherAccount, 'owner', 'repo', 42],
+    ])
+  })
+
+  it('shows an enrollment read failure without hiding checks and retries on focus', async () => {
     fetchEnrollment = async () => {
       throw new Error('network failed')
     }
@@ -407,6 +465,12 @@ describe('Current branch pull request button', () => {
     fireEvent.click(view.getByRole('button', { name }))
     assert.ok(await view.findByText('Could not load agent merge status'))
     assert.ok(view.getByText('CI'))
+    fetchEnrollment = async () => enrollment
+    setFocus(false)
+    setFocus(true)
+    assert.ok(view.getByText(loading))
+    assert.ok(await view.findByText(watching))
+    assert.strictEqual(requests.length, 2)
   })
 
   it('does not read enrollment with an account for another endpoint', () => {
