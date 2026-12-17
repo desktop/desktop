@@ -17,6 +17,7 @@ import {
   API,
   APICheckConclusion,
   APICheckStatus,
+  IAPIAgentMergeActivity,
   IAPIAgentMergeCapabilities,
   IAPIAgentMergeEnrollment,
   IAPIWorkflowJobStep,
@@ -136,6 +137,10 @@ interface IAgentMergeDraftBasis {
 }
 
 interface IAgentMergeRowState {
+  readonly activity: {
+    readonly identity: string
+    readonly value: IAPIAgentMergeActivity
+  } | null
   readonly enrollment: IAPIAgentMergeEnrollment | null | 'loading' | 'error'
   readonly capabilities: IAPIAgentMergeCapabilities | 'loading' | 'unavailable'
   readonly pullRequestClosed: boolean
@@ -173,9 +178,11 @@ export class AgentMergeRow extends React.PureComponent<
 > {
   private activeRead: symbol | null = null
   private activeWrite: symbol | null = null
+  private activityExpiry: ReturnType<typeof setTimeout> | undefined
   private readonly firstAction = React.createRef<Checkbox>()
 
   public readonly state: IAgentMergeRowState = {
+    activity: null,
     enrollment: 'loading',
     capabilities: 'loading',
     pullRequestClosed: false,
@@ -249,12 +256,15 @@ export class AgentMergeRow extends React.PureComponent<
     window.removeEventListener('focus', this.refresh)
     window.removeEventListener('blur', this.invalidateRead)
     document.removeEventListener('visibilitychange', this.refresh)
+    clearTimeout(this.activityExpiry)
     this.activeRead = null
     this.activeWrite = null
   }
 
   private invalidateRead = () => {
     this.activeRead = null
+    clearTimeout(this.activityExpiry)
+    this.setState({ activity: null })
   }
 
   /** Whether reads failed only in ways a fresh read might resolve. */
@@ -361,6 +371,21 @@ export class AgentMergeRow extends React.PureComponent<
     const { owner, name } = pullRequest.base.gitHubRepository
     const prNumber = pullRequest.pullRequestNumber
     const api = API.fromAccount(account)
+    const identity = agentMergeIdentity(this.props)
+    api
+      .fetchAgentMergeActivity(owner.login, name, prNumber)
+      .then(value => {
+        if (this.activeRead !== read || value === null) {
+          return
+        }
+        this.setState({ activity: { identity, value } })
+        if (value.expiresAt !== null) {
+          this.expireActivity(read, identity, value, value.expiresAt)
+        }
+      })
+      .catch(error => {
+        log.warn('Could not load Copilot agent merge activity', error)
+      })
     api
       .fetchAgentMergeEnrollment(owner.login, name, prNumber)
       .catch(error => {
@@ -422,6 +447,36 @@ export class AgentMergeRow extends React.PureComponent<
           })
         }
       })
+  }
+
+  private expireActivity(
+    read: symbol,
+    identity: string,
+    value: IAPIAgentMergeActivity,
+    expiresAt: number
+  ) {
+    if (this.activeRead !== read) {
+      return
+    }
+    const delay = expiresAt - Date.now()
+    if (delay > 0) {
+      this.activityExpiry = setTimeout(
+        () => this.expireActivity(read, identity, value, expiresAt),
+        Math.min(delay, 2_147_483_647)
+      )
+    } else {
+      this.setState({
+        activity: {
+          identity,
+          value: {
+            ...value,
+            expiresAt: null,
+            message: value.expiredMessage,
+            sessionURL: null,
+          },
+        },
+      })
+    }
   }
 
   private reconcileSave(actions: ReadonlyArray<string>) {
@@ -702,6 +757,7 @@ export class AgentMergeRow extends React.PureComponent<
 
   public render() {
     const {
+      activity,
       enrollment,
       capabilities,
       visibilityDenied,
@@ -714,6 +770,18 @@ export class AgentMergeRow extends React.PureComponent<
     if (visibilityDenied) {
       return null
     }
+    const presentation =
+      typeof capabilities !== 'string' &&
+      capabilities.viewerCanSeeAgentMerge === true &&
+      activity?.identity === agentMergeIdentity(this.props)
+        ? activity.value
+        : null
+    const expired =
+      presentation?.expiresAt != null && presentation.expiresAt <= Date.now()
+    const activityMessage = expired
+      ? presentation?.expiredMessage
+      : presentation?.message
+    const sessionURL = expired ? null : presentation?.sessionURL
     const readDenial = [enrollmentError, capabilitiesError].find(
       kind => kind !== null && !isRecoverable(kind)
     )
@@ -738,8 +806,12 @@ export class AgentMergeRow extends React.PureComponent<
             !this.state.unassigned ||
             enrollment !== null) && <div>{status}</div>}
           <div>{getAgentMergePermissionSummary(capabilities)}</div>
+          {activityMessage && <div>{activityMessage}</div>}
           {!expanded && this.hasUnsavedChanges() && <div>Unsaved changes</div>}
         </div>
+        {sessionURL != null && (
+          <LinkButton uri={sessionURL}>View session</LinkButton>
+        )}
         {readDenial !== undefined && (
           <p>{getAgentMergeErrorMessage(readDenial, 'read')}</p>
         )}
