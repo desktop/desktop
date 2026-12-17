@@ -155,10 +155,12 @@ describe('Current branch pull request button', () => {
       currentPullRequest,
       account,
       enableFocusTrap = true,
+      isOpen = false,
     }: {
       readonly currentPullRequest: PullRequest | null
       readonly account: Account
       readonly enableFocusTrap?: boolean
+      readonly isOpen?: boolean
     }) {
       const [open, setOpen] = React.useState(initiallyOpen)
       return (
@@ -175,7 +177,7 @@ describe('Current branch pull request button', () => {
           repository={repository}
           repositoryState={repositoryState}
           branchDropdownWidth={{ value: 250, min: 150, max: 400 }}
-          isOpen={false}
+          isOpen={isOpen}
           onDropDownStateChanged={() => {}}
           selectedTab={BranchesTab.Branches}
           pullRequests={[pr]}
@@ -200,12 +202,13 @@ describe('Current branch pull request button', () => {
         view.rerender(
           <Toolbar currentPullRequest={nextPR} account={nextAccount} />
         ),
-      setBehindDialog: (behindDialog: boolean) =>
+      setBehindDialog: (behindDialog: boolean, branchesOpen = false) =>
         view.rerender(
           <Toolbar
             currentPullRequest={currentPullRequest}
             account={account}
             enableFocusTrap={!behindDialog}
+            isOpen={branchesOpen}
           />
         ),
     }
@@ -1543,6 +1546,16 @@ describe('Current branch pull request button', () => {
     )
   })
 
+  it('keeps Branches in front of clean Checks after a dialog closes', async () => {
+    const { view } = await openDraftInChecks()
+    view.setBehindDialog(false, true)
+    view.setBehindDialog(true, true)
+    view.setBehindDialog(false, true)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    assert.ok(view.getByRole('dialog', checks))
+  })
+
   it('lets a dialog in front of Checks own Escape without discarding', async () => {
     const { view, review } = await openDraftInChecks()
     fireEvent.click(review)
@@ -1560,6 +1573,10 @@ describe('Current branch pull request button', () => {
       view.setBehindDialog(false)
       await new Promise(resolve => setTimeout(resolve, 0))
       assert.ok(document.activeElement === review)
+
+      // A dialog that is still closing keeps a repeated Escape.
+      fireEvent.keyDown(cancel, { key: 'Escape' })
+      assert.ok(view.queryByRole('alertdialog') === null)
 
       review.blur()
       fireEvent.keyDown(document.body, { key: 'Escape' })

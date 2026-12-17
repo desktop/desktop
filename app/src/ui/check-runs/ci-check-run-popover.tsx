@@ -105,6 +105,9 @@ interface ICICheckRunPopoverProps {
 
   /** Whether a dialog in front of Checks owns focus and Escape. */
   readonly isBehindDialog?: boolean
+
+  /** Whether something in front of Checks owns focus. */
+  readonly pauseFocusTrap?: boolean
 }
 
 interface ICICheckRunPopoverState {
@@ -245,16 +248,28 @@ export class AgentMergeRow extends React.PureComponent<
   }
 
   private onKeyDown = (event: KeyboardEvent) => {
+    const { target } = event
     if (
-      event.key === 'Escape' &&
-      this.props.isBehindDialog !== true &&
-      (event.target === document.body ||
-        (event.target instanceof Element &&
-          event.target.closest('.ci-check-list-popover') !== null)) &&
-      this.hasUnsavedChanges()
+      event.key !== 'Escape' ||
+      this.props.isBehindDialog === true ||
+      !this.hasUnsavedChanges()
+    ) {
+      return
+    }
+    // A dialog still closing in front of Checks keeps Escape.
+    const inDialog =
+      target instanceof Element && target.closest('dialog') !== null
+    if (
+      inDialog ||
+      target === document.body ||
+      (target instanceof Element &&
+        target.closest('.ci-check-list-popover') !== null)
     ) {
       event.preventDefault()
       event.stopPropagation()
+      if (inDialog) {
+        return
+      }
       return this.state.confirmingDiscard
         ? this.onKeepEditing()
         : this.requestDismiss()
@@ -1151,7 +1166,7 @@ export class CICheckRunPopover extends React.PureComponent<
               : undefined
           }
           onClickOutside={this.props.closePopover}
-          pauseFocusTrap={this.props.isBehindDialog}
+          pauseFocusTrap={this.props.pauseFocusTrap}
         >
           <div className="ci-check-run-list-wrapper">
             {pullRequest !== undefined &&
