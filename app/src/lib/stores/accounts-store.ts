@@ -396,7 +396,8 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
           identities: migrateManagedCommitIdentity(
             this.commitIdentitySettings.identities,
             staleAccount,
-            account
+            account,
+            true
           ),
         }
       }
@@ -483,7 +484,8 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
       const migratedIdentities = migrateManagedCommitIdentity(
         this.commitIdentitySettings.identities,
         { endpoint: authenticatedAccount.endpoint, login: previousLogin },
-        authenticatedAccount
+        authenticatedAccount,
+        true
       )
       if (migratedIdentities !== this.commitIdentitySettings.identities) {
         this.commitIdentitySettings = {
@@ -491,22 +493,24 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
           identities: migratedIdentities,
         }
         this.saveCommitIdentitySettings()
-        this.emitUpdate(this.accounts)
       }
       migratedLogins.push(previousLogin)
     }
 
+    const keysToPrune = new Set<string>()
     for (const oldLogin of migratedLogins) {
       const migration: IAccountLoginMigration = {
         endpoint: authenticatedAccount.endpoint,
         previousLogin: oldLogin,
         account: authenticatedAccount,
       }
+      let allSucceeded = true
       await Promise.all(
         [...this.loginMigrationHandlers].map(async handler => {
           try {
             await handler(migration)
           } catch (error) {
+            allSucceeded = false
             log.error(
               `Error migrating account login from '${oldLogin}' to '${authenticatedAccount.login}'`,
               error
@@ -515,6 +519,30 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
           }
         })
       )
+      if (allSucceeded) {
+        keysToPrune.add(
+          getAccountKey({
+            endpoint: authenticatedAccount.endpoint,
+            login: oldLogin,
+          })
+        )
+      }
+    }
+
+    if (keysToPrune.size > 0) {
+      const activeKeys = new Set(this.accounts.map(getAccountKey))
+      const pruned = this.commitIdentitySettings.identities.filter(identity => {
+        const key = getAccountKey(identity)
+        return !keysToPrune.has(key) || activeKeys.has(key)
+      })
+      if (pruned.length !== this.commitIdentitySettings.identities.length) {
+        this.commitIdentitySettings = {
+          ...this.commitIdentitySettings,
+          identities: pruned,
+        }
+        this.saveCommitIdentitySettings()
+        this.emitUpdate(this.accounts)
+      }
     }
 
     return authenticatedAccount

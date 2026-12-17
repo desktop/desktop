@@ -9815,11 +9815,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const synchronization = this.synchronizeExternalAuthorship()
     this.updateRepositorySelectionAfterRepositoriesChanged()
     await synchronization
-    if (
-      this.selectedRepository instanceof Repository &&
-      migrated.some(r => this.isSelectedRepository(r))
-    ) {
-      await this._refreshAuthor(this.selectedRepository)
+    const selected = migrated.find(r => this.isSelectedRepository(r))
+    if (selected !== undefined) {
+      await this._refreshAuthor(selected)
     }
     this.emitUpdate()
   }

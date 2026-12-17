@@ -563,5 +563,18 @@ describe('Repository account persistence', () => {
     assert.equal(byId.get(bobGitHub.id)?.login, 'bob')
     assert.equal(byId.get(enterpriseAlice.id)?.login, 'alice')
     assert.equal(byId.get(unassigned.id)?.login, null)
+
+    assert.deepEqual(
+      await store.migrateAccountLogin(endpoint, 'alice-renamed', ''),
+      []
+    )
+    assert.deepEqual(
+      await store.migrateAccountLogin(endpoint, 'alice-renamed', '   '),
+      []
+    )
+    assert.equal(
+      (await store.getAll()).find(r => r.id === aliceGitHub.id)?.login,
+      'alice-renamed'
+    )
   })
 })

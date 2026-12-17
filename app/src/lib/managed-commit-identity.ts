@@ -51,12 +51,15 @@ export function refreshManagedCommitIdentities(
 
 /**
  * Migrate a managed commit identity when an account's login changes on the
- * same endpoint, preserving user overrides and removing the stale login entry.
+ * same endpoint, preserving user overrides. Pass `keepPrevious = true` to
+ * retain the old entry temporarily while asynchronous callers migrate
+ * repository assignments, then prune it afterward.
  */
 export function migrateManagedCommitIdentity(
   identities: ReadonlyArray<IManagedCommitIdentity>,
   previousIdentity: IAccountIdentity,
-  account: Account
+  account: Account,
+  keepPrevious = false
 ): ReadonlyArray<IManagedCommitIdentity> {
   const previousKey = getAccountKey(previousIdentity)
   const nextKey = getAccountKey(account)
@@ -93,7 +96,7 @@ export function migrateManagedCommitIdentity(
   return identities.flatMap(identity => {
     const key = getAccountKey(identity)
     if (key === previousKey) {
-      return [migrated]
+      return keepPrevious ? [identity, migrated] : [migrated]
     }
     if (key === nextKey) {
       return []

@@ -381,6 +381,9 @@ export class RepositoriesStore extends TypedBaseStore<
     previousLogin: string,
     nextLogin: string
   ): Promise<ReadonlyArray<Repository>> {
+    if (previousLogin.trim().length === 0 || nextLogin.trim().length === 0) {
+      return []
+    }
     const previousIdentity: IAccountIdentity = {
       endpoint,
       login: previousLogin,

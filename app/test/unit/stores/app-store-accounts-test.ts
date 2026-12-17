@@ -1109,11 +1109,81 @@ describe('AppStore repository accounts', () => {
         nameOverridden: true,
         emailOverridden: true,
       })
-      assert.equal(
+      assert.deepEqual(
         stores.accountsStore
           .getCommitIdentitySettings()
           .identities.some(
             i => i.endpoint === endpoint && i.login === 'rename-old'
+          ),
+        false
+      )
+    })
+
+    it('migrates a selected repository in Desktop commit-identity mode without emitting errors', async t => {
+      const oldAccount = new Account(
+        'desktop-rename-old',
+        endpoint,
+        'old-token',
+        [],
+        '',
+        422,
+        'Desktop Rename Old'
+      )
+      const renamedAccount = new Account(
+        'desktop-rename-new',
+        endpoint,
+        'new-token',
+        [],
+        '',
+        422,
+        'Desktop Rename New'
+      )
+      const previousSettings = stores.accountsStore.getCommitIdentitySettings()
+
+      await stores.accountsStore.addAccount(oldAccount)
+      stores.accountsStore.updateCommitIdentitySettings('desktop', [
+        {
+          endpoint,
+          login: 'desktop-rename-old',
+          name: 'Selected Author',
+          email: 'selected@example.com',
+        },
+      ])
+      const { setupEmptyRepository } = await import(
+        '../../helpers/repositories'
+      )
+      const local = await setupEmptyRepository(t)
+
+      const repository = await addRepository(local.path, 'desktop-rename-old')
+      await waitForRepositorySnapshot(repository)
+      const openGitStore = appStore['gitStoreCache'].get(repository)
+      const previousSelected = appStore['selectedRepository']
+      appStore['selectedRepository'] = repository
+
+      const errors: Array<Error> = []
+      const errorSub = appStore.onDidError(error => errors.push(error))
+      t.after(async () => {
+        errorSub.dispose()
+        appStore['selectedRepository'] = previousSelected
+        stores.accountsStore.updateCommitIdentitySettings(
+          previousSettings.mode,
+          previousSettings.identities
+        )
+        await stores.accountsStore.removeAccount(oldAccount)
+        await stores.accountsStore.removeAccount(renamedAccount)
+        await setTimeout(100)
+      })
+
+      await stores.accountsStore.addAccount(renamedAccount)
+      await setTimeout(100)
+
+      assert.deepEqual(errors, [])
+      assert.equal(openGitStore.repository.login, 'desktop-rename-new')
+      assert.equal(
+        stores.accountsStore
+          .getCommitIdentitySettings()
+          .identities.some(
+            i => i.endpoint === endpoint && i.login === 'desktop-rename-old'
           ),
         false
       )
