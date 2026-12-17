@@ -5,6 +5,7 @@ import {
   IAPIPullRequest,
   IAPIFullRepository,
   IAPICheckSuite,
+  IAPIAgentMergeEnrollment,
   IAPIRepoRuleset,
   getDotComAPIEndpoint,
   IAPICreatePushProtectionBypassResponse,
@@ -3069,6 +3070,46 @@ export class Dispatcher {
       repository,
       localRepository,
       checkSuiteId
+    )
+  }
+
+  /**
+   * Enable agent merge for a pull request or replace its complete allowed
+   * action list, using the repository's account.
+   *
+   * Resolves to null when that account can't use Copilot for the pull
+   * request's repository. Rejects with the API error when GitHub refuses.
+   */
+  public updateAgentMergeEnrollment(
+    repository: GitHubRepository,
+    localRepository: Repository,
+    prNumber: number,
+    allowedActions: ReadonlyArray<string>
+  ): Promise<IAPIAgentMergeEnrollment | null> {
+    return this.commitStatusStore.updateAgentMergeEnrollment(
+      repository,
+      localRepository,
+      prNumber,
+      allowedActions
+    )
+  }
+
+  /**
+   * Unassign Copilot agent merge from a pull request, using the repository's
+   * account.
+   *
+   * Resolves to false when that account can't use Copilot for the pull
+   * request's repository. Rejects with the API error when GitHub refuses.
+   */
+  public disableAgentMergeEnrollment(
+    repository: GitHubRepository,
+    localRepository: Repository,
+    prNumber: number
+  ): Promise<boolean> {
+    return this.commitStatusStore.disableAgentMergeEnrollment(
+      repository,
+      localRepository,
+      prNumber
     )
   }
 
