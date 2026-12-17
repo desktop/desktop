@@ -29,7 +29,12 @@ import { DragType } from '../../models/drag-drop'
 import { PopupType } from '../../models/popup'
 import { getUniqueCoauthorsAsAuthors } from '../../lib/unique-coauthors-as-authors'
 import { getSquashedCommitDescription } from '../../lib/squash/squashed-commit-description'
-import { doMergeCommitsExistAfterCommit } from '../../lib/git'
+import {
+  doMergeCommitsExistAfterCommit,
+  extractEditableCommitMessage,
+  getRawCommitMessage,
+  isShallowBoundaryCommit,
+} from '../../lib/git'
 import { KeyboardInsertionData } from '../lib/list'
 import { Account } from '../../models/account'
 import { Emoji } from '../../lib/emoji'
@@ -253,6 +258,10 @@ export class CompareSidebar extends React.Component<
         canResetToCommits={formState.kind === HistoryTabMode.History}
         canUndoCommits={formState.kind === HistoryTabMode.History}
         canAmendCommits={formState.kind === HistoryTabMode.History}
+        canEditCommitMessages={
+          this.props.currentBranch !== null &&
+          formState.kind === HistoryTabMode.History
+        }
         emoji={this.props.emoji}
         reorderingEnabled={formState.kind === HistoryTabMode.History}
         onViewCommitOnGitHub={this.props.onViewCommitOnGitHub}
@@ -264,6 +273,7 @@ export class CompareSidebar extends React.Component<
             : undefined
         }
         onAmendCommit={this.props.onAmendCommit}
+        onEditCommitMessage={this.onEditCommitMessage}
         onCommitsSelected={this.onCommitsSelected}
         onScroll={this.onScroll}
         onCreateBranch={this.onCreateBranch}
@@ -724,6 +734,93 @@ export class CompareSidebar extends React.Component<
           this.props.repository,
           toSquashSansSquashOnto,
           squashOnto,
+          lastRetainedCommitRef,
+          context
+        )
+        return true
+      },
+    })
+  }
+
+  private onEditCommitMessage = async (commit: Commit) => {
+    const isHead = this.props.compareState.commitSHAs[0] === commit.sha
+    const lastRetainedCommitRef =
+      commit.parentSHAs.length === 0 ? null : commit.parentSHAs[0]
+
+    if (await isShallowBoundaryCommit(this.props.repository, commit.sha)) {
+      defaultErrorHandler(
+        new Error(
+          'Unable to edit commit message for a shallow clone boundary commit because its parent history is not present locally.'
+        ),
+        this.props.dispatcher
+      )
+      return
+    }
+
+    if (
+      !isHead &&
+      (commit.isMergeCommit ||
+        (await doMergeCommitsExistAfterCommit(
+          this.props.repository,
+          lastRetainedCommitRef
+        )))
+    ) {
+      defaultErrorHandler(
+        new Error(
+          'Unable to edit commit message. Editing an earlier commit replays all commits after it, and a merge commit cannot exist among those commits.'
+        ),
+        this.props.dispatcher
+      )
+      return
+    }
+
+    const supportsCoAuthorInput =
+      this.props.repository.gitHubRepository !== null
+    const rawMessage = await getRawCommitMessage(
+      this.props.repository,
+      commit.sha
+    )
+    const editable =
+      rawMessage !== null
+        ? await extractEditableCommitMessage(
+            this.props.repository,
+            rawMessage,
+            supportsCoAuthorInput
+          )
+        : {
+            summary: commit.summary,
+            description: (supportsCoAuthorInput
+              ? commit.bodyNoCoAuthors
+              : commit.body
+            ).replace(/\n+$/, ''),
+            coAuthors: supportsCoAuthorInput
+              ? getUniqueCoauthorsAsAuthors([commit])
+              : [],
+          }
+
+    const titleAndButton = __DARWIN__
+      ? 'Edit Commit Message'
+      : 'Edit commit message'
+
+    this.props.dispatcher.showPopup({
+      type: PopupType.CommitMessage,
+      repository: this.props.repository,
+      coAuthors: editable.coAuthors,
+      showCoAuthoredBy: editable.coAuthors.length > 0,
+      commitMessage: {
+        summary: editable.summary,
+        description: editable.description,
+        timestamp: Date.now(),
+      },
+      dialogTitle: titleAndButton,
+      dialogButtonText: titleAndButton,
+      prepopulateCommitSummary: true,
+      onSubmitCommitMessage: async (context: ICommitContext) => {
+        this.props.dispatcher.closePopup(PopupType.CommitMessage)
+
+        this.props.dispatcher.reword(
+          this.props.repository,
+          commit,
           lastRetainedCommitRef,
           context
         )

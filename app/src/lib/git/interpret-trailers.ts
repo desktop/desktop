@@ -99,16 +99,16 @@ export async function getTrailerSeparatorCharacters(
  */
 export async function parseTrailers(
   repository: Repository,
-  commitMessage: string
+  commitMessage: string,
+  options?: { readonly noDivider?: boolean }
 ): Promise<ReadonlyArray<ITrailer>> {
-  const result = await git(
-    ['interpret-trailers', '--parse'],
-    repository.path,
-    'parseTrailers',
-    {
-      stdin: commitMessage,
-    }
-  )
+  const args = ['interpret-trailers', '--parse']
+  if (options?.noDivider) {
+    args.push('--no-divider')
+  }
+  const result = await git(args, repository.path, 'parseTrailers', {
+    stdin: commitMessage,
+  })
 
   const trailers = result.stdout
 
