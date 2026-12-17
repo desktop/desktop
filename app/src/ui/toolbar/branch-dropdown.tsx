@@ -107,6 +107,7 @@ export class BranchDropdown extends React.Component<
 > {
   public readonly state: IBranchDropdownState = { checksAnchor: null }
   private openedFromPullRequestButton = false
+  private checkRunPopover = React.createRef<CICheckRunPopover>()
 
   private renderBranchFoldout = (): JSX.Element | null => {
     const repositoryState = this.props.repositoryState
@@ -157,8 +158,8 @@ export class BranchDropdown extends React.Component<
       return
     }
 
-    if (this.props.showCIStatusPopover) {
-      this.closePopover()
+    if (this.props.showCIStatusPopover && !this.closePopover()) {
+      return
     }
 
     this.props.onDropDownStateChanged(state)
@@ -509,7 +510,7 @@ export class BranchDropdown extends React.Component<
     this.props.dispatcher.setShowCIStatusPopover(true)
   }
 
-  private closePopover = (event?: MouseEvent) => {
+  private closePopover = (event?: MouseEvent): boolean => {
     const target = event?.target
     const rerunDialog = document.getElementById('rerun-check-runs')
     if (
@@ -517,11 +518,15 @@ export class BranchDropdown extends React.Component<
       (this.state.checksAnchor?.contains(target) ||
         (rerunDialog !== null && rerunDialog.contains(target)))
     ) {
-      return
+      return false
+    }
+    if (this.checkRunPopover.current?.requestDismiss() === false) {
+      return false
     }
 
     this.openedFromPullRequestButton = false
     this.props.dispatcher.setShowCIStatusPopover(false)
+    return true
   }
 
   private renderPopover(hasPullRequestButton: boolean) {
@@ -559,6 +564,7 @@ export class BranchDropdown extends React.Component<
         localRepository={this.props.repository}
         branchName={currentBranchName}
         anchor={checksAnchor}
+        ref={this.checkRunPopover}
         closePopover={this.closePopover}
       />
     )
