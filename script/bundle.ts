@@ -9,7 +9,7 @@ import { getDistArchitecture } from './dist-info'
 const root = resolve(__dirname, '..')
 export const outRoot = join(root, 'out')
 
-/** Preserve Node native loading and the SDK's renderer-safe async context. */
+/** Preserve Node native loading. */
 export function desktopRuntimePlugin(
   nodeModulesRoot = join(root, 'app/node_modules'),
   platform: NodeJS.Platform = process.platform,
@@ -41,13 +41,6 @@ export function desktopRuntimePlugin(
         contents:
           'throw new Error("Koffi package is not for this build target")',
       }))
-      builder.onResolve({ filter: /^node:async_hooks$/ }, args =>
-        /[/\\]node_modules[/\\]@github[/\\]copilot-sdk[/\\]/.test(args.importer)
-          ? {
-              path: join(root, 'app/src/lib/copilot/renderer-async-hooks.ts'),
-            }
-          : undefined
-      )
       builder.onLoad({ filter: /\.node$/, namespace: 'file' }, args => ({
         contents: `import binary from ${JSON.stringify(`${args.path}?native`)}
 module.exports = require(require('node:path').join(__dirname, binary))`,
@@ -145,6 +138,11 @@ export function getBundleOptions(): ReadonlyArray<BuildOptions> {
       ['renderer', 'app/src/ui/index.tsx', 'ui'],
       ['crash', 'app/src/crash/index.tsx', 'crash'],
       ['cli', 'app/src/cli/main.ts', 'cli'],
+      [
+        'copilot-sdk-host',
+        'app/src/copilot-sdk-host/index.ts',
+        'copilot-sdk-host',
+      ],
     ].map(
       ([name, entry, kind]): BuildOptions => ({
         ...common,
