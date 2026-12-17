@@ -3,6 +3,7 @@ import {
   isDotComAccount,
   isEnterpriseAccount,
   isSameAccount,
+  isSameAccountId,
 } from '../../models/account'
 import {
   Repository,
@@ -80,8 +81,9 @@ export function countAdditionalAccountSignIns(
 ): number {
   return next.filter(
     account =>
-      !previous.some(p => isSameAccount(p, account)) &&
-      previous.some(p => p.endpoint === account.endpoint)
+      !previous.some(
+        p => isSameAccount(p, account) || isSameAccountId(p, account)
+      ) && previous.some(p => p.endpoint === account.endpoint)
   ).length
 }
 

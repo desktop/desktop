@@ -49,6 +49,59 @@ export function refreshManagedCommitIdentities(
   return [...result.values()]
 }
 
+/**
+ * Migrate a managed commit identity when an account's login changes on the
+ * same endpoint, preserving user overrides and removing the stale login entry.
+ */
+export function migrateManagedCommitIdentity(
+  identities: ReadonlyArray<IManagedCommitIdentity>,
+  previousIdentity: IAccountIdentity,
+  account: Account
+): ReadonlyArray<IManagedCommitIdentity> {
+  const previousKey = getAccountKey(previousIdentity)
+  const nextKey = getAccountKey(account)
+  if (previousKey === nextKey) {
+    return identities
+  }
+
+  const previous = identities.find(i => getAccountKey(i) === previousKey)
+  if (previous === undefined) {
+    return identities
+  }
+
+  const existingNext = identities.find(i => getAccountKey(i) === nextKey)
+  const nameOverridden = existingNext?.nameOverridden || previous.nameOverridden
+  const emailOverridden =
+    existingNext?.emailOverridden || previous.emailOverridden
+  const migrated: IManagedCommitIdentity = {
+    endpoint: account.endpoint,
+    login: account.login,
+    name: existingNext?.nameOverridden
+      ? existingNext.name
+      : previous.nameOverridden
+      ? previous.name
+      : account.friendlyName,
+    email: existingNext?.emailOverridden
+      ? existingNext.email
+      : previous.emailOverridden
+      ? previous.email
+      : lookupPreferredEmail(account),
+    nameOverridden,
+    emailOverridden,
+  }
+
+  return identities.flatMap(identity => {
+    const key = getAccountKey(identity)
+    if (key === previousKey) {
+      return [migrated]
+    }
+    if (key === nextKey) {
+      return []
+    }
+    return [identity]
+  })
+}
+
 /** Describe why a managed commit name is invalid, if it is. */
 export function getManagedCommitNameError(name: string): string | undefined {
   if (name.trim().length === 0) {

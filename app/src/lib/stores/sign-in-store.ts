@@ -429,7 +429,17 @@ export class SignInStore extends TypedBaseStore<SignInState | null> {
           }. The browser signed in to a different account.`
         )
       }
-      const stored = await this.accountStore.addAccount(account, credential)
+      const previousLogin =
+        expectedAccountId !== undefined &&
+        expectedLogin !== undefined &&
+        account.login.toLowerCase() !== expectedLogin.toLowerCase()
+          ? expectedLogin
+          : undefined
+      const stored = await this.accountStore.addAccount(
+        account,
+        credential,
+        previousLogin
+      )
       if (stored !== null) {
         unpublishedToken = undefined
       }
