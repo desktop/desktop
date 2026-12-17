@@ -739,6 +739,68 @@ const defaultPostImplementation = (body: StatsPayload) => {
   })
 }
 
+type DailyMeasureKey = Exclude<keyof IDailyMeasures, 'id'>
+
+const HighWaterMarkMeasures: ReadonlySet<DailyMeasureKey> = new Set([
+  'worktreeMaxCount',
+  'highestTutorialStepCompleted',
+])
+
+interface IDailyStatsSnapshot {
+  readonly payload: DailyStats
+  readonly dailyMeasures: IDailyMeasures
+  readonly launchKeys: ReadonlyArray<number>
+  readonly repositoriesCommittedInWithoutWriteAccessIds: ReadonlyArray<number>
+}
+
+function subtractReportedDailyMeasures(
+  current: IDailyMeasures,
+  reported: IDailyMeasures
+): { readonly remaining: IDailyMeasures; readonly hasRemainingData: boolean } {
+  const remaining: Record<string, number | boolean | undefined> = {}
+  let hasRemainingData = false
+
+  for (const [key, defaultValue] of Object.entries(DefaultDailyMeasures)) {
+    const measureKey = key as DailyMeasureKey
+    const currentValue = current[measureKey]
+    const reportedValue = reported[measureKey]
+
+    if (
+      typeof defaultValue === 'boolean' &&
+      typeof currentValue === 'boolean' &&
+      typeof reportedValue === 'boolean'
+    ) {
+      const value = currentValue && !reportedValue
+      remaining[key] = value
+      if (value !== defaultValue) {
+        hasRemainingData = true
+      }
+    } else if (
+      typeof defaultValue === 'number' &&
+      typeof currentValue === 'number' &&
+      typeof reportedValue === 'number'
+    ) {
+      const value = HighWaterMarkMeasures.has(measureKey)
+        ? currentValue > reportedValue
+          ? currentValue
+          : defaultValue
+        : Math.max(0, currentValue - reportedValue)
+      remaining[key] = value
+      if (value !== defaultValue) {
+        hasRemainingData = true
+      }
+    }
+  }
+
+  return {
+    remaining: {
+      ...DefaultDailyMeasures,
+      ...remaining,
+    },
+    hasRemainingData,
+  }
+}
+
 /** The store for the app's stats. */
 export class StatsStore implements IStatsStore {
   private uiActivityMonitorSubscription: Disposable | null = null
@@ -746,6 +808,7 @@ export class StatsStore implements IStatsStore {
   /** Has the user opted out of stats reporting? */
   private optOut: boolean
   private usesShortLivedToken = false
+  private reportingStats = false
 
   public constructor(
     private readonly db: StatsDatabase,
@@ -840,15 +903,22 @@ export class StatsStore implements IStatsStore {
       return
     }
 
-    if (!this.shouldReportDailyStats()) {
+    if (!this.shouldReportDailyStats() || this.reportingStats) {
       return
     }
 
-    const now = Date.now()
+    this.reportingStats = true
 
-    if (await this.sendStats(accounts, repositories)) {
-      await this.clearDailyStats()
-      setNumber(LastDailyStatsReportKey, now)
+    try {
+      const now = Date.now()
+      const snapshot = await this.getDailyStatsSnapshot(accounts, repositories)
+
+      if (await this.postDailyStats(snapshot.payload)) {
+        await this.clearReportedDailyStats(snapshot)
+        setNumber(LastDailyStatsReportKey, now)
+      }
+    } finally {
+      this.reportingStats = false
     }
   }
 
@@ -864,8 +934,11 @@ export class StatsStore implements IStatsStore {
       return false
     }
 
-    const payload = await this.getDailyStats(accounts, repositories)
+    const { payload } = await this.getDailyStatsSnapshot(accounts, repositories)
+    return this.postDailyStats(payload)
+  }
 
+  private async postDailyStats(payload: DailyStats): Promise<boolean> {
     try {
       const response = await this.post(payload)
       if (!response.ok) {
@@ -903,6 +976,59 @@ export class StatsStore implements IStatsStore {
     this.enableUiActivityMonitoring()
   }
 
+  /**
+   * Clear only the daily stats captured in the given snapshot, preserving any
+   * measures, launches, or activity recorded while the report was in flight.
+   */
+  private async clearReportedDailyStats(snapshot: IDailyStatsSnapshot) {
+    if (snapshot.launchKeys.length > 0) {
+      await this.db.launches.bulkDelete([...snapshot.launchKeys])
+    }
+
+    await this.db.transaction('rw', this.db.dailyMeasures, async () => {
+      const current = await this.db.dailyMeasures.limit(1).first()
+      if (current === undefined) {
+        return
+      }
+
+      const currentWithDefaults: IDailyMeasures = {
+        ...DefaultDailyMeasures,
+        ...current,
+      }
+      const { remaining, hasRemainingData } = subtractReportedDailyMeasures(
+        currentWithDefaults,
+        snapshot.dailyMeasures
+      )
+
+      if (hasRemainingData) {
+        await this.db.dailyMeasures.put({ ...remaining, id: current.id })
+      } else {
+        await this.db.dailyMeasures.clear()
+      }
+    })
+
+    if (snapshot.repositoriesCommittedInWithoutWriteAccessIds.length > 0) {
+      const reportedIds = new Set(
+        snapshot.repositoriesCommittedInWithoutWriteAccessIds
+      )
+      const remainingIds = getNumberArray(
+        RepositoriesCommittedInWithoutWriteAccessKey
+      ).filter(id => !reportedIds.has(id))
+      if (remainingIds.length > 0) {
+        setNumberArray(
+          RepositoriesCommittedInWithoutWriteAccessKey,
+          remainingIds
+        )
+      } else {
+        localStorage.removeItem(RepositoriesCommittedInWithoutWriteAccessKey)
+      }
+    }
+
+    if (snapshot.dailyMeasures.active) {
+      this.enableUiActivityMonitoring()
+    }
+  }
+
   private enableUiActivityMonitoring() {
     if (this.uiActivityMonitorSubscription !== null) {
       return
@@ -922,12 +1048,12 @@ export class StatsStore implements IStatsStore {
     this.uiActivityMonitorSubscription = null
   }
 
-  /** Get the daily stats. */
-  private async getDailyStats(
+  /** Get the daily stats and a snapshot of the backing store records included. */
+  private async getDailyStatsSnapshot(
     accounts: ReadonlyArray<Account>,
     repositories: ReadonlyArray<Repository>
-  ): Promise<DailyStats> {
-    const launchStats = await this.getAverageLaunchStats()
+  ): Promise<IDailyStatsSnapshot> {
+    const { launchStats, launchKeys } = await this.getAverageLaunchStats()
     const dailyMeasures = await this.getDailyMeasures()
     const userType = this.determineUserType(accounts)
     const repositoryCounts = this.categorizedRepositoryCounts(repositories)
@@ -940,9 +1066,11 @@ export class StatsStore implements IStatsStore {
     const selectedTextEditor = useCustomEditor
       ? 'custom'
       : localStorage.getItem(textEditorKey) || 'none'
-    const repositoriesCommittedInWithoutWriteAccess = getNumberArray(
+    const repositoriesCommittedInWithoutWriteAccessIds = getNumberArray(
       RepositoriesCommittedInWithoutWriteAccessKey
-    ).length
+    )
+    const repositoriesCommittedInWithoutWriteAccess =
+      repositoriesCommittedInWithoutWriteAccessIds.length
     const diffMode = getShowSideBySideDiff() ? 'split' : 'unified'
     const linkUnderlinesVisible = getBoolean(
       underlineLinksKey,
@@ -966,34 +1094,39 @@ export class StatsStore implements IStatsStore {
       : null
 
     return {
-      eventType: 'usage',
-      version: __RELEASE_CHANNEL__ === 'development' ? 'dev' : getVersion(),
-      osVersion: getOS(),
-      platform: process.platform,
-      architecture: await getAppArchitecture(),
-      theme: getPersistedThemeName(),
-      selectedTerminalEmulator,
-      selectedTextEditor,
-      notificationsEnabled: getNotificationsEnabled(),
-      notificationsPermission: await getSystemNotificationsPermission(),
-      usesShortLivedToken: this.usesShortLivedToken,
-      ...launchStats,
-      ...dailyMeasures,
-      ...userType,
-      ...getMultiAccountStats(accounts, repositories),
-      ...onboardingStats,
-      guid: await getRendererGUID(),
-      ...repositoryCounts,
-      repositoriesCommittedInWithoutWriteAccess,
-      diffMode,
-      launchedFromApplicationsFolder,
-      linkUnderlinesVisible,
-      diffCheckMarksVisible,
-      useExternalCredentialHelper,
-      filteringChangesEnabled,
-      gitHooksEnvEnabled: getHooksEnvEnabled(),
-      copilotConflictResolutionModel:
-        this.getSelectedCopilotConflictResolutionModel(),
+      payload: {
+        eventType: 'usage',
+        version: __RELEASE_CHANNEL__ === 'development' ? 'dev' : getVersion(),
+        osVersion: getOS(),
+        platform: process.platform,
+        architecture: await getAppArchitecture(),
+        theme: getPersistedThemeName(),
+        selectedTerminalEmulator,
+        selectedTextEditor,
+        notificationsEnabled: getNotificationsEnabled(),
+        notificationsPermission: await getSystemNotificationsPermission(),
+        usesShortLivedToken: this.usesShortLivedToken,
+        ...launchStats,
+        ...dailyMeasures,
+        ...userType,
+        ...getMultiAccountStats(accounts, repositories),
+        ...onboardingStats,
+        guid: await getRendererGUID(),
+        ...repositoryCounts,
+        repositoriesCommittedInWithoutWriteAccess,
+        diffMode,
+        launchedFromApplicationsFolder,
+        linkUnderlinesVisible,
+        diffCheckMarksVisible,
+        useExternalCredentialHelper,
+        filteringChangesEnabled,
+        gitHooksEnvEnabled: getHooksEnvEnabled(),
+        copilotConflictResolutionModel:
+          this.getSelectedCopilotConflictResolutionModel(),
+      },
+      dailyMeasures,
+      launchKeys,
+      repositoriesCommittedInWithoutWriteAccessIds,
     }
   }
 
@@ -1076,15 +1209,34 @@ export class StatsStore implements IStatsStore {
     }
   }
 
-  /** Calculate the average launch stats. */
-  private async getAverageLaunchStats(): Promise<ILaunchStats> {
-    const launches: ReadonlyArray<ILaunchStats> | undefined =
-      await this.db.launches.toArray()
-    if (!launches || !launches.length) {
+  /** Calculate the average launch stats and capture their primary keys. */
+  private async getAverageLaunchStats(): Promise<{
+    readonly launchStats: ILaunchStats
+    readonly launchKeys: ReadonlyArray<number>
+  }> {
+    const { launches, launchKeys } = await this.db.transaction(
+      'r',
+      this.db.launches,
+      async () => {
+        const keys = await this.db.launches.toCollection().primaryKeys()
+        const rows = await this.db.launches.bulkGet(keys)
+        return {
+          launches: rows.filter(
+            (row): row is ILaunchStats => row !== undefined
+          ),
+          launchKeys: keys,
+        }
+      }
+    )
+
+    if (!launches.length) {
       return {
-        mainReadyTime: -1,
-        loadTime: -1,
-        rendererReadyTime: -1,
+        launchStats: {
+          mainReadyTime: -1,
+          loadTime: -1,
+          rendererReadyTime: -1,
+        },
+        launchKeys,
       }
     }
 
@@ -1104,9 +1256,12 @@ export class StatsStore implements IStatsStore {
     }, start)
 
     return {
-      mainReadyTime: totals.mainReadyTime / launches.length,
-      loadTime: totals.loadTime / launches.length,
-      rendererReadyTime: totals.rendererReadyTime / launches.length,
+      launchStats: {
+        mainReadyTime: totals.mainReadyTime / launches.length,
+        loadTime: totals.loadTime / launches.length,
+        rendererReadyTime: totals.rendererReadyTime / launches.length,
+      },
+      launchKeys,
     }
   }
 
