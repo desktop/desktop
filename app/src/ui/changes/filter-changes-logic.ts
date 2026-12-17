@@ -1,6 +1,22 @@
 import { IFileListFilterState } from '../../lib/app-state'
 import { IChangesListItem } from './filter-changes-list'
 import memoizeOne from 'memoize-one'
+import { IMatch } from '../../lib/fuzzy-find'
+import { matchFilterItems } from '../lib/filter-query'
+import { IFilterListItem } from '../lib/filter-list'
+
+/** Match changed file paths, preserving file order in regex mode. */
+export function matchChangesFilter<T extends IFilterListItem>(
+  text: string,
+  items: ReadonlyArray<T>
+): ReadonlyArray<IMatch<T>> {
+  return matchFilterItems(
+    text,
+    items,
+    item => item.text,
+    item => item.text.slice(0, 1)
+  )
+}
 
 /**
  * Apply filter options to determine if a file should be shown

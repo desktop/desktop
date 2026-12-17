@@ -14,6 +14,7 @@ import {
 } from '../../branches'
 import { ClickSource } from '../../lib/list'
 import { getDefaultAriaLabelForBranch } from '../../branches/branch-renderer'
+import { isRegexFilterText } from '../../lib/filter-query'
 import { Repository } from '../../../models/repository'
 
 interface IChooseTargetBranchDialogProps {
@@ -229,7 +230,9 @@ export class ChooseTargetBranchDialog extends React.Component<
   private onSubmit = async () => {
     const { isCreateBranchState, filterText } = this.state
     if (isCreateBranchState) {
-      this.props.onCreateNewBranch(filterText)
+      this.props.onCreateNewBranch(
+        isRegexFilterText(filterText) ? '' : filterText
+      )
       return
     }
 

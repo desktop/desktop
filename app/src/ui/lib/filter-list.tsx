@@ -13,7 +13,8 @@ import {
 import { TextBox } from '../lib/text-box'
 import { Row } from '../lib/row'
 
-import { match, IMatch, IMatches } from '../../lib/fuzzy-find'
+import { IMatch, IMatches } from '../../lib/fuzzy-find'
+import { matchFilterItems } from './filter-query'
 import { AriaLiveContainer } from '../accessibility/aria-live-container'
 
 /** An item in the filter list. */
@@ -593,11 +594,11 @@ function createStateUpdate<T extends IFilterListItem, GroupIdentifier>(
   state: IFilterListState<T, GroupIdentifier> | null
 ) {
   const flattenedRows = new Array<IFilterListRow<T, GroupIdentifier>>()
-  const filter = (props.filterText || '').toLowerCase()
+  const filter = props.filterText || ''
 
   for (const group of props.groups) {
     const items: ReadonlyArray<IMatch<T>> = filter
-      ? match(filter, group.items, getText)
+      ? matchFilterItems(filter, group.items, getText)
       : group.items.map(item => ({
           score: 1,
           matches: { title: [], subtitle: [] },

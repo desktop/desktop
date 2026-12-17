@@ -237,6 +237,33 @@ describe('ManageAccountRepositoriesDialog', () => {
     assert.deepStrictEqual(rows(), [['carols', '@carol (signed out)', true]])
   })
 
+  it('filters repositories like other filter lists', () => {
+    renderDialog()
+    fireEvent.click(button('Select none')!)
+    const filter = screen.getByRole('searchbox', {
+      name: 'Filter repositories',
+      hidden: true,
+    })
+    const search = (value: string) => {
+      fireEvent.change(filter, { target: { value } })
+      advanceTimersBy(300)
+    }
+
+    search('crls')
+    assert.deepStrictEqual(rows(), [['carols', '@carol (signed out)', false]])
+
+    search('/^owner\\/(BOBS|mine)$/i')
+    fireEvent.click(button('Select all')!)
+    assert.deepStrictEqual(rows(), [
+      ['bobs', '@bob', true],
+      ['mine', '@alice (this account)', true],
+    ])
+    assert.ok(screen.getByText('2 of 4 selected'))
+
+    search('/[')
+    assert.ok(screen.getByText('No repositories match your filter.'))
+  })
+
   it('shows an error and stays open when assigning fails', async () => {
     const view = renderDialog()
     view.updateAccountRepositories.mock.mockImplementation(async () => {
