@@ -319,7 +319,9 @@ export class BranchDropdown extends React.Component<
   private onMouseEnter = (): void => {
     if (dragAndDropManager.isDragOfTypeInProgress(DragType.Commit)) {
       dragAndDropManager.emitEnterDragZone('branch-button')
-      this.props.dispatcher.showFoldout({ type: FoldoutType.Branch })
+      if (this.canOpenBranches()) {
+        this.props.dispatcher.showFoldout({ type: FoldoutType.Branch })
+      }
     }
   }
 

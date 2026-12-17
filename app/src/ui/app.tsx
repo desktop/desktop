@@ -5,6 +5,7 @@ import { TransitionGroup, CSSTransition } from 'react-transition-group'
 import {
   IAppState,
   RepositorySectionTab,
+  Foldout,
   FoldoutType,
   SelectionType,
   HistoryTabMode,
@@ -976,11 +977,21 @@ export class App extends React.Component<IAppProps, IAppState> {
       return this.props.dispatcher.closeFoldout(FoldoutType.Branch)
     }
 
-    if (this.branchDropdown.current?.canOpenBranches() === false) {
+    return this.showFoldout({ type: FoldoutType.Branch })
+  }
+
+  private onShowFoldout = (foldout: Foldout) => this.showFoldout(foldout)
+
+  /** Shows a foldout, letting Checks keep unsaved changes before Branches. */
+  private showFoldout(foldout: Foldout) {
+    if (
+      foldout.type === FoldoutType.Branch &&
+      this.branchDropdown.current?.canOpenBranches() === false
+    ) {
       return
     }
 
-    return this.props.dispatcher.showFoldout({ type: FoldoutType.Branch })
+    return this.props.dispatcher.showFoldout(foldout)
   }
 
   private showWorktrees() {
@@ -4115,6 +4126,7 @@ export class App extends React.Component<IAppProps, IAppState> {
           onExitTutorial={this.onExitTutorial}
           isShowingModal={this.isShowingModal}
           isShowingFoldout={this.state.currentFoldout !== null}
+          onShowFoldout={this.onShowFoldout}
           aheadBehindStore={this.props.aheadBehindStore}
           commitSpellcheckEnabled={this.state.commitSpellcheckEnabled}
           showCommitLengthWarning={this.state.showCommitLengthWarning}

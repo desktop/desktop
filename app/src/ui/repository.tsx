@@ -16,6 +16,7 @@ import {
   ChangesSelectionKind,
   IConstrainedValue,
   CommitOptions,
+  Foldout,
 } from '../lib/app-state'
 import { Dispatcher } from './dispatcher'
 import { IssuesStore, GitHubUserStore } from '../lib/stores'
@@ -78,6 +79,7 @@ interface IRepositoryViewProps {
    * a foldout dialog such as the file menu, or the branches dropdown
    */
   readonly isShowingFoldout: boolean
+  readonly onShowFoldout: (foldout: Foldout) => void
 
   /**
    * Whether or not the user has a configured (explicitly,
@@ -320,6 +322,7 @@ export class RepositoryView extends React.Component<
         accounts={this.props.accounts}
         isShowingModal={this.props.isShowingModal}
         isShowingFoldout={this.props.isShowingFoldout}
+        onShowFoldout={this.props.onShowFoldout}
         externalEditorLabel={this.props.externalEditorLabel}
         onOpenInExternalEditor={this.props.onOpenInExternalEditor}
         onChangesListScrolled={this.onChangesListScrolled}
