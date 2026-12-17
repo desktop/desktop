@@ -39,7 +39,7 @@ export interface IToolbarDropdownProps {
   readonly dropdownStyle?: ToolbarDropdownStyle
 
   /** The primary button text, describing its function */
-  readonly title?: string
+  readonly title?: JSX.Element | string
 
   /** An optional description of the function of the button */
   readonly description?: string | JSX.Element
@@ -144,7 +144,9 @@ export interface IToolbarDropdownProps {
    *
    * Note: If `foldoutStyle` is set, this property is ignored.
    */
-  readonly foldoutStyleOverrides?: React.CSSProperties
+  readonly foldoutStyleOverrides?:
+    | React.CSSProperties
+    | ((rect: ClientRect) => React.CSSProperties)
 
   /**
    * Whether the button should displays its disclosure arrow. Defaults to true.
@@ -344,7 +346,7 @@ export class ToolbarDropdown extends React.Component<
     this.props.onContextMenu?.(event)
   }
 
-  private updateClientRectIfNecessary() {
+  private updateClientRectIfNecessary = () => {
     if (this.props.dropdownState === 'open' && this.rootDiv.current) {
       const newRect = this.rootDiv.current.getBoundingClientRect()
       if (newRect) {
@@ -358,7 +360,12 @@ export class ToolbarDropdown extends React.Component<
   }
 
   public componentDidMount() {
+    window.addEventListener('resize', this.updateClientRectIfNecessary)
     this.updateClientRectIfNecessary()
+  }
+
+  public componentWillUnmount() {
+    window.removeEventListener('resize', this.updateClientRectIfNecessary)
   }
 
   public componentDidUpdate() {
@@ -400,15 +407,14 @@ export class ToolbarDropdown extends React.Component<
         ? { maxHeight: '100%', width: rect.width }
         : { height: '100%', minWidth: rect.width }
 
-    const overrides: React.CSSProperties =
-      this.props.foldoutStyleOverrides ?? {}
+    const overrides = this.props.foldoutStyleOverrides
 
     return {
       position: 'absolute',
       marginLeft: rect.left,
       top: 0,
       ...heightStyle,
-      ...overrides,
+      ...(typeof overrides === 'function' ? overrides(rect) : overrides),
     }
   }
 
@@ -512,6 +518,11 @@ export class ToolbarDropdown extends React.Component<
               : this.isOpen
           }
           ariaHaspopup={this.props.buttonAriaHaspopup}
+          ariaLabel={
+            this.props.dropdownStyle === ToolbarDropdownStyle.MultiOption
+              ? undefined
+              : this.props.ariaLabel
+          }
         >
           {this.props.children}
           {this.props.dropdownStyle !== ToolbarDropdownStyle.MultiOption &&

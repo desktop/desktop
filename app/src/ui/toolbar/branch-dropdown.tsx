@@ -11,7 +11,6 @@ import {
 import { Resizable } from '../resizable'
 import { TipState } from '../../models/tip'
 import { ToolbarDropdown, DropdownState } from './dropdown'
-import { ToolbarButton } from './button'
 import { enablePullRequestActions } from '../../lib/feature-flag'
 import {
   FoldoutType,
@@ -291,11 +290,9 @@ export class BranchDropdown extends React.Component<
           >
             {pullRequestButton === null && this.renderPullRequestInfo()}
           </ToolbarDropdown>
-          {this.props.showCIStatusPopover &&
-            this.renderPopover(
-              pullRequestButton !== null,
-              currentState === 'open'
-            )}
+          {pullRequestButton === null &&
+            this.props.showCIStatusPopover &&
+            this.renderPopover(false, currentState === 'open')}
         </Resizable>
         {pullRequestButton}
       </>
@@ -466,9 +463,15 @@ export class BranchDropdown extends React.Component<
     const prNumber = `#${pr.pullRequestNumber}`
     const title = `${prNumber} ${pr.title}`
     return (
-      <ToolbarButton
-        ref={this.onPullRequestButtonRef}
-        className="pull-request-button"
+      <ToolbarDropdown
+        className="pull-request-dropdown"
+        buttonClassName="pull-request-button"
+        dropdownState={this.props.showCIStatusPopover ? 'open' : 'closed'}
+        dropdownContentRenderer={this.renderChecksFoldout}
+        onDropdownStateChanged={this.onPullRequestDropdownChanged}
+        foldoutStyleOverrides={this.getChecksFoldoutStyle}
+        enableFocusTrap={false}
+        showDisclosureArrow={false}
         icon={pr.draft ? octicons.gitPullRequestDraft : octicons.gitPullRequest}
         description={
           <>
@@ -492,20 +495,23 @@ export class BranchDropdown extends React.Component<
         }
         tooltip={title}
         ariaLabel={`Show checks for pull request ${title}`}
-        ariaExpanded={this.props.showCIStatusPopover}
-        ariaHaspopup={true}
-        onClick={this.onPullRequestClick}
+        buttonAriaHaspopup={true}
       />
     )
   }
 
-  private onPullRequestClick = () => this.toggleChecks(true)
+  private renderChecksFoldout = () =>
+    this.renderPopover(true, this.props.isOpen)
 
+  private getChecksFoldoutStyle = ({
+    left,
+  }: ClientRect): React.CSSProperties => ({
+    width: 'min(440px, 100%)',
+    marginLeft: `min(${left}px, max(0px, 100% - 440px))`,
+  })
+
+  private onPullRequestDropdownChanged = () => this.toggleChecks(true)
   private onBadgeClick = () => this.toggleChecks(false)
-
-  private onPullRequestButtonRef = (button: ToolbarButton | null) => {
-    this.setChecksAnchor(button?.wrapperRef.current ?? null)
-  }
 
   private setChecksAnchor = (checksAnchor: HTMLElement | null) => {
     this.setState({ checksAnchor })
@@ -529,6 +535,8 @@ export class BranchDropdown extends React.Component<
     if (
       target instanceof Node &&
       (this.state.checksAnchor?.contains(target) ||
+        (target instanceof Element &&
+          target.closest('.pull-request-dropdown')) ||
         (rerunDialog !== null && rerunDialog.contains(target)))
     ) {
       return false
@@ -562,7 +570,7 @@ export class BranchDropdown extends React.Component<
         ? tip.branch.upstreamWithoutRemote ?? tip.branch.name
         : ''
 
-    if (pr === null || checksAnchor === null) {
+    if (pr === null || (!hasPullRequestButton && checksAnchor === null)) {
       return null
     }
 
@@ -579,7 +587,7 @@ export class BranchDropdown extends React.Component<
         repository={pr.base.gitHubRepository}
         localRepository={this.props.repository}
         branchName={currentBranchName}
-        anchor={checksAnchor}
+        anchor={hasPullRequestButton ? null : checksAnchor}
         ref={this.checkRunPopover}
         closePopover={this.closePopover}
         isBehindDialog={!this.props.enableFocusTrap}
