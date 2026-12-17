@@ -27,6 +27,19 @@
     flex-shrink: 0;
   }
 
+  .pull-request-dropdown {
+    flex: 0 100 260px;
+    min-width: 120px;
+
+    .foldout {
+      overflow: auto;
+    }
+  }
+
+  &:has(.branch-button.open) .pull-request-dropdown > #foldout-container {
+    z-index: calc(var(--foldout-z-index) - 1);
+  }
+
   .toolbar-button {
     // Fill the available height of the parent
     flex-grow: 1;
@@ -39,8 +52,6 @@
       width: 100%;
     }
     &.pull-request-button {
-      flex: 0 100 260px;
-      min-width: 120px;
       container: pull-request-button / inline-size;
 
       .description {
@@ -94,7 +105,7 @@
   }
 
   // Let the other items shrink once the PR button reaches its minimum width.
-  &:has(> .pull-request-button) > .resizable-component {
+  &:has(> .pull-request-dropdown) > .resizable-component {
     flex-shrink: 1;
     min-width: 110px !important; // Override the inline resize constraint.
   }

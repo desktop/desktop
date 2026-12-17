@@ -1142,7 +1142,7 @@ export class CICheckRunPopover extends React.PureComponent<
   }
 
   public render() {
-    const { pullRequest, account } = this.props
+    const { pullRequest, account, anchor } = this.props
     const baseRepository = pullRequest?.base.gitHubRepository
     const showAgentMerge =
       pullRequest !== undefined &&
@@ -1152,16 +1152,17 @@ export class CICheckRunPopover extends React.PureComponent<
     return (
       <div className="ci-check-list-popover">
         <Popover
-          anchor={this.props.anchor}
+          anchor={anchor}
           anchorPosition={PopoverAnchorPosition.Bottom}
-          decoration={PopoverDecoration.Balloon}
+          decoration={anchor === null ? undefined : PopoverDecoration.Balloon}
+          style={anchor === null ? { position: 'static' } : undefined}
           ariaLabelledby={
             pullRequest === undefined
               ? 'ci-check-run-header'
               : 'ci-check-run-pr-title'
           }
           initialFocusSelector={
-            pullRequest !== undefined
+            pullRequest !== undefined || anchor === null
               ? '.ci-check-run-list-header button:enabled, .ci-check-list-item'
               : undefined
           }
