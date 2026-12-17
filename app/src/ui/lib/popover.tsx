@@ -119,7 +119,12 @@ export class Popover extends React.Component<IPopoverProps, IPopoverState> {
     const initialFocus = selector
       ? () => {
           const dialog = forceUnwrap('No popover', this.containerDivRef.current)
-          return dialog.querySelector<HTMLElement>(selector) ?? dialog
+          const { activeElement } = document
+          // Keep focus already inside, e.g. when a paused trap resumes.
+          return activeElement instanceof HTMLElement &&
+            dialog.contains(activeElement)
+            ? activeElement
+            : dialog.querySelector<HTMLElement>(selector) ?? dialog
         }
       : undefined
     this.focusTrapOptions = {
