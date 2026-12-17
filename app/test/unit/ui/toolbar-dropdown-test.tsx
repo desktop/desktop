@@ -696,7 +696,7 @@ describe('Current branch pull request button', () => {
     })
   }
 
-  it('resets drafts when offered scope changes or capabilities fail', async () => {
+  it('resets drafts when offered scope changes and holds them through a failed read', async () => {
     fetchEnrollment = async () => enrollment
     fetchCapabilities = async () => ({
       ...capabilities,
@@ -736,18 +736,24 @@ describe('Current branch pull request button', () => {
       view.getByRole('checkbox', { name: 'Fix failed Actions workflows' })
     )
     fetchCapabilities = async () => {
-      throw new Error('Capabilities unavailable')
+      throw new TypeError('Capabilities unavailable')
     }
     setFocus(false)
     setFocus(true)
     await view.findByText(permissionsUnavailable)
     assert.ok(view.getByRole('group', checklist).matches(':disabled'))
-    assert.ok(
-      view.getByRole('checkbox', {
-        name: 'Fix failed Actions workflows',
-        checked: true,
-      })
-    )
+    const fixCI = { name: 'Fix failed Actions workflows', checked: false }
+    assert.ok(view.getByRole('checkbox', fixCI))
+    fetchCapabilities = async () => ({
+      ...capabilities,
+      viewerCanEnableAgentMerge: true,
+      agentMerge: { availableActions: ['FIX_CI'] },
+    })
+    fireEvent.click(view.getByRole('button', { name: 'Try again' }))
+    await view.findByRole('group', { name: 'Actions (local draft)' })
+    assert.ok(view.getByRole('checkbox', fixCI))
+    assert.strictEqual(view.queryByRole('button', { name: 'Try again' }), null)
+    assert.strictEqual(capabilityRequests.length, 4)
   })
 
   for (const change of ['PR', 'account'] as const) {
@@ -1355,9 +1361,18 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(updates.length, 1)
   })
 
-  for (const [label, result] of [
-    ['a request failure', () => Promise.reject(new TypeError('offline'))],
-    ['an unavailable account', async () => null],
+  for (const [label, result, message] of [
+    [
+      'a rejected request',
+      () =>
+        Promise.reject(new APIError(new Response(null, { status: 422 }), null)),
+      "GitHub couldn't accept this agent merge request. Check the pull request on GitHub.",
+    ],
+    [
+      'an unavailable account',
+      async () => null,
+      'Copilot agent merge is unavailable. Try again later.',
+    ],
   ] as const) {
     it(`reports ${label} without implying enrollment and allows another attempt`, async () => {
       const view = await openUnenrolledRow()
@@ -1366,10 +1381,7 @@ describe('Current branch pull request button', () => {
       )
       updateEnrollment = result
       fireEvent.click(view.getByRole('button', watchAndFix))
-      assert.strictEqual(
-        (await view.findByRole('alert')).textContent,
-        'Copilot agent merge is unavailable. Try again later.'
-      )
+      assert.strictEqual((await view.findByRole('alert')).textContent, message)
       assert.ok(view.getByText(notFound))
       assert.strictEqual(view.queryByText(savedActions), null)
       assert.strictEqual(requests.length, 1)
@@ -2044,17 +2056,72 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(updates.length, 0)
   })
 
-  it('reports a failed apply inline and keeps the selection for another attempt', async () => {
+  for (const [label, saved, kept] of [
+    [
+      'was not saved',
+      ['fix_ci', 'resolve_merge_conflicts', 'future_action'],
+      true,
+    ],
+    [
+      'was saved',
+      [
+        'fix_ci',
+        'resolve_merge_conflicts',
+        'future_action',
+        'respond_to_reviewers',
+      ],
+      false,
+    ],
+  ] as const) {
+    it(`blocks replaying an unconfirmed apply until a fresh read shows it ${label}`, async () => {
+      const view = await openEnrolledRow()
+      const review = { name: 'Address review feedback' }
+      fireEvent.click(view.getByRole('checkbox', review))
+      const write = deferred<IAPIAgentMergeEnrollment>()
+      updateEnrollment = () => write.promise
+      fireEvent.click(view.getByRole('button', apply))
+      const staleRead = deferred<IAPIAgentMergeEnrollment>()
+      fetchEnrollment = () => staleRead.promise
+      setFocus(false)
+      setFocus(true)
+      write.reject(new TypeError('offline'))
+      assert.strictEqual(
+        (await view.findByRole('alert')).textContent,
+        "GitHub Desktop couldn't confirm whether your agent merge changes were saved."
+      )
+      // A read that started before the write failed can't confirm it.
+      staleRead.resolve(enrollment)
+      await new Promise(resolve => setTimeout(resolve, 0))
+      assert.ok(view.getByRole('alert'))
+      assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
+      assert.ok(view.queryByRole('button', apply) === null, 'Apply shown')
+      fetchEnrollment = async () => ({ ...enrollment, allowed_actions: saved })
+      fireEvent.click(view.getByRole('button', { name: 'Try again' }))
+      await waitFor(() =>
+        assert.ok(view.queryByRole('alert') === null, 'Alert still shown')
+      )
+      assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
+      assert.strictEqual(
+        view.getByRole('button', apply).getAttribute('aria-disabled'),
+        kept ? null : 'true'
+      )
+      assert.strictEqual(updates.length, 1)
+    })
+  }
+
+  it('reports a rejected apply inline and keeps the selection for another attempt', async () => {
     const view = await openEnrolledRow()
     fireEvent.click(
       view.getByRole('checkbox', { name: 'Address review feedback' })
     )
-    updateEnrollment = () => Promise.reject(new TypeError('offline'))
+    updateEnrollment = () =>
+      Promise.reject(new APIError(new Response(null, { status: 403 }), null))
     fireEvent.click(view.getByRole('button', apply))
     assert.strictEqual(
       (await view.findByRole('alert')).textContent,
-      'Copilot agent merge is unavailable. Try again later.'
+      "GitHub didn't allow you to change agent merge settings for this pull request."
     )
+    assert.strictEqual(view.queryByRole('button', { name: 'Try again' }), null)
     assert.ok(
       view.getByText(
         /Saved actions: Fix failed Actions workflows and Resolve merge conflicts/
@@ -2281,6 +2348,7 @@ describe('Current branch pull request button', () => {
     }
     setFocus(true)
     assert.ok(await view.findByText(permissionsUnavailable))
+    assert.ok(view.getByText('Something went wrong with Copilot agent merge.'))
     assert.deepStrictEqual(interactive(view), [
       view.getByRole('button', disclosure),
     ])
@@ -2472,7 +2540,7 @@ describe('Current branch pull request button', () => {
     fireEvent.click(view.getByRole('button', disclosure))
     assert.ok(view.getByRole('group', checklist))
     fetchEnrollment = async () => {
-      throw new Error('network failed')
+      throw new TypeError('network failed')
     }
     setFocus(false)
     setFocus(true)
@@ -2483,6 +2551,16 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(view.queryByText(savedActions), null)
     assert.strictEqual(view.queryByRole('group', checklist), null)
     assert.ok(view.getByText('CI'))
+    fetchEnrollment = async () => {
+      throw new APIError(new Response(null, { status: 403 }), null)
+    }
+    fireEvent.click(view.getByRole('button', { name: 'Try again' }))
+    assert.ok(
+      await view.findByText(
+        "GitHub didn't allow you to view agent merge settings for this pull request."
+      )
+    )
+    assert.strictEqual(view.queryByRole('button', { name: 'Try again' }), null)
     fetchEnrollment = async () => enrollment
     setFocus(false)
     setFocus(true)
@@ -2490,7 +2568,7 @@ describe('Current branch pull request button', () => {
     assert.ok(await view.findByText(watching))
     assert.ok(view.getByText(savedActions))
     assert.ok(view.getByRole('group', checklist))
-    assert.strictEqual(requests.length, 3)
+    assert.strictEqual(requests.length, 4)
   })
 
   it('does not read enrollment with an account for another endpoint', () => {
