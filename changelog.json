@@ -1,5 +1,24 @@
 {
   "releases": {
+    "4.0.2-beta1": [
+      "[Added] Use short-lived tokens for new logged-in users on GitHub Enterprise Server 3.23 and later - #23332",
+      "[Fixed] Git operations no longer hang on foreground geometric auto-maintenance repacks - #23373",
+      "[Fixed] Show clear guidance in the sign-in dialog when sign-in fails because your GitHub email isn't verified or an authorization code is invalid, instead of a generic OAuth error - #23360",
+      "[Fixed] Stop a crash that could occur when opening the Branch or Worktree toolbar dropdown while it had no focusable content, such as while a Copilot assisted commit was running - #23359",
+      "[Fixed] Strengthen checks that keep file operations inside the repository - #23322",
+      "[Fixed] Reduce packaged app size by preserving relative symlinks instead of expanding them into large duplicated files during packaging - #23248",
+      "[Fixed] Preserve the Windows PATHEXT environment variable when running Git hooks in PowerShell, so Git LFS and command shims like npm resolve correctly - #23251. Thanks @aakifsaf!",
+      "[Fixed] Show the actual error message and stop the sign-in dialog from hanging when GitHub Enterprise Server returns an OAuth error during browser sign-in - #23290",
+      "[Improved] Speed up History rendering of long, whitespace-free commit messages (e.g. with many colons) by replacing a slow per-character scan with a native regex search - #23399",
+      "[Improved] Browser links use a dedicated HTTP/HTTPS-only path, separate from native application actions - #23375",
+      "[Improved] Reveal files from binary diffs in Finder or Explorer instead of opening them in their default app - #23325",
+      "[Improved] Show the full owner/repo name in the repository account dialog so it's clear which repository is being asked about - #23329",
+      "[Improved] Clarify that Copilot groups your selected changes into one or more commits - #23333 #23336",
+      "[Improved] On Windows, show restricted files, including shortcuts, in Explorer instead of opening them - #23309",
+      "[Improved] Add a link to Copilot settings explaining how to disable Copilot in GitHub Desktop - #23396",
+      "[Improved] Clarify that assigning a repository to an account does not change your Git remotes, and explain how the commit name and email you configure for each account affects commits - #23317",
+      "[Improved] Exclude lockfiles from the changes Copilot uses to write commit messages - #23374"
+    ],
     "4.0.1": [
       "[Added] Use short-lived tokens for new logged-in users on GitHub Enterprise Server 3.23 and later - #23332",
       "[Fixed] Git operations no longer hang on foreground geometric auto-maintenance repacks - #23373",
