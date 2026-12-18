@@ -38,6 +38,7 @@ import { dragAndDropManager } from '../../../src/lib/drag-and-drop-manager'
 import { DragType } from '../../../src/models/drag-drop'
 import { Foldout, FoldoutType } from '../../../src/lib/app-state'
 import { PopupType } from '../../../src/models/popup'
+import { updateMenuState } from '../../../src/lib/menu-update'
 import {
   advanceTimersBy,
   enableTestTimers,
@@ -1741,6 +1742,109 @@ describe('Current branch pull request button', () => {
 
   const checks = { name: '#42 Update docs' }
   const discardPrompt = { name: 'Discard unsaved agent merge changes?' }
+
+  it('only opens Agent merge from the Branch menu for an eligible current PR', async t => {
+    const { view, review } = await openDraftInChecks()
+    const repository = new Repository(
+      '/tmp/test-repo',
+      1,
+      remote,
+      false,
+      null,
+      {},
+      false,
+      undefined,
+      undefined,
+      enabledAccount.login
+    )
+    const repositoryState = createMinimalRepositoryState({ kind: 'idle' })
+    const selectPullRequest = (currentPullRequest: PullRequest | null) => ({
+      type: SelectionType.Repository,
+      repository,
+      state: {
+        ...repositoryState,
+        branchesState: {
+          ...repositoryState.branchesState,
+          currentPullRequest,
+        },
+      },
+    })
+    const showPopup = mock.fn<Dispatcher['showPopup']>(async () => {})
+    const state = {
+      errorCount: 0,
+      currentPopup: null,
+      windowState: 'normal',
+      showWelcomeFlow: false,
+      accounts: [enabledAccount],
+      repositories: [repository],
+      selectedState: selectPullRequest(null),
+    }
+    const app = Object.assign(Object.create(App.prototype), {
+      props: { dispatcher: createMockDispatcher({ showPopup }) },
+      state,
+      branchDropdown: view.branchRef,
+    })
+    const activate = () =>
+      act(() => {
+        App.prototype['onMenuEvent'].call(app, 'show-agent-merge')
+      })
+    const { ipcRenderer } = electron
+    const sent = new Array<ReadonlyArray<unknown>>()
+    const previousSend = ipcRenderer.send
+    Object.assign(ipcRenderer, {
+      send: (...args: ReadonlyArray<unknown>) => sent.push(args),
+    })
+    t.after(() => Object.assign(ipcRenderer, { send: previousSend }))
+    const assertMenuEnabled = (enabled: boolean) => {
+      sent.length = 0
+      updateMenuState(app.state, null)
+      const items = sent.find(
+        ([channel]) => channel === 'update-menu-state'
+      )?.[1]
+      assert.ok(Array.isArray(items))
+      assert.deepStrictEqual(
+        items.find(item => item.id === 'show-agent-merge'),
+        { id: 'show-agent-merge', state: { enabled } }
+      )
+    }
+
+    assertMenuEnabled(false)
+    activate()
+    assert.strictEqual(showPopup.mock.callCount(), 0)
+    state.selectedState = selectPullRequest(pr)
+    state.accounts = [disabledAccount]
+    assertMenuEnabled(false)
+    activate()
+    assert.strictEqual(showPopup.mock.callCount(), 0)
+    state.accounts = [enabledAccount]
+    const otherRemote = new GitHubRepository(
+      'repo',
+      new Owner('owner', 'https://example.com/api/v3', 1),
+      1
+    )
+    state.selectedState = selectPullRequest({
+      ...pr,
+      base: new PullRequestRef('main', 'def', otherRemote),
+    })
+    assertMenuEnabled(false)
+    activate()
+    assert.strictEqual(showPopup.mock.callCount(), 0)
+
+    state.selectedState = selectPullRequest(pr)
+    assertMenuEnabled(true)
+    fireEvent.click(review)
+    activate()
+    assert.strictEqual(showPopup.mock.callCount(), 0)
+    const prompt = within(view.getByRole('alertdialog', discardPrompt))
+    fireEvent.click(prompt.getByRole('button', { name: 'Discard' }))
+    assert.strictEqual(view.queryByRole('dialog', checks), null)
+    activate()
+    assert.deepStrictEqual(
+      showPopup.mock.calls.map(call => call.arguments),
+      [[{ type: PopupType.AgentMerge, repository, pullRequest: pr }]]
+    )
+    assert.deepStrictEqual(updates, [])
+  })
 
   it('closes Checks without asking when the draft is clean or reverted', async () => {
     const { view, trigger, review } = await openDraftInChecks()
