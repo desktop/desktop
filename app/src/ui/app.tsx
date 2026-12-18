@@ -766,10 +766,7 @@ export class App extends React.Component<IAppProps, IAppState> {
 
   private showAgentMerge() {
     const target = getAgentMergeMenuTarget(this.state)
-    if (
-      target === null ||
-      this.branchDropdown.current?.closeChecksIfOpen() === false
-    ) {
+    if (target === null || !this.closeChecksIfOpen()) {
       return
     }
 
@@ -778,6 +775,9 @@ export class App extends React.Component<IAppProps, IAppState> {
       ...target,
     })
   }
+
+  private closeChecksIfOpen = () =>
+    this.branchDropdown.current?.closeChecksIfOpen() !== false
 
   private openCurrentRepositoryWorkingDirectory() {
     const state = this.state.selectedState
@@ -2689,6 +2689,7 @@ export class App extends React.Component<IAppProps, IAppState> {
             pullRequest={popup.pullRequest}
             checks={popup.checks}
             accounts={this.state.accounts}
+            closeChecksIfOpen={this.closeChecksIfOpen}
             onSubmit={onPopupDismissedFn}
             onDismissed={onPopupDismissedFn}
           />
