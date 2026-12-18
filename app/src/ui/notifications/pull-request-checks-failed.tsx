@@ -14,7 +14,10 @@ import {
 } from '../../lib/ci-checks/ci-checks'
 import { Account } from '../../models/account'
 import { API, IAPIWorkflowJobStep } from '../../lib/api'
-import { getAccountForRepository } from '../../lib/get-account-for-repository'
+import {
+  getAccountForAgentMerge,
+  getAccountForRepository,
+} from '../../lib/get-account-for-repository'
 import { Octicon } from '../octicons'
 import * as octicons from '../octicons/octicons.generated'
 import {
@@ -28,6 +31,7 @@ import { CICheckReRunButton } from '../check-runs/ci-check-re-run-button'
 import { supportsRerunningIndividualOrFailedChecks } from '../../lib/endpoint-capabilities'
 import { CICheckRunNoStepItem } from '../check-runs/ci-check-run-no-steps'
 import { CICheckRunStepListHeader } from '../check-runs/ci-check-run-step-list-header'
+import { Button } from '../lib/button'
 
 const BlankSlateImage = encodePathAsUrl(
   __dirname,
@@ -41,6 +45,7 @@ interface IPullRequestChecksFailedProps {
   readonly repository: RepositoryWithGitHubRepository
   readonly pullRequest: PullRequest
   readonly checks: ReadonlyArray<IRefCheck>
+  readonly closeChecksIfOpen: () => boolean
   readonly onSubmit: () => void
   readonly onDismissed: () => void
 }
@@ -50,6 +55,7 @@ interface IPullRequestChecksFailedState {
   readonly selectedCheckID: number
   readonly checks: ReadonlyArray<IRefCheck>
   readonly loadingActionWorkflows: boolean
+  readonly verifiedOpenPullRequest: PullRequest | null
 }
 
 /**
@@ -73,6 +79,7 @@ export class PullRequestChecksFailed extends React.Component<
       selectedCheckID: selectedCheck.id,
       checks,
       loadingActionWorkflows: true,
+      verifiedOpenPullRequest: null,
     }
   }
 
@@ -84,6 +91,31 @@ export class PullRequestChecksFailed extends React.Component<
 
   private get loadingChecksInfo(): boolean {
     return this.state.loadingActionWorkflows
+  }
+
+  private get canShowAgentMerge(): boolean {
+    const { accounts, repository, pullRequest } = this.props
+    return (
+      this.state.verifiedOpenPullRequest === pullRequest &&
+      getAccountForAgentMerge(accounts, repository, pullRequest) !== null
+    )
+  }
+
+  private onShowAgentMerge = () => {
+    if (
+      this.state.switchingToPullRequest ||
+      !this.canShowAgentMerge ||
+      !this.props.closeChecksIfOpen()
+    ) {
+      return
+    }
+
+    const { dispatcher, repository, pullRequest } = this.props
+    dispatcher.showPopup({
+      type: PopupType.AgentMerge,
+      repository,
+      pullRequest,
+    })
   }
 
   public render() {
@@ -124,7 +156,7 @@ export class PullRequestChecksFailed extends React.Component<
         id="pull-request-checks-failed"
         type="normal"
         title={header}
-        renderHeaderAccessory={this.renderRerunButton}
+        renderHeaderAccessory={this.renderHeaderActions}
         backdropDismissable={false}
         onSubmit={this.props.onSubmit}
         onDismissed={this.props.onDismissed}
@@ -279,6 +311,7 @@ export class PullRequestChecksFailed extends React.Component<
   public componentDidUpdate(prevProps: IPullRequestChecksFailedProps) {
     if (
       prevProps.repository.hash !== this.props.repository.hash ||
+      prevProps.pullRequest !== this.props.pullRequest ||
       getAccountForRepository(prevProps.accounts, prevProps.repository) !==
         getAccountForRepository(this.props.accounts, this.props.repository)
     ) {
@@ -290,10 +323,19 @@ export class PullRequestChecksFailed extends React.Component<
     this.checkRunsLoadCancelled = true
   }
 
-  private renderRerunButton = () => {
+  private renderHeaderActions = () => {
     const { checks } = this.state
     return (
       <div className="ci-check-rerun">
+        {this.canShowAgentMerge && (
+          <Button
+            type="button"
+            disabled={this.state.switchingToPullRequest}
+            onClick={this.onShowAgentMerge}
+          >
+            Agent merge…
+          </Button>
+        )}
         <CICheckReRunButton
           disabled={checks.length === 0}
           checkRuns={checks}
@@ -335,7 +377,11 @@ export class PullRequestChecksFailed extends React.Component<
       actionJobSteps: undefined,
       actionsWorkflow: undefined,
     }))
-    this.setState({ checks: originalChecks, loadingActionWorkflows: true })
+    this.setState({
+      checks: originalChecks,
+      loadingActionWorkflows: true,
+      verifiedOpenPullRequest: null,
+    })
 
     const account = getAccountForRepository(this.props.accounts, repository)
 
@@ -345,6 +391,9 @@ export class PullRequestChecksFailed extends React.Component<
     }
 
     const api = API.fromAccount(account)
+    if (getAccountForAgentMerge(this.props.accounts, repository, pullRequest)) {
+      this.verifyPullRequestIsOpen(api, pullRequest, loadId)
+    }
 
     /*
       Until we retrieve the actions workflows, we don't know if a check run has
@@ -380,6 +429,30 @@ export class PullRequestChecksFailed extends React.Component<
     }
 
     this.setState({ checks, loadingActionWorkflows: false })
+  }
+
+  private async verifyPullRequestIsOpen(
+    api: API,
+    pullRequest: PullRequest,
+    loadId: number
+  ) {
+    const { owner, name } = pullRequest.base.gitHubRepository
+    try {
+      const pr = await api.fetchPullRequest(
+        owner.login,
+        name,
+        pullRequest.pullRequestNumber.toString()
+      )
+      if (
+        pr.state === 'open' &&
+        !this.checkRunsLoadCancelled &&
+        loadId === this.checkRunsLoadId
+      ) {
+        this.setState({ verifiedOpenPullRequest: pullRequest })
+      }
+    } catch (error) {
+      log.warn('Could not verify notification pull request is open', error)
+    }
   }
 
   private onCheckRunClick = (checkRun: IRefCheck): void => {
