@@ -2,13 +2,18 @@ import { IMenuItem } from '../../lib/menu-item'
 
 interface IPullRequestContextMenuConfig {
   onViewPullRequestOnGitHub?: () => void
+  onShowAgentMerge?: () => void
   onCheckoutInNewWorktree?: () => void
 }
 
 export function generatePullRequestContextMenuItems(
   config: IPullRequestContextMenuConfig
 ): IMenuItem[] {
-  const { onViewPullRequestOnGitHub, onCheckoutInNewWorktree } = config
+  const {
+    onViewPullRequestOnGitHub,
+    onShowAgentMerge,
+    onCheckoutInNewWorktree,
+  } = config
   const items = new Array<IMenuItem>()
 
   if (onViewPullRequestOnGitHub !== undefined) {
@@ -16,6 +21,10 @@ export function generatePullRequestContextMenuItems(
       label: 'View Pull Request on GitHub',
       action: () => onViewPullRequestOnGitHub(),
     })
+  }
+
+  if (onShowAgentMerge !== undefined) {
+    items.push({ label: 'Agent merge…', action: () => onShowAgentMerge() })
   }
 
   if (onCheckoutInNewWorktree !== undefined) {

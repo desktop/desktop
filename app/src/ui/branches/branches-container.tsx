@@ -51,6 +51,12 @@ interface IBranchesContainerProps {
   /** Optional callback to checkout a PR in a new worktree */
   readonly onCheckoutPRInNewWorktree?: (pullRequest: PullRequest) => void
 
+  /** Whether Agent merge can be shown for the given pull request */
+  readonly canShowAgentMerge?: (pullRequest: PullRequest) => boolean
+
+  /** Optional callback to open Agent merge for the given pull request */
+  readonly onShowAgentMerge?: (pullRequest: PullRequest) => void
+
   /** The pull request associated with the current branch. */
   readonly currentPullRequest: PullRequest | null
 
@@ -382,6 +388,8 @@ export class BranchesContainer extends React.Component<
         onMouseEnterPullRequest={this.onMouseEnterPullRequestListItem}
         onMouseLeavePullRequest={this.onMouseLeavePullRequestListItem}
         onCheckoutInNewWorktree={this.props.onCheckoutPRInNewWorktree}
+        canShowAgentMerge={this.props.canShowAgentMerge}
+        onShowAgentMerge={this.props.onShowAgentMerge}
       />
     )
   }
