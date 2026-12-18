@@ -171,6 +171,8 @@ import { getMultiCommitOperationChooseBranchStep } from '../lib/multi-commit-ope
 import { ConfirmForcePush } from './rebase/confirm-force-push'
 import { PullRequestChecksFailed } from './notifications/pull-request-checks-failed'
 import { CICheckRunRerunDialog } from './check-runs/ci-check-run-rerun-dialog'
+import { AgentMergeDialog } from './check-runs/agent-merge-dialog'
+import { enablePullRequestActions } from '../lib/feature-flag'
 import { WarnForcePushDialog } from './multi-commit-operation/dialog/warn-force-push-dialog'
 import { clamp } from '../lib/clamp'
 import { generateRepositoryListContextMenu } from './repositories-list/repository-list-item-context-menu'
@@ -2685,6 +2687,29 @@ export class App extends React.Component<IAppProps, IAppState> {
             prRef={popup.prRef}
             onDismissed={onPopupDismissedFn}
             failedOnly={popup.failedOnly}
+          />
+        )
+      }
+      case PopupType.AgentMerge: {
+        const account = getAccountForRepository(
+          this.state.accounts,
+          popup.repository
+        )
+        if (
+          !enablePullRequestActions() ||
+          account?.isCopilotDesktopEnabled !== true ||
+          account.endpoint !== popup.pullRequest.base.gitHubRepository.endpoint
+        ) {
+          return null
+        }
+        return (
+          <AgentMergeDialog
+            key="agent-merge"
+            dispatcher={this.props.dispatcher}
+            repository={popup.repository}
+            account={account}
+            pullRequest={popup.pullRequest}
+            onDismissed={onPopupDismissedFn}
           />
         )
       }
