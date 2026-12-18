@@ -34,6 +34,7 @@ import { generateBranchContextMenuItems } from '../branches/branch-list-item-con
 import { showContextualMenu } from '../../lib/menu-item'
 import { Emoji } from '../../lib/emoji'
 import { Account } from '../../models/account'
+import { canShowAgentMerge } from '../../lib/get-account-for-repository'
 
 interface IBranchDropdownProps {
   readonly dispatcher: Dispatcher
@@ -152,6 +153,8 @@ export class BranchDropdown extends React.Component<
         onRenameBranch={this.onRenameBranch}
         onCheckoutInNewWorktree={this.onCheckoutInNewWorktree}
         onCheckoutPRInNewWorktree={this.onCheckoutPRInNewWorktree}
+        canShowAgentMerge={this.canShowAgentMerge}
+        onShowAgentMerge={this.onShowAgentMerge}
         underlineLinks={this.props.underlineLinks}
       />
     )
@@ -456,6 +459,27 @@ export class BranchDropdown extends React.Component<
       repository: this.props.repository,
       initialBranchName: pullRequest.head.ref,
       initialWorktreeName: `${this.props.repository.name}-${pullRequest.pullRequestNumber}`,
+    })
+  }
+
+  private canShowAgentMerge = (pullRequest: PullRequest) =>
+    isRepositoryWithGitHubRepository(this.props.repository) &&
+    canShowAgentMerge(this.props.account, pullRequest)
+
+  private onShowAgentMerge = (pullRequest: PullRequest) => {
+    const { repository } = this.props
+    if (
+      !isRepositoryWithGitHubRepository(repository) ||
+      !this.canShowAgentMerge(pullRequest) ||
+      !this.closeChecksIfOpen()
+    ) {
+      return
+    }
+    this.props.dispatcher.closeFoldout(FoldoutType.Branch)
+    this.props.dispatcher.showPopup({
+      type: PopupType.AgentMerge,
+      repository,
+      pullRequest,
     })
   }
 

@@ -22,11 +22,19 @@ export function getAccountForAgentMerge(
   pullRequest: PullRequest
 ): Account | null {
   const account = getAccountForRepository(accounts, repository)
-  return enablePullRequestActions() &&
+  return canShowAgentMerge(account, pullRequest) ? account : null
+}
+
+/** Whether the account can show Agent merge for this PR. */
+export function canShowAgentMerge(
+  account: Account | null,
+  pullRequest: PullRequest
+): account is Account {
+  return (
+    enablePullRequestActions() &&
     account?.isCopilotDesktopEnabled === true &&
     account.endpoint === pullRequest.base.gitHubRepository.endpoint
-    ? account
-    : null
+  )
 }
 
 /**

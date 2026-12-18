@@ -1844,6 +1844,104 @@ describe('Current branch pull request button', () => {
     assert.deepStrictEqual(updates, [])
   })
 
+  it('offers Agent merge in the pull request list only for eligible PRs', async t => {
+    const { ipcRenderer } = electron
+    let menu: ReadonlyArray<string | undefined> = []
+    let choose: string | null = null
+    Object.assign(ipcRenderer, {
+      invoke: async (
+        channel: string,
+        items: ReadonlyArray<{ label?: string }>
+      ) => {
+        assert.strictEqual(channel, 'show-contextual-menu')
+        menu = items.map(item => item.label)
+        const index = choose === null ? -1 : menu.indexOf(choose)
+        return index === -1 ? null : [index]
+      },
+    })
+    t.after(() => Reflect.deleteProperty(ipcRenderer, 'invoke'))
+    // Give the virtualized pull request list a size so its rows render.
+    const { ResizeObserver } = window
+    class SizedResizeObserver {
+      public constructor(private readonly callback: ResizeObserverCallback) {}
+      public observe(target: Element) {
+        Object.defineProperty(target, 'offsetWidth', { value: 300 })
+        Object.defineProperty(target, 'offsetHeight', { value: 300 })
+        const contentRect = new DOMRectReadOnly(0, 0, 300, 300)
+        this.callback([{ target, contentRect }] as never, this as never)
+      }
+      public unobserve() {}
+      public disconnect() {}
+    }
+    Object.assign(window, { ResizeObserver: SizedResizeObserver })
+    t.after(() => Object.assign(window, { ResizeObserver }))
+    const otherRemote = new GitHubRepository(
+      'repo',
+      new Owner('owner', 'https://example.com/api/v3', 1),
+      1
+    )
+    const otherPR = new PullRequest(
+      new Date(),
+      'Other endpoint',
+      43,
+      new PullRequestRef('other', 'abc', remote),
+      new PullRequestRef('main', 'def', otherRemote),
+      'author',
+      false,
+      ''
+    )
+    const repository = new Repository('/tmp/test-repo', 1, remote, false)
+    const calls = new Array<unknown>()
+    const dispatcher = createMockDispatcher({
+      closeFoldout: async foldout => void calls.push(foldout),
+      showPopup: async popup => void calls.push(popup),
+      tryGetCommitStatus: () => null,
+      subscribeToCommitStatus: () => new Disposable(),
+    })
+    const element = (account: Account | null, repo = repository) => (
+      <BranchDropdown
+        dispatcher={dispatcher}
+        repository={repo}
+        repositoryState={createMinimalRepositoryState({ kind: 'idle' })}
+        branchDropdownWidth={{ value: 250, min: 150, max: 400 }}
+        isOpen={true}
+        onDropDownStateChanged={() => {}}
+        selectedTab={BranchesTab.PullRequests}
+        pullRequests={[pr, otherPR]}
+        currentPullRequest={null}
+        isLoadingPullRequests={false}
+        shouldNudge={false}
+        showCIStatusPopover={false}
+        account={account}
+        emoji={new Map()}
+        enableFocusTrap={false}
+        underlineLinks={false}
+      />
+    )
+    const view = render(element(disabledAccount))
+    const openMenu = async (title: string) => {
+      fireEvent.contextMenu(await waitFor(() => view.getByText(title)))
+      await new Promise(resolve => setImmediate(resolve))
+      return menu
+    }
+
+    const hasAgentMerge = async (title: string) =>
+      (await openMenu(title)).includes('Agent merge…')
+
+    assert.strictEqual(await hasAgentMerge('Update docs'), false)
+    view.rerender(element(enabledAccount))
+    assert.strictEqual(await hasAgentMerge('Other endpoint'), false)
+    assert.strictEqual(await hasAgentMerge('Update docs'), true)
+    assert.deepStrictEqual(calls, [])
+
+    choose = 'Agent merge…'
+    await openMenu('Update docs')
+    assert.deepStrictEqual(calls, [
+      FoldoutType.Branch,
+      { type: PopupType.AgentMerge, repository, pullRequest: pr },
+    ])
+  })
+
   it('closes Checks without asking when the draft is clean or reverted', async () => {
     const { view, trigger, review } = await openDraftInChecks()
     fireEvent.click(review)

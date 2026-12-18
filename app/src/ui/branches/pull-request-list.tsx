@@ -71,6 +71,12 @@ interface IPullRequestListProps {
 
   /** Optional callback to checkout a PR in a new worktree */
   readonly onCheckoutInNewWorktree?: (pullRequest: PullRequest) => void
+
+  /** Whether Agent merge can be shown for the given pull request */
+  readonly canShowAgentMerge?: (pullRequest: PullRequest) => boolean
+
+  /** Optional callback to open Agent merge for the given pull request */
+  readonly onShowAgentMerge?: (pullRequest: PullRequest) => void
 }
 
 interface IPullRequestListState {
@@ -219,13 +225,19 @@ export class PullRequestList extends React.Component<
   ): void => {
     event.preventDefault()
 
-    const { onCheckoutInNewWorktree } = this.props
+    const { onCheckoutInNewWorktree, canShowAgentMerge, onShowAgentMerge } =
+      this.props
     const pullRequest = item.pullRequest
 
     const items = generatePullRequestContextMenuItems({
       onViewPullRequestOnGitHub: () => {
         this.props.dispatcher.showPullRequestByPR(pullRequest)
       },
+      onShowAgentMerge:
+        onShowAgentMerge !== undefined &&
+        canShowAgentMerge?.(pullRequest) === true
+          ? () => onShowAgentMerge(pullRequest)
+          : undefined,
       onCheckoutInNewWorktree:
         onCheckoutInNewWorktree !== undefined
           ? () => onCheckoutInNewWorktree(pullRequest)
