@@ -41,7 +41,7 @@
     }
   }
 
-  .ci-check-run-agent-merge {
+  @at-root .ci-check-run-agent-merge {
     display: grid;
     grid-template-columns: auto 1fr auto;
     align-items: center;

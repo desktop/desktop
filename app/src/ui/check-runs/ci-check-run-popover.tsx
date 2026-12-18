@@ -127,6 +127,8 @@ interface IAgentMergeRowProps {
   readonly onDiscard: () => void
   /** Whether a dialog in front of Checks owns Escape. */
   readonly isBehindDialog?: boolean
+  /** Whether the row is a dialog's content: expanded and never hidden. */
+  readonly inDialog?: boolean
 }
 
 interface IAgentMergeDraftBasis {
@@ -186,7 +188,7 @@ export class AgentMergeRow extends React.PureComponent<
     capabilities: 'loading',
     pullRequestClosed: false,
     visibilityDenied: false,
-    expanded: false,
+    expanded: this.props.inDialog === true,
     selectedActions: null,
     draftBasis: null,
     submitting: false,
@@ -329,9 +331,11 @@ export class AgentMergeRow extends React.PureComponent<
     }
   }
 
-  private onKeepEditing = () => {
+  private onKeepEditing = (event?: React.MouseEvent<HTMLButtonElement>) => {
+    const selector = '.ci-check-run-agent-merge'
+    const row =
+      event?.currentTarget.closest(selector) ?? document.querySelector(selector)
     this.setState({ confirmingDiscard: false, expanded: true }, () => {
-      const row = document.querySelector('.ci-check-run-agent-merge')
       const target =
         row?.querySelector<HTMLElement>('fieldset:enabled input:enabled') ??
         row?.querySelector<HTMLElement>('button')
@@ -767,7 +771,9 @@ export class AgentMergeRow extends React.PureComponent<
       capabilitiesError,
     } = this.state
     if (visibilityDenied) {
-      return null
+      return this.props.inDialog === true ? (
+        <p role="status">Agent merge is not available for this pull request.</p>
+      ) : null
     }
     const presentation =
       typeof capabilities !== 'string' &&
