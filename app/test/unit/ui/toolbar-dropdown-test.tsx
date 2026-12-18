@@ -1,9 +1,11 @@
 import assert from 'node:assert'
-import { afterEach, beforeEach, describe, it, mock } from 'node:test'
+import { afterEach, before, beforeEach, describe, it, mock } from 'node:test'
 import * as React from 'react'
 import { act } from 'react-dom/test-utils'
 import { ToolbarDropdown } from '../../../src/ui/toolbar/dropdown'
 import { AgentMergeRow } from '../../../src/ui/check-runs/ci-check-run-popover'
+import { AgentMergeDialog } from '../../../src/ui/check-runs/agent-merge-dialog'
+import { DialogStackContext } from '../../../src/ui/dialog/dialog'
 import { BranchDropdown } from '../../../src/ui/toolbar/branch-dropdown'
 import { WorktreeDropdown } from '../../../src/ui/toolbar/worktree-dropdown'
 import { Repository } from '../../../src/models/repository'
@@ -2886,6 +2888,141 @@ describe('Current branch pull request button', () => {
     assert.ok(dialog.getByText('CI'))
     fireEvent.click(badge)
     assert.strictEqual(view.queryByRole('dialog'), null)
+  })
+
+  // Module mocks are restored after each test, so capture the mock up front.
+  let electron: typeof import('electron')
+  before(async () => {
+    electron = await import('electron')
+  })
+
+  async function renderAgentMergeDialog(
+    t: { after: (fn: () => void) => void },
+    onDismissed: () => void,
+    behind?: JSX.Element
+  ) {
+    const { ipcRenderer } = electron
+    const { showModal, close } = HTMLDialogElement.prototype
+    Object.assign(ipcRenderer, { send: () => {} })
+    Object.assign(HTMLDialogElement.prototype, {
+      showModal(this: HTMLDialogElement) {
+        this.open = true
+      },
+      close(this: HTMLDialogElement) {
+        this.open = false
+      },
+    })
+    t.after(() => {
+      Reflect.deleteProperty(ipcRenderer, 'send')
+      Object.assign(HTMLDialogElement.prototype, { showModal, close })
+    })
+    fetchCapabilities = async () => ({
+      ...capabilities,
+      viewerCanEnableAgentMerge: true,
+    })
+    return render(
+      <DialogStackContext.Provider value={{ isTopMost: true }}>
+        {behind}
+        <AgentMergeDialog
+          dispatcher={rowProps.dispatcher}
+          repository={rowProps.localRepository}
+          account={enabledAccount}
+          pullRequest={pr}
+          onDismissed={onDismissed}
+        />
+      </DialogStackContext.Provider>
+    )
+  }
+
+  it('enrolls from the Agent merge dialog and asks before closing over a draft', async t => {
+    updateEnrollment = async () => enrollment
+    let dismissed = 0
+    const view = await renderAgentMergeDialog(t, () => dismissed++)
+    await view.findByText(selectionRequired)
+    assert.ok(view.getByText(notFound))
+    assert.ok(view.getByRole('dialog', { name: 'Agent merge for #42' }))
+    assert.strictEqual(
+      view.getByRole('button', watchAndFix).getAttribute('aria-disabled'),
+      'true'
+    )
+
+    fireEvent.click(
+      view.getByRole('checkbox', { name: 'Fix failed Actions workflows' })
+    )
+    const close = () =>
+      fireEvent.click(view.getByText('Close', { selector: '[type=submit]' }))
+    close()
+    await view.findByText('Discard unsaved agent merge changes?')
+    assert.strictEqual(dismissed, 0)
+    fireEvent.click(view.getByRole('button', { name: 'Keep editing' }))
+    assert.strictEqual(dismissed, 0)
+
+    fetchEnrollment = async () => enrollment
+    fireEvent.click(view.getByRole('button', watchAndFix))
+    await view.findByText(watching)
+    assert.deepStrictEqual(updates, [[remote, 42, ['fix_ci']]])
+    await view.findByRole('button', { name: 'Apply' })
+    close()
+    assert.strictEqual(dismissed, 1)
+  })
+
+  it('discards a dialog draft only after confirmation', async t => {
+    let dismissed = 0
+    const view = await renderAgentMergeDialog(t, () => dismissed++)
+    fireEvent.click(
+      await view.findByRole('checkbox', {
+        name: 'Fix failed Actions workflows',
+      })
+    )
+    // The header close button ignores clicks while the dialog appears.
+    const discard = await waitFor(() => {
+      fireEvent.click(view.getByLabelText('Close', { selector: '.close' }))
+      return view.getByRole('button', { name: 'Discard' })
+    })
+    assert.strictEqual(dismissed, 0)
+    fireEvent.click(discard)
+    await waitFor(() => assert.strictEqual(dismissed, 1))
+    assert.deepStrictEqual(updates, [])
+  })
+
+  it('keeps editing in the dialog when an Agent merge row is behind it', async t => {
+    const view = await renderAgentMergeDialog(
+      t,
+      () => {},
+      <AgentMergeRow
+        {...rowProps}
+        account={enabledAccount}
+        pullRequest={pr}
+        isBehindDialog={true}
+        inDialog={true}
+      />
+    )
+    const dialog = within(view.getByRole('dialog'))
+    const fix = { name: 'Fix failed Actions workflows' }
+    fireEvent.click(await dialog.findByRole('checkbox', fix))
+    fireEvent.click(dialog.getByText('Close', { selector: '[type=submit]' }))
+    fireEvent.click(await dialog.findByRole('button', { name: 'Keep editing' }))
+    await waitFor(() =>
+      assert.strictEqual(
+        document.activeElement,
+        dialog.getByRole('checkbox', fix)
+      )
+    )
+  })
+
+  it('explains in the dialog when Agent merge is hidden', async t => {
+    const view = await renderAgentMergeDialog(t, () => {})
+    fetchCapabilities = async () => ({
+      ...capabilities,
+      viewerCanSeeAgentMerge: false,
+    })
+    setFocus(false)
+    setFocus(true)
+    assert.ok(
+      await view.findByText(
+        'Agent merge is not available for this pull request.'
+      )
+    )
   })
 })
 

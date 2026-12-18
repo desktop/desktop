@@ -128,6 +128,7 @@ export enum PopupType {
   ConfirmDeleteCopilotBYOKProvider = 'ConfirmDeleteCopilotBYOKProvider',
   CopilotConflictResolutionAlwaysNudge = 'CopilotConflictResolutionAlwaysNudge',
   DeleteWorktreeFailed = 'DeleteWorktreeFailed',
+  AgentMerge = 'AgentMerge',
 }
 
 interface IBasePopup {
@@ -578,5 +579,10 @@ export type PopupDetail =
       error: Error
       originalWorktree: WorktreeEntry | null
       options: IDeleteWorktreeOptions
+    }
+  | {
+      type: PopupType.AgentMerge
+      repository: RepositoryWithGitHubRepository
+      pullRequest: PullRequest
     }
 export type Popup = IBasePopup & PopupDetail
