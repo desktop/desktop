@@ -1,6 +1,10 @@
 import { Repository, getRepositoryAccountIdentity } from '../models/repository'
 import { Account, isSameAccount } from '../models/account'
-import { enableCopilotAssistedCommit } from './feature-flag'
+import { PullRequest } from '../models/pull-request'
+import {
+  enableCopilotAssistedCommit,
+  enablePullRequestActions,
+} from './feature-flag'
 
 /** Get the authenticated account for the repository. */
 export function getAccountForRepository(
@@ -9,6 +13,20 @@ export function getAccountForRepository(
 ): Account | null {
   const identity = getRepositoryAccountIdentity(repository)
   return accounts.find(account => isSameAccount(account, identity)) ?? null
+}
+
+/** Get the repository's account if it can show Agent merge for this PR. */
+export function getAccountForAgentMerge(
+  accounts: ReadonlyArray<Account>,
+  repository: Repository,
+  pullRequest: PullRequest
+): Account | null {
+  const account = getAccountForRepository(accounts, repository)
+  return enablePullRequestActions() &&
+    account?.isCopilotDesktopEnabled === true &&
+    account.endpoint === pullRequest.base.gitHubRepository.endpoint
+    ? account
+    : null
 }
 
 /**

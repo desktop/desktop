@@ -116,6 +116,11 @@ export class BranchDropdown extends React.Component<
     )
   }
 
+  /** Close Checks if open, or let it ask to discard its draft first. */
+  public closeChecksIfOpen() {
+    return !this.props.showCIStatusPopover || this.closePopover()
+  }
+
   private renderBranchFoldout = (): JSX.Element | null => {
     const repositoryState = this.props.repositoryState
     if (

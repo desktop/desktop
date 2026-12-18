@@ -8,6 +8,7 @@ import { MenuLabelsEvent } from '../../models/menu-labels'
 import * as ipcWebContents from '../ipc-webcontents'
 import { mkdir } from 'fs/promises'
 import { buildTestMenu } from './build-test-menu'
+import { enablePullRequestActions } from '../../lib/feature-flag'
 
 const createPullRequestLabel = __DARWIN__
   ? 'Create Pull Request'
@@ -508,6 +509,15 @@ export function buildDefaultMenuTemplate({
     accelerator: 'CmdOrCtrl+R',
     click: emit('open-pull-request'),
   })
+
+  if (enablePullRequestActions()) {
+    branchSubmenu.push({
+      label: 'Agent merge…',
+      id: 'show-agent-merge',
+      enabled: false,
+      click: emit('show-agent-merge'),
+    })
+  }
 
   template.push({
     label: __DARWIN__ ? 'Branch' : '&Branch',
