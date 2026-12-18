@@ -411,6 +411,42 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(view.queryByRole('link', { name: 'View session' }), null)
   })
 
+  it('shows the expired presentation when activity arrives past its deadline', async () => {
+    const now = Date.UTC(2026, 11, 17)
+    enableTestTimers(['Date', 'setTimeout'], now)
+    fetchActivity = async () => ({ ...activity, expiresAt: now - 1 })
+    const view = render(
+      <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
+    )
+    await new Promise(resolve => setImmediate(resolve))
+
+    assert.ok(view.getByText('Copilot activity expired.'))
+    assert.strictEqual(view.queryByText('Copilot is fixing a check.'), null)
+    assert.strictEqual(view.queryByRole('link', { name: 'View session' }), null)
+  })
+
+  it('does not restore activity from an earlier deadline after a refresh', async () => {
+    const now = Date.UTC(2026, 11, 17)
+    enableTestTimers(['Date', 'setTimeout'], now)
+    fetchActivity = async () => ({ ...activity, expiresAt: now + 1000 })
+    const view = render(
+      <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
+    )
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(view.getByText('Copilot is fixing a check.'))
+
+    fetchActivity = async () => null
+    setFocus(false)
+    setFocus(true)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(view.getByRole('button', disclosure))
+    advanceTimersBy(1000)
+
+    assert.strictEqual(view.queryByText('Copilot is fixing a check.'), null)
+    assert.strictEqual(view.queryByText('Copilot activity expired.'), null)
+    assert.strictEqual(view.queryByRole('link', { name: 'View session' }), null)
+  })
+
   it('drops an old account activity response after switching accounts', async () => {
     const pending = deferred<IAPIAgentMergeActivity>()
     fetchActivity = () => pending.promise
