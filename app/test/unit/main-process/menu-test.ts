@@ -210,6 +210,35 @@ describe('main-process menu', () => {
       askForConfirmationOnRepositoryRemoval: false,
     }
 
+    it('only adds Agent merge to Branch behind the preview flag', t => {
+      const development = __DEV__
+      const preview = process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+      t.after(() => {
+        Object.assign(globalThis, { __DEV__: development })
+        if (preview === undefined) {
+          delete process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+        } else {
+          process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = preview
+        }
+      })
+      Object.assign(globalThis, { __DEV__: false })
+      delete process.env.GITHUB_DESKTOP_PREVIEW_FEATURES
+
+      const findCommand = () => {
+        const branch = buildDefaultMenuTemplate(baseParams).find(
+          item => item.id === 'branch'
+        )
+        assert.ok(Array.isArray(branch?.submenu))
+        return branch.submenu.find(item => item.id === 'show-agent-merge')
+      }
+
+      assert.strictEqual(findCommand(), undefined)
+      process.env.GITHUB_DESKTOP_PREVIEW_FEATURES = '1'
+      const command = findCommand()
+      assert.ok(command?.click)
+      assert.strictEqual(command.enabled, false)
+    })
+
     it('provides Copilot handoff without replacing the editor command', () => {
       const template = buildDefaultMenuTemplate(baseParams)
       const repository = template.find(item => item.id === 'repository')

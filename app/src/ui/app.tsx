@@ -141,6 +141,7 @@ import { LocalChangesOverwrittenDialog } from './local-changes-overwritten/local
 import memoizeOne from 'memoize-one'
 import { AheadBehindStore } from '../lib/stores/ahead-behind-store'
 import {
+  getAccountForAgentMerge,
   getAccountForCopilot,
   getAccountForRepository,
 } from '../lib/get-account-for-repository'
@@ -172,7 +173,7 @@ import { ConfirmForcePush } from './rebase/confirm-force-push'
 import { PullRequestChecksFailed } from './notifications/pull-request-checks-failed'
 import { CICheckRunRerunDialog } from './check-runs/ci-check-run-rerun-dialog'
 import { AgentMergeDialog } from './check-runs/agent-merge-dialog'
-import { enablePullRequestActions } from '../lib/feature-flag'
+import { getAgentMergeMenuTarget } from '../lib/menu-update'
 import { WarnForcePushDialog } from './multi-commit-operation/dialog/warn-force-push-dialog'
 import { clamp } from '../lib/clamp'
 import { generateRepositoryListContextMenu } from './repositories-list/repository-list-item-context-menu'
@@ -546,6 +547,8 @@ export class App extends React.Component<IAppProps, IAppState> {
         return this.openPullRequest()
       case 'preview-pull-request':
         return this.startPullRequest()
+      case 'show-agent-merge':
+        return this.showAgentMerge()
       case 'install-darwin-cli':
         return this.props.dispatcher.installDarwinCLI()
       case 'install-windows-cli':
@@ -759,6 +762,21 @@ export class App extends React.Component<IAppProps, IAppState> {
 
     const url = `${htmlURL}/${view}/${urlEncodedBranchName}`
     this.props.dispatcher.openInBrowser(url)
+  }
+
+  private showAgentMerge() {
+    const target = getAgentMergeMenuTarget(this.state)
+    if (
+      target === null ||
+      this.branchDropdown.current?.closeChecksIfOpen() === false
+    ) {
+      return
+    }
+
+    return this.props.dispatcher.showPopup({
+      type: PopupType.AgentMerge,
+      ...target,
+    })
   }
 
   private openCurrentRepositoryWorkingDirectory() {
@@ -2691,15 +2709,12 @@ export class App extends React.Component<IAppProps, IAppState> {
         )
       }
       case PopupType.AgentMerge: {
-        const account = getAccountForRepository(
+        const account = getAccountForAgentMerge(
           this.state.accounts,
-          popup.repository
+          popup.repository,
+          popup.pullRequest
         )
-        if (
-          !enablePullRequestActions() ||
-          account?.isCopilotDesktopEnabled !== true ||
-          account.endpoint !== popup.pullRequest.base.gitHubRepository.endpoint
-        ) {
+        if (account === null) {
           return null
         }
         return (

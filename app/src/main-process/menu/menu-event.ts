@@ -33,6 +33,7 @@ export type MenuEvent =
   | 'show-about'
   | 'go-to-commit-message'
   | 'open-pull-request'
+  | 'show-agent-merge'
   | 'install-darwin-cli'
   | 'install-windows-cli'
   | 'uninstall-windows-cli'
