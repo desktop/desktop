@@ -240,7 +240,7 @@ export type PopupDetail =
       onSubmit: (username: string, password: string) => void
       onDismiss: () => void
     }
-  | { type: PopupType.OpenWithExternalEditor }
+  | { type: PopupType.OpenWithExternalEditor; repository: Repository }
   | { type: PopupType.CopilotAppNotFound }
   | {
       type: PopupType.ExternalEditorFailed

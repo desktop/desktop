@@ -10,7 +10,11 @@ import {
 } from './group-repositories'
 import { IFilterListGroup } from '../lib/filter-list'
 import { IMatches } from '../../lib/fuzzy-find'
-import { ILocalRepositoryState, Repository } from '../../models/repository'
+import {
+  getRepositoryStateKey,
+  ILocalRepositoryState,
+  Repository,
+} from '../../models/repository'
 import { Account } from '../../models/account'
 import { Dispatcher } from '../dispatcher'
 import { Button } from '../lib/button'
@@ -64,6 +68,8 @@ interface IRepositoriesListProps {
 
   /** The current external editor selected by the user */
   readonly externalEditorLabel?: string
+  /** Per-checkout editor labels, when repository-aware detection is enabled. */
+  readonly repositoryEditorLabels?: ReadonlyMap<string, string | null>
 
   /** The label for the user's preferred shell. */
   readonly shellLabel?: string
@@ -308,6 +314,7 @@ export class RepositoriesList extends React.Component<
   ) => {
     event.preventDefault()
 
+    const { repository } = item
     const items = generateRepositoryListContextMenu({
       onRemoveRepository: this.props.onRemoveRepository,
       onShowRepository: this.props.onShowRepository,
@@ -318,7 +325,14 @@ export class RepositoriesList extends React.Component<
       accounts: this.props.accounts,
       onChangeRepositoryAccount: this.props.onChangeRepositoryAccount,
       onShowRepositorySettings: this.props.onShowRepositorySettings,
-      externalEditorLabel: this.props.externalEditorLabel,
+      externalEditorLabel:
+        this.props.repositoryEditorLabels === undefined
+          ? this.props.externalEditorLabel
+          : repository instanceof Repository
+          ? this.props.repositoryEditorLabels.get(
+              getRepositoryStateKey(repository)
+            ) ?? undefined
+          : undefined,
       onChangeRepositoryAlias: this.onChangeRepositoryAlias,
       onRemoveRepositoryAlias: this.onRemoveRepositoryAlias,
       onViewOnGitHub: this.props.onViewOnGitHub,
