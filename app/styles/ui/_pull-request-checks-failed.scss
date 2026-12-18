@@ -4,6 +4,9 @@
   }
 
   .ci-check-rerun {
+    display: flex;
+    gap: var(--spacing-half);
+    white-space: nowrap;
     margin-left: var(--spacing);
     margin-right: var(--spacing);
   }

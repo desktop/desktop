@@ -779,6 +779,9 @@ export class App extends React.Component<IAppProps, IAppState> {
     })
   }
 
+  private closeChecksIfOpen = () =>
+    this.branchDropdown.current?.closeChecksIfOpen() !== false
+
   private openCurrentRepositoryWorkingDirectory() {
     const state = this.state.selectedState
     if (state == null || state.type !== SelectionType.Repository) {
@@ -2689,6 +2692,7 @@ export class App extends React.Component<IAppProps, IAppState> {
             pullRequest={popup.pullRequest}
             checks={popup.checks}
             accounts={this.state.accounts}
+            closeChecksIfOpen={this.closeChecksIfOpen}
             onSubmit={onPopupDismissedFn}
             onDismissed={onPopupDismissedFn}
           />
