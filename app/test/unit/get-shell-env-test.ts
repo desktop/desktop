@@ -155,21 +155,17 @@ describe('getWindowsShellSpawnEnv', () => {
 
     const spawnEnv = getWindowsShellSpawnEnv(env)
 
-    for (const key of [
-      'HOME',
-      'HOMEDRIVE',
-      'HOMEPATH',
-      'USERPROFILE',
-      'LOCALAPPDATA',
-      'APPDATA',
-      'TEMP',
-      'TMP',
-      'PATHEXT',
-    ]) {
-      assert.strictEqual(spawnEnv[key], env[key as keyof typeof env])
-    }
-
-    assert.strictEqual(spawnEnv.GITHUB_DESKTOP_UNRELATED, undefined)
+    assert.deepStrictEqual(spawnEnv, {
+      HOME: env.HOME,
+      HOMEDRIVE: env.HOMEDRIVE,
+      HOMEPATH: env.HOMEPATH,
+      USERPROFILE: env.USERPROFILE,
+      LOCALAPPDATA: env.LOCALAPPDATA,
+      APPDATA: env.APPDATA,
+      TEMP: env.TEMP,
+      TMP: env.TMP,
+      PATHEXT: env.PATHEXT,
+    })
   })
 
   it('finds parent environment variables case-insensitively', () => {
