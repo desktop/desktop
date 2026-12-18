@@ -49,6 +49,7 @@ export async function getStashes(repository: Repository): Promise<StashResult> {
     message: '%gs',
     tree: '%T',
     parents: '%P',
+    createdAt: '%ct',
   })
 
   const result = await git(
@@ -69,7 +70,7 @@ export async function getStashes(repository: Repository): Promise<StashResult> {
 
   const entries = parse(result.stdout)
 
-  for (const { name, message, stashSha, tree, parents } of entries) {
+  for (const { name, message, stashSha, tree, parents, createdAt } of entries) {
     const branchName = extractBranchFromMessage(message)
 
     if (branchName !== null) {
@@ -79,12 +80,13 @@ export async function getStashes(repository: Repository): Promise<StashResult> {
         branchName,
         tree,
         parents: parents.length > 0 ? parents.split(' ') : [],
+        createdAt: new Date(Number(createdAt) * 1000),
         files,
       })
     }
   }
 
-  return { desktopEntries, stashEntryCount: entries.length - 1 }
+  return { desktopEntries, stashEntryCount: entries.length }
 }
 
 /**
@@ -94,7 +96,7 @@ export async function getStashes(repository: Repository): Promise<StashResult> {
  */
 export async function moveStashEntry(
   repository: Repository,
-  { stashSha, parents, tree }: IStashEntry,
+  { stashSha, parents, tree, createdAt }: IStashEntry,
   branchName: string
 ) {
   const message = `On ${branchName}: ${createDesktopStashMessage(branchName)}`
@@ -103,7 +105,9 @@ export async function moveStashEntry(
   const { stdout: commitId } = await git(
     ['commit-tree', ...parentArgs, '-m', message, '--no-gpg-sign', tree],
     repository.path,
-    'moveStashEntryToBranch'
+    'moveStashEntryToBranch',
+    // Keep the original creation date of the stash entry.
+    { env: { GIT_COMMITTER_DATE: createdAt.toISOString() } }
   )
 
   await git(
@@ -139,12 +143,33 @@ export function createDesktopStashMessage(branchName: string) {
 
 /**
  * Stash the working directory changes for the current branch
+ *
+ * @param paths When provided, only the changes to these paths are stashed.
  */
 export async function createDesktopStashEntry(
   repository: Repository,
   branch: Branch | string,
-  untrackedFilesToStage: ReadonlyArray<WorkingDirectoryFileChange>
+  untrackedFilesToStage: ReadonlyArray<WorkingDirectoryFileChange>,
+  paths?: ReadonlyArray<string>
 ): Promise<boolean> {
+  if (paths !== undefined && paths.length > 0) {
+    // `git stash push -- <paths>` also records the current index in the stash
+    // entry, which would pull unrelated staged changes into the stash. Desktop
+    // never stages tracked changes itself, so a non-empty index comes from an
+    // external tool and can't be safely isolated from the pathspec.
+    const { stdout: stagedChanges } = await git(
+      ['diff', '--cached', '--name-only', '-z'],
+      repository.path,
+      'createStashEntry'
+    )
+
+    if (stagedChanges.length > 0) {
+      throw new Error(
+        'Cannot stash only selected files while there are staged changes. Unstage the staged changes first or use Stash all changes.'
+      )
+    }
+  }
+
   // We must ensure that no untracked files are present before stashing
   // See https://github.com/desktop/desktop/pull/8085
   // First ensure that all changes in file are selected
@@ -157,6 +182,12 @@ export async function createDesktopStashEntry(
   const branchName = typeof branch === 'string' ? branch : branch.name
   const message = createDesktopStashMessage(branchName)
   const args = ['stash', 'push', '-m', message]
+
+  if (paths !== undefined && paths.length > 0) {
+    // Use literal pathspecs so that file names containing glob characters are
+    // matched exactly.
+    args.push('--', ...paths.map(path => `:(literal)${path}`))
+  }
 
   const result = await git(args, repository.path, 'createStashEntry').catch(
     e => {
