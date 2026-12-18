@@ -766,7 +766,10 @@ export class App extends React.Component<IAppProps, IAppState> {
 
   private showAgentMerge() {
     const target = getAgentMergeMenuTarget(this.state)
-    if (target === null || !this.closeChecksIfOpen()) {
+    if (
+      target === null ||
+      this.branchDropdown.current?.closeChecksIfOpen() === false
+    ) {
       return
     }
 
