@@ -16,7 +16,7 @@
     flex-direction: column;
     max-height: inherit;
 
-    &:has(#agent-merge-settings) {
+    &:has(.agent-merge-settings) {
       overflow-y: auto;
       scroll-padding-top: 35px;
 
@@ -49,7 +49,7 @@
     padding: var(--spacing);
     border-bottom: var(--base-border);
 
-    #agent-merge-settings {
+    .agent-merge-settings {
       grid-column: 2 / -1;
       fieldset {
         border: 0;
@@ -58,7 +58,7 @@
       }
     }
 
-    #agent-merge-settings > p,
+    .agent-merge-settings > p,
     .agent-merge-saved-actions {
       margin: 0;
       color: var(--text-secondary-color);

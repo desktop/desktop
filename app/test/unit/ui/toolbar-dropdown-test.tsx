@@ -3010,6 +3010,56 @@ describe('Current branch pull request button', () => {
     )
   })
 
+  it('keeps element IDs unique when Checks and the dialog both show a row', async t => {
+    const checksRow = React.createRef<AgentMergeRow>()
+    const view = await renderAgentMergeDialog(
+      t,
+      () => {},
+      <AgentMergeRow
+        {...rowProps}
+        ref={checksRow}
+        account={enabledAccount}
+        pullRequest={pr}
+        isBehindDialog={true}
+      />
+    )
+    const fix = { name: 'Fix failed Actions workflows' }
+    await waitFor(() => assert.strictEqual(view.queryByText(loading), null))
+    for (const details of view.getAllByRole('button', disclosure)) {
+      if (details.getAttribute('aria-expanded') !== 'true') {
+        fireEvent.click(details)
+      }
+    }
+    for (const checkbox of await view.findAllByRole('checkbox', fix)) {
+      fireEvent.click(checkbox)
+    }
+    act(() => {
+      checksRow.current?.requestDismiss()
+    })
+    fireEvent.click(view.getByText('Close', { selector: '[type=submit]' }))
+    await waitFor(() =>
+      assert.strictEqual(view.getAllByRole('alertdialog').length, 2)
+    )
+
+    const rows = document.querySelectorAll('.ci-check-run-agent-merge')
+    assert.strictEqual(rows.length, 2)
+    const ids = [...document.querySelectorAll('[id]')].map(({ id }) => id)
+    assert.strictEqual(new Set(ids).size, ids.length)
+    const references = ['aria-controls', 'aria-labelledby', 'aria-describedby']
+    for (const row of rows) {
+      const referenced = [...row.querySelectorAll('*')].flatMap(element =>
+        references.flatMap(name =>
+          (element.getAttribute(name) ?? '').split(' ').filter(id => id)
+        )
+      )
+      // At least the settings disclosure and the discard prompt.
+      assert.ok(referenced.length >= 2)
+      for (const id of referenced) {
+        assert.ok(row.querySelector(`[id="${id}"]`), `${id} is in its row`)
+      }
+    }
+  })
+
   it('explains in the dialog when Agent merge is hidden', async t => {
     const view = await renderAgentMergeDialog(t, () => {})
     fetchCapabilities = async () => ({
