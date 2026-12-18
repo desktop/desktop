@@ -13,6 +13,8 @@ import { hasConflictedFiles } from './status'
 import { findContributionTargetDefaultBranch } from './branch'
 import { isAssistedCommitRepositoryLocked } from '../models/assisted-commit-run'
 import { isRepositoryAffectedByAssistedCommit } from './git/repository-operation'
+import { enablePullRequestActions } from './feature-flag'
+import { getAccountForAgentMerge } from './get-account-for-repository'
 
 export interface IMenuItemState {
   readonly enabled?: boolean
@@ -418,6 +420,27 @@ function getRepositoryMenuBuilder(state: IAppState): MenuStateBuilder {
   return menuStateBuilder
 }
 
+/** Resolve the Branch menu's Agent merge target from the latest app state. */
+export function getAgentMergeMenuTarget(state: IAppState) {
+  const { selectedState, accounts } = state
+  if (
+    state.currentPopup !== null ||
+    state.showWelcomeFlow ||
+    state.windowState === 'hidden' ||
+    selectedState?.type !== SelectionType.Repository
+  ) {
+    return null
+  }
+
+  const { repository } = selectedState
+  const { currentPullRequest: pullRequest } = selectedState.state.branchesState
+  return isRepositoryWithGitHubRepository(repository) &&
+    pullRequest !== null &&
+    getAccountForAgentMerge(accounts, repository, pullRequest) !== null
+    ? { repository, pullRequest }
+    : null
+}
+
 function getMenuState(state: IAppState): Map<MenuIDs, IMenuItemState> {
   if (state.currentPopup) {
     return getAllMenusDisabledBuilder().state
@@ -517,6 +540,11 @@ export function updateMenuState(
   currentAppMenu: AppMenu | null
 ) {
   const menuState = getMenuState(state)
+  if (enablePullRequestActions()) {
+    menuState.set('show-agent-merge', {
+      enabled: getAgentMergeMenuTarget(state) !== null,
+    })
+  }
 
   // Try to avoid updating sending the IPC message at all
   // if we have a current app menu that we can compare against.
