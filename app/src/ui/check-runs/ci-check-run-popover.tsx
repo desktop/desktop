@@ -49,6 +49,7 @@ import { CICheckReRunButton } from './ci-check-re-run-button'
 import { CIChecksUnit } from './ci-checks-unit'
 import groupBy from 'lodash/groupBy'
 import { toSentence } from '../../lib/to_sentence'
+import { createUniqueId, releaseUniqueId } from '../lib/id-pool'
 import {
   AgentMergeAction,
   AgentMergeErrorKind,
@@ -182,6 +183,8 @@ export class AgentMergeRow extends React.PureComponent<
   private activeWrite: symbol | null = null
   private activityExpiry: ReturnType<typeof setTimeout> | undefined
   private readonly firstAction = React.createRef<Checkbox>()
+  /** Prefixes this row's element IDs so Checks and the dialog can coexist. */
+  private readonly idPrefix = createUniqueId('agent-merge')
 
   public readonly state: IAgentMergeRowState = {
     activity: null,
@@ -259,6 +262,7 @@ export class AgentMergeRow extends React.PureComponent<
     window.removeEventListener('blur', this.invalidateRead)
     document.removeEventListener('visibilitychange', this.refresh)
     clearTimeout(this.activityExpiry)
+    releaseUniqueId(this.idPrefix)
     this.activeRead = null
     this.activeWrite = null
   }
@@ -827,8 +831,10 @@ export class AgentMergeRow extends React.PureComponent<
         )}
         {saved !== null && this.renderSavedActions(saved)}
         {this.state.confirmingDiscard && this.hasUnsavedChanges() && (
-          <div role="alertdialog" aria-labelledby="agent-merge-discard">
-            <p id="agent-merge-discard">Discard unsaved agent merge changes?</p>
+          <div role="alertdialog" aria-labelledby={`${this.idPrefix}-discard`}>
+            <p id={`${this.idPrefix}-discard`}>
+              Discard unsaved agent merge changes?
+            </p>
             <Button onClick={this.onKeepEditing} autoFocus={true}>
               Keep editing
             </Button>
@@ -850,7 +856,8 @@ export class AgentMergeRow extends React.PureComponent<
       this.getSubmission(),
       this.onSubmit,
       this.canUnassign() ? this.onUnassign : undefined,
-      getPullRequestURL(this.props.pullRequest)
+      getPullRequestURL(this.props.pullRequest),
+      this.idPrefix
     )
   }
 
@@ -919,8 +926,11 @@ function renderAgentMergeRow(
   submission: ReadonlyArray<string> | 'pending' | 'empty' | 'unchanged',
   onSubmit: () => void,
   onUnassign: (() => void) | undefined,
-  pullRequestURL: string | null
+  pullRequestURL: string | null,
+  idPrefix: string
 ) {
+  const settingsId = `${idPrefix}-settings`
+  const readOnlyId = `${idPrefix}-read-only`
   const submitting = operation !== false
   const available =
     typeof capabilities !== 'string' &&
@@ -940,7 +950,7 @@ function renderAgentMergeRow(
   const selectionRequired =
     editable && !submitting && actions.length > 0 && submission === 'empty'
   const selectionDescription = selectionRequired
-    ? 'agent-merge-selection-required'
+    ? `${idPrefix}-selection-required`
     : undefined
   const showUpdate =
     !pullRequestClosed &&
@@ -956,7 +966,7 @@ function renderAgentMergeRow(
         ariaLabel="Agent merge details"
         tooltip="Agent merge details"
         ariaExpanded={expanded}
-        ariaControls={expanded ? 'agent-merge-settings' : undefined}
+        ariaControls={expanded ? settingsId : undefined}
         onClick={toggle}
       >
         <Octicon
@@ -964,7 +974,7 @@ function renderAgentMergeRow(
         />
       </Button>
       {expanded && (
-        <div id="agent-merge-settings">
+        <div id={settingsId} className="agent-merge-settings">
           <p>
             With agent merge, Copilot can help fix failing checks and address
             review feedback as it comes in.
@@ -1024,7 +1034,7 @@ function renderAgentMergeRow(
                         : getAgentMergeActionLabel(known)
                     }
                     disabled={true}
-                    ariaDescribedBy="agent-merge-read-only"
+                    ariaDescribedBy={readOnlyId}
                     value={CheckboxValue.On}
                   />
                 )
@@ -1033,7 +1043,7 @@ function renderAgentMergeRow(
           )}
           {readOnlySavedActions.length > 0 && (
             <div>
-              <span id="agent-merge-read-only">
+              <span id={readOnlyId}>
                 These actions are read-only in GitHub Desktop.
               </span>{' '}
               {pullRequestURL !== null && (
@@ -1043,7 +1053,7 @@ function renderAgentMergeRow(
           )}
           {showUpdate && (
             <>
-              <p id="agent-merge-selection-required" aria-live="polite">
+              <p id={`${idPrefix}-selection-required`} aria-live="polite">
                 {selectionRequired ? 'Select at least one action.' : null}
               </p>
               <Button
