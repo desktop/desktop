@@ -1,0 +1,46 @@
+name: Precise Diff macOS package
+
+on:
+  push:
+    branches:
+      - custom/release-4.0.1-precise-diff
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: precise-diff-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      RELEASE_CHANNEL: development
+      npm_config_arch: arm64
+      TARGET_ARCH: arm64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-environment
+        with:
+          node-version: '24.22.2'
+          arch: arm64
+      - name: Test diff rendering
+        run: |
+          npm test -- app/test/unit/ui/intraline-diff-test.tsx \
+            app/test/unit/ui/side-by-side-diff-row-test.tsx \
+            app/test/unit/diff-parser-test.ts
+      - name: Build standalone app and create disk image
+        run: bash script/package-precise-diff-macos.sh
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: precise-diff-macos-arm64
+          path: |
+            dist/precise-diff/*.dmg
+            dist/precise-diff/*.sha256
+          if-no-files-found: error

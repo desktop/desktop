@@ -1,62 +1,64 @@
+import { diffChars } from 'diff'
+
 export interface IRange {
-  /** The starting location for the range. */
+  /** The starting location for the range in UTF-16 code units. */
   readonly location: number
 
-  /** The length of the range. */
+  /** The length of the range in UTF-16 code units. */
   readonly length: number
 }
 
-/** Get the maximum position in the range. */
-function rangeMax(range: IRange): number {
-  return range.location + range.length
-}
+/** Bound both the input size and the edit-search work on the renderer thread. */
+export const MaxIntraLineDiffStringLength = 32768
+const MaxIntraLineEditLength = 256
 
-/** Get the length of the common substring between the two strings. */
-function commonLength(
-  stringA: string,
-  rangeA: IRange,
-  stringB: string,
-  rangeB: IRange,
-  reverse: boolean
-): number {
-  const max = Math.min(rangeA.length, rangeB.length)
-  const startA = reverse ? rangeMax(rangeA) - 1 : rangeA.location
-  const startB = reverse ? rangeMax(rangeB) - 1 : rangeB.location
-  const stride = reverse ? -1 : 1
-
-  let length = 0
-  while (Math.abs(length) < max) {
-    if (stringA[startA + length] !== stringB[startB + length]) {
-      break
-    }
-
-    length += stride
-  }
-
-  return Math.abs(length)
-}
-
-/** Get the changed ranges in the strings, relative to each other. */
+/**
+ * Get the disjoint changed ranges in a pair of lines. If the input exceeds
+ * either budget, rely on row-level coloring rather than marking equal text.
+ */
 export function relativeChanges(
   stringA: string,
   stringB: string
-): { stringARange: IRange; stringBRange: IRange } {
-  let bRange = { location: 0, length: stringB.length }
-  let aRange = { location: 0, length: stringA.length }
+): {
+  stringARanges: ReadonlyArray<IRange>
+  stringBRanges: ReadonlyArray<IRange>
+} {
+  const stringARanges = new Array<IRange>()
+  const stringBRanges = new Array<IRange>()
 
-  const prefixLength = commonLength(stringB, bRange, stringA, aRange, false)
-  bRange = {
-    location: bRange.location + prefixLength,
-    length: bRange.length - prefixLength,
+  if (
+    stringA.length > MaxIntraLineDiffStringLength ||
+    stringB.length > MaxIntraLineDiffStringLength ||
+    stringA === stringB
+  ) {
+    return { stringARanges, stringBRanges }
   }
-  aRange = {
-    location: aRange.location + prefixLength,
-    length: aRange.length - prefixLength,
+
+  const changes = diffChars(stringA, stringB, {
+    maxEditLength: MaxIntraLineEditLength,
+  })
+  if (changes === undefined) {
+    return { stringARanges, stringBRanges }
   }
 
-  const suffixLength = commonLength(stringB, bRange, stringA, aRange, true)
-  bRange.length -= suffixLength
-  aRange.length -= suffixLength
+  let offsetA = 0
+  let offsetB = 0
+  for (const change of changes) {
+    // jsdiff matches Unicode code points, but the renderer indexes strings
+    // with UTF-16 offsets. Use the chunk's string length, not change.count.
+    const length = change.value.length
+    if (change.removed) {
+      stringARanges.push({ location: offsetA, length })
+    } else if (change.added) {
+      stringBRanges.push({ location: offsetB, length })
+    }
+    if (!change.added) {
+      offsetA += length
+    }
+    if (!change.removed) {
+      offsetB += length
+    }
+  }
 
-  return { stringARange: aRange, stringBRange: bRange }
+  return { stringARanges, stringBRanges }
 }

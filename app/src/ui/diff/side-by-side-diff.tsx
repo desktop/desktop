@@ -53,7 +53,6 @@ import {
   DiffColumn,
   getLineWidthFromDigitCount,
   getNumberOfDigits,
-  MaxIntraLineDiffStringLength,
   getFirstAndLastClassesSideBySide,
   textDiffEquals,
   isRowChanged,
@@ -1771,7 +1770,7 @@ function highlightParametersEqual(
  * @param diff                The diff to use to calculate the rows.
  * @param showSideBySideDiff  Whether or not show the diff in side by side mode.
  */
-const getDiffRows = memoize(function (
+export const getDiffRows = memoize(function (
   diff: ITextDiff,
   showSideBySideDiff: boolean,
   enableDiffExpansion: boolean
@@ -1913,17 +1912,12 @@ function getModifiedRows(
       const addedLine = addedLines[i]
       const deletedLine = deletedLines[i]
 
-      if (
-        addedLine.line.content.length < MaxIntraLineDiffStringLength &&
-        deletedLine.line.content.length < MaxIntraLineDiffStringLength
-      ) {
-        const { before, after } = getDiffTokens(
-          deletedLine.line.content,
-          addedLine.line.content
-        )
-        diffTokensBefore[i] = before
-        diffTokensAfter[i] = after
-      }
+      const { before, after } = getDiffTokens(
+        deletedLine.line.content,
+        addedLine.line.content
+      )
+      diffTokensBefore[i] = before
+      diffTokensAfter[i] = after
     }
   }
 

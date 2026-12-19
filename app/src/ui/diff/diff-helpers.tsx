@@ -243,21 +243,23 @@ export function getDiffTokens(
   lineBefore: string,
   lineAfter: string
 ): { before: ILineTokens; after: ILineTokens } {
-  const changeRanges = relativeChanges(lineBefore, lineAfter)
-
+  const { stringARanges, stringBRanges } = relativeChanges(
+    lineBefore,
+    lineAfter
+  )
   return {
-    before: {
-      [changeRanges.stringARange.location]: {
-        token: 'diff-delete-inner',
-        length: changeRanges.stringARange.length,
-      },
-    },
-    after: {
-      [changeRanges.stringBRange.location]: {
-        token: 'diff-add-inner',
-        length: changeRanges.stringBRange.length,
-      },
-    },
+    before: Object.fromEntries(
+      stringARanges.map(({ location, length }) => [
+        location,
+        { token: 'diff-delete-inner', length },
+      ])
+    ),
+    after: Object.fromEntries(
+      stringBRanges.map(({ location, length }) => [
+        location,
+        { token: 'diff-add-inner', length },
+      ])
+    ),
   }
 }
 
@@ -402,12 +404,6 @@ export function getLargestLineNumber(hunks: DiffHunk[]): number {
 export function getNumberOfDigits(val: number): number {
   return (Math.log(val) * Math.LOG10E + 1) | 0
 }
-
-/**
- * The longest line for which we'd try to calculate a line diff, this matches
- * GitHub.com's behavior.
- **/
-export const MaxIntraLineDiffStringLength = 1024
 
 /**
  * Used to obtain classes applied to style the row as first or last of a group
