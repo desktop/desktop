@@ -38,6 +38,7 @@
     "desktop-notifications": "file:../vendor/desktop-notifications",
     "desktop-trampoline": "file:../vendor/desktop-trampoline",
     "dexie": "^4.4.6",
+    "diff": "8.0.3",
     "dompurify": "^3.5.0",
     "dugite": "^3.3.4",
     "electron-window-state": "^5.0.3",
