@@ -1,0 +1,240 @@
+#desktop-app-contents {
+  --toolbar-height: var(--repo-row-height, 40px);
+}
+
+#desktop-app-toolbar .toolbar-button > button {
+  height: 100%;
+  padding-block: 0;
+}
+
+.repository-tabs {
+  display: flex;
+  align-items: stretch;
+  flex-shrink: 0;
+  min-width: 0;
+  height: var(--toolbar-height);
+  font-size: var(--font-size);
+
+  background-color: var(--toolbar-background-color);
+  color: var(--toolbar-text-color);
+  border-bottom: 1px solid var(--toolbar-button-border-color);
+
+  -webkit-app-region: no-drag;
+
+  &__list {
+    display: flex;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    overflow-y: hidden;
+  }
+
+  &__tab {
+    display: flex;
+    align-items: stretch;
+    flex: 0 1 auto;
+
+    border-right: 1px solid var(--toolbar-button-border-color);
+    max-width: min(320px, var(--repo-max-width, 240px));
+    min-width: 104px;
+
+    &:hover {
+      background-color: var(--toolbar-button-hover-background-color);
+    }
+
+    &.active {
+      background: color-mix(in srgb, currentColor 8%, transparent);
+      color: var(--toolbar-text-color);
+      box-shadow: inset 0 -3px var(--repo-accent, var(--tab-bar-active-color));
+    }
+  }
+
+  &__select,
+  &__close,
+  &__menu-item {
+    background: transparent;
+    color: inherit;
+    border: none;
+    border-radius: 0;
+    font: inherit;
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 2px solid var(--repo-accent, var(--tab-bar-active-color));
+      outline-offset: -2px;
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+  }
+
+  &__select {
+    font-weight: var(--font-weight-semibold);
+    flex: 1 1 auto;
+    text-align: left;
+    padding: 0 var(--repo-padding, 12px);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__close {
+    flex: 0 0 30px;
+    font-size: 17px;
+    color: var(--toolbar-text-secondary-color);
+
+    &:hover:not(:disabled) {
+      color: var(--toolbar-text-color);
+      background-color: var(--toolbar-button-hover-background-color);
+    }
+  }
+
+  &__open.toolbar-dropdown {
+    flex: 0 0 var(--toolbar-height);
+
+    > .toolbar-button > button {
+      justify-content: center;
+      padding: 0;
+
+      .icon {
+        margin: 0;
+      }
+
+      // Keep the button name available to screen readers.
+      .text {
+        position: absolute;
+        clip-path: inset(50%);
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+      }
+    }
+  }
+
+  &__menu {
+    min-width: 240px;
+    max-height: 50vh;
+    overflow-y: auto;
+
+    background-color: var(--background-color);
+    color: var(--text-color);
+    border: 1px solid var(--box-border-color);
+  }
+
+  &__menu-item {
+    display: block;
+    width: 100%;
+    padding: 10px 12px;
+    text-align: left;
+    overflow-wrap: anywhere;
+
+    &:hover {
+      background-color: var(--toolbar-button-hover-background-color);
+      color: var(--toolbar-button-hover-color);
+    }
+  }
+
+  &__empty {
+    padding: 12px;
+  }
+}
+
+.repository-tabs__tab.active .repository-tabs__close:not(:hover) {
+  color: inherit;
+}
+
+.repository-tabs__tools {
+  display: flex;
+  flex: none;
+  margin-left: auto;
+  border-left: 1px solid var(--toolbar-button-border-color);
+
+  .toolbar-button > button {
+    height: 100%;
+    padding: 0 var(--repo-padding, 12px);
+
+    .icon {
+      margin-right: 8px;
+    }
+
+    .text {
+      margin: 0;
+    }
+  }
+
+  .toolbar-dropdown-arrow-button {
+    flex: 0 0 38px;
+
+    > button {
+      justify-content: center;
+      padding: 0;
+
+      .icon {
+        margin: 0;
+      }
+    }
+  }
+
+  .repository-tabs__sync > .toolbar-button:first-of-type {
+    width: auto;
+    flex: none;
+  }
+}
+
+.repository-tabs__actions {
+  background: var(--background-color);
+  color: var(--text-color);
+  border: var(--base-border);
+  overflow-wrap: anywhere;
+
+  small {
+    display: block;
+    font-size: var(--font-size-sm);
+    margin-top: 4px;
+  }
+}
+
+.repository-tabs__results {
+  border-top: var(--base-border);
+  padding: 12px;
+
+  p {
+    margin: 8px 0 0;
+  }
+}
+
+#desktop-app-toolbar .toolbar-button:not(.toolbar-dropdown-arrow-button) > button {
+  padding-inline: var(--repo-padding, var(--spacing));
+}
+
+#desktop-app-toolbar .toolbar-button > button .title,
+.repository-tabs .toolbar-button > button .title,
+.repository-tabs__select {
+  font-family: var(--repo-label-font, var(--font-family-sans-serif));
+  font-size: var(--repo-label-size, var(--font-size));
+  font-weight: var(--repo-label-weight, var(--font-weight-semibold));
+}
+
+body[data-repo-descriptions='Hidden'] #desktop-app-toolbar .toolbar-button > button .description,
+body[data-repo-close='Active tab only'] .repository-tabs__tab:not(.active) .repository-tabs__close {
+  display: none;
+}
+
+body[data-repo-tabs='Below toolbar'] #desktop-app-toolbar {
+  order: -1;
+}
+
+body[data-repo-close='On hover or focus'] .repository-tabs__tab:not(:hover):not(:focus-within) .repository-tabs__close {
+  opacity: 0;
+}
+
+body[data-repo-indicator='Top'] .repository-tabs__tab.active {
+  box-shadow: inset 0 3px var(--repo-accent, var(--tab-bar-active-color));
+}
+
+body[data-repo-indicator='Outline'] .repository-tabs__tab.active {
+  box-shadow: inset 0 0 0 2px var(--repo-accent, var(--tab-bar-active-color));
+}

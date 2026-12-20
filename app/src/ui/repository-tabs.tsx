@@ -1,4 +1,6 @@
 import * as React from 'react'
+import { plus } from './octicons/octicons.generated'
+import { TabActions } from './repository-tabs/tab-actions'
 import { Repository } from '../models/repository'
 import { createObservableRef } from './lib/observable-ref'
 import { Tooltip, TooltipDirection } from './lib/tooltip'
@@ -50,6 +52,12 @@ function RepositoryTab({
   const [closeRef] = React.useState(() =>
     createObservableRef<HTMLButtonElement>()
   )
+  const tabRef = React.useRef<HTMLDivElement>(null)
+  React.useLayoutEffect(() => {
+    if (active) {
+      tabRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  }, [active])
   const handleSelect = React.useCallback(
     () => onSelect(repository),
     [onSelect, repository]
@@ -61,7 +69,10 @@ function RepositoryTab({
   )
 
   return (
-    <div className={`repository-tabs__tab ${active ? 'active' : ''}`}>
+    <div
+      ref={tabRef}
+      className={`repository-tabs__tab ${active ? 'active' : ''}`}
+    >
       <button
         className="repository-tabs__select"
         type="button"
@@ -285,11 +296,17 @@ export function RepositoryTabs({
       </div>
       <ToolbarDropdown
         className="repository-tabs__open"
-        title="+ Open repository"
+        icon={plus}
+        title="Open repository in a new tab"
+        showDisclosureArrow={false}
         tooltip="Open repository in a new tab"
         dropdownState={dropdownState}
         onDropdownStateChanged={setDropdownState}
         dropdownContentRenderer={renderMenu}
+      />
+      <TabActions
+        repositories={visible.flatMap(path => available.get(path) ?? [])}
+        switching={switching}
       />
       {error !== null && <span role="alert">{error}</span>}
     </div>

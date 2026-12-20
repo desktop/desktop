@@ -45,6 +45,7 @@
     "focus-trap-react": "^8.1.0",
     "fs-admin": "^0.19.0",
     "fuzzaldrin-plus": "^0.6.0",
+    "jsonc-parser": "3.3.1",
     "keytar": "^7.8.0",
     "lodash": "^4.18.1",
     "marked": "^4.0.10",
@@ -73,7 +74,8 @@
     "untildify": "^3.0.2",
     "which": "^5.0.0",
     "windows-argv-parser": "file:../vendor/windows-argv-parser",
-    "winston": "^3.6.0"
+    "winston": "^3.6.0",
+    "yaml": "2.9.1"
   },
   "devDependencies": {
     "@testing-library/dom": "8.20.1",

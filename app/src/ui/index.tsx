@@ -4,6 +4,8 @@ import * as React from 'react'
 import * as ReactDOM from 'react-dom'
 import * as Path from 'path'
 import { setCommitIdentityProvider } from '../lib/managed-commit-identity'
+import { TabActionsContext } from './repository-tabs/tab-actions'
+import { applyTabSettings, loadTabSettings } from './repository-tabs/settings'
 import { App } from './app'
 import { API } from '../lib/api'
 import { installAuthenticatedImageTokenHandler } from '../lib/authenticated-image-token-handler'
@@ -421,16 +423,20 @@ ipcRenderer.on('cli-action', (_, action) =>
   })
 })(Grid.defaultProps, Grid.propTypes)
 
+applyTabSettings(loadTabSettings())
+
 ReactDOM.render(
-  <App
-    dispatcher={dispatcher}
-    appStore={appStore}
-    repositoryStateManager={repositoryStateManager}
-    issuesStore={issuesStore}
-    gitHubUserStore={gitHubUserStore}
-    aheadBehindStore={aheadBehindStore}
-    notificationsDebugStore={notificationsDebugStore}
-    startTime={startTime}
-  />,
+  <TabActionsContext.Provider value={dispatcher}>
+    <App
+      dispatcher={dispatcher}
+      appStore={appStore}
+      repositoryStateManager={repositoryStateManager}
+      issuesStore={issuesStore}
+      gitHubUserStore={gitHubUserStore}
+      aheadBehindStore={aheadBehindStore}
+      notificationsDebugStore={notificationsDebugStore}
+      startTime={startTime}
+    />
+  </TabActionsContext.Provider>,
   document.getElementById('desktop-app-container')!
 )
