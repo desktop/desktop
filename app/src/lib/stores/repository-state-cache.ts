@@ -455,6 +455,7 @@ function getInitialRepositoryState(commitMode: CommitMode): IRepositoryState {
       openPullRequests: new Array<PullRequest>(),
       currentPullRequest: null,
       isLoadingPullRequests: false,
+      pullRequestLoadFailed: false,
       forcePushBranches: new Map<string, string>(),
     },
     worktrees: [],

@@ -1207,12 +1207,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
       this.onPullRequestChanged(repo, pullRequests)
     )
     this.pullRequestCoordinator.onIsLoadingPullRequests(
-      (repository, isLoadingPullRequests) => {
+      (repository, isLoadingPullRequests, pullRequestLoadFailed) => {
         if (!this.isCurrentAssociation(repository)) {
           return
         }
         this.repositoryStateCache.updateBranchesState(repository, () => {
-          return { isLoadingPullRequests }
+          return { isLoadingPullRequests, pullRequestLoadFailed }
         })
         this.emitUpdate()
       }
@@ -5763,6 +5763,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         openPullRequests: [],
         currentPullRequest: null,
         isLoadingPullRequests: false,
+        pullRequestLoadFailed: false,
       }))
       this.clearBranchProtectionState(repository)
     }

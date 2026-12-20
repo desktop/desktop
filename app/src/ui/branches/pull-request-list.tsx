@@ -57,6 +57,7 @@ interface IPullRequestListProps {
 
   /** Are we currently loading pull requests? */
   readonly isLoadingPullRequests: boolean
+  readonly pullRequestLoadFailed: boolean
 
   /** When mouse enters a PR */
   readonly onMouseEnterPullRequest: (
@@ -132,10 +133,12 @@ export class PullRequestList extends React.Component<
       !this.props.isLoadingPullRequests && nextProps.isLoadingPullRequests
     const loadingComplete =
       this.props.isLoadingPullRequests && !nextProps.isLoadingPullRequests
-    const numPullRequests = this.props.pullRequests.length
+    const numPullRequests = nextProps.pullRequests.length
     const plural = numPullRequests === 1 ? '' : 's'
     const screenReaderStateMessage = loadingStarted
       ? 'Hang Tight. Loading pull requests as fast as I can!'
+      : loadingComplete && nextProps.pullRequestLoadFailed
+      ? 'Unable to load pull requests'
       : loadingComplete
       ? `${numPullRequests} pull request${plural} found`
       : null
@@ -180,7 +183,9 @@ export class PullRequestList extends React.Component<
     return (
       <NoPullRequests
         isSearch={this.state.filterText.length > 0}
+        onRetry={this.onRefreshPullRequests}
         isLoadingPullRequests={this.props.isLoadingPullRequests}
+        pullRequestLoadFailed={this.props.pullRequestLoadFailed}
         repositoryName={this.getRepositoryName()}
         isOnDefaultBranch={this.props.isOnDefaultBranch}
         onCreateBranch={this.props.onCreateBranch}

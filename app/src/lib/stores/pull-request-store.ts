@@ -19,7 +19,10 @@ import { APIError } from '../http'
 /** The store for GitHub Pull Requests. */
 export class PullRequestStore {
   protected readonly emitter = new Emitter()
-  private readonly currentRefreshOperations = new Map<number, Promise<void>>()
+  private readonly currentRefreshOperations = new Map<
+    number,
+    Promise<boolean>
+  >()
   private readonly lastRefreshForRepository = new Map<number, number>()
 
   public constructor(
@@ -47,7 +50,7 @@ export class PullRequestStore {
     })
   }
 
-  /** Loads all pull requests against the given repository. */
+  /** Returns true when the pull request refresh succeeds. */
   public refreshPullRequests(repo: GitHubRepository, account: Account) {
     const currentOp = this.currentRefreshOperations.get(repo.dbID)
 
@@ -58,10 +61,12 @@ export class PullRequestStore {
     this.lastRefreshForRepository.set(repo.dbID, Date.now())
 
     const promise = this.fetchAndStorePullRequests(repo, account)
+      .then(() => true)
       .catch(err => {
         log.error(`Error refreshing pull requests for '${repo.fullName}'`, err)
+        return false
       })
-      .then(() => {
+      .finally(() => {
         this.currentRefreshOperations.delete(repo.dbID)
       })
 

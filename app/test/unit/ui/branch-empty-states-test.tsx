@@ -74,6 +74,8 @@ describe('branch empty states', () => {
         isOnDefaultBranch={true}
         isSearch={true}
         isLoadingPullRequests={false}
+        pullRequestLoadFailed={false}
+        onRetry={() => {}}
         onCreateBranch={() => {}}
         onCreatePullRequest={() => {}}
       />
@@ -87,6 +89,8 @@ describe('branch empty states', () => {
         isOnDefaultBranch={true}
         isSearch={false}
         isLoadingPullRequests={true}
+        pullRequestLoadFailed={false}
+        onRetry={() => {}}
         onCreateBranch={() => {}}
         onCreatePullRequest={() => {}}
       />
@@ -94,6 +98,27 @@ describe('branch empty states', () => {
 
     assert.ok(screen.getByText('Hang tight'))
     assert.ok(screen.getByText('Loading pull requests as fast as I can!'))
+  })
+
+  it('offers retry instead of reporting an empty repository after a failure', () => {
+    let retries = 0
+    render(
+      <NoPullRequests
+        repositoryName="desktop"
+        isOnDefaultBranch={true}
+        isSearch={false}
+        isLoadingPullRequests={false}
+        pullRequestLoadFailed={true}
+        onRetry={() => retries++}
+        onCreateBranch={() => {}}
+        onCreatePullRequest={() => {}}
+      />
+    )
+
+    assert.ok(screen.getByText('Unable to load pull requests'))
+    assert.equal(screen.queryByText(/No open pull requests/), null)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    assert.equal(retries, 1)
   })
 
   it('renders default-branch and feature-branch calls to action and invokes their callbacks', () => {
@@ -114,6 +139,8 @@ describe('branch empty states', () => {
         isOnDefaultBranch={true}
         isSearch={false}
         isLoadingPullRequests={false}
+        pullRequestLoadFailed={false}
+        onRetry={() => {}}
         onCreateBranch={onCreateBranch}
         onCreatePullRequest={onCreatePullRequest}
       />
@@ -141,6 +168,8 @@ describe('branch empty states', () => {
         isOnDefaultBranch={false}
         isSearch={false}
         isLoadingPullRequests={false}
+        pullRequestLoadFailed={false}
+        onRetry={() => {}}
         onCreateBranch={onCreateBranch}
         onCreatePullRequest={onCreatePullRequest}
       />

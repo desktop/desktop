@@ -37,6 +37,7 @@ function createMinimalRepositoryState(
       openPullRequests: [],
       currentPullRequest: null,
       isLoadingPullRequests: false,
+      pullRequestLoadFailed: false,
       rebasedBranches: new Map(),
     },
     changesState: {
@@ -154,6 +155,7 @@ describe('ToolbarDropdown focus trap', () => {
         pullRequests={[]}
         currentPullRequest={null}
         isLoadingPullRequests={false}
+        pullRequestLoadFailed={false}
         shouldNudge={false}
         showCIStatusPopover={false}
         emoji={new Map()}

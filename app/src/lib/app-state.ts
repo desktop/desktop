@@ -728,6 +728,7 @@ export interface IBranchesState {
 
   /** Are we currently loading pull requests? */
   readonly isLoadingPullRequests: boolean
+  readonly pullRequestLoadFailed: boolean
 
   /** The pull request associated with the current branch. */
   readonly currentPullRequest: PullRequest | null

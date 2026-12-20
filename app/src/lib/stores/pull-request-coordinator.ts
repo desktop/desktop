@@ -122,12 +122,13 @@ export class PullRequestCoordinator {
   public onIsLoadingPullRequests(
     fn: (
       repository: RepositoryWithGitHubRepository,
-      isLoadingPullRequests: boolean
+      isLoadingPullRequests: boolean,
+      pullRequestLoadFailed: boolean
     ) => void
   ): Disposable {
     return this.emitter.on('onIsLoadingPullRequest', value => {
-      const { repository, isLoadingPullRequests } = value
-      fn(repository, isLoadingPullRequests)
+      const { repository, isLoadingPullRequests, pullRequestLoadFailed } = value
+      fn(repository, isLoadingPullRequests, pullRequestLoadFailed)
     })
   }
 
@@ -158,11 +159,14 @@ export class PullRequestCoordinator {
       this.emitIsLoadingPullRequests(match, true)
     }
 
-    await this.pullRequestStore.refreshPullRequests(gitHubRepository, account)
+    const succeeded = await this.pullRequestStore.refreshPullRequests(
+      gitHubRepository,
+      account
+    )
 
     // mark all matching repos as done loading
     for (const match of matches) {
-      this.emitIsLoadingPullRequests(match, false)
+      this.emitIsLoadingPullRequests(match, false, !succeeded)
     }
   }
 
@@ -222,11 +226,13 @@ export class PullRequestCoordinator {
   /** Emits a "pull requests are loading" event */
   private emitIsLoadingPullRequests(
     repository: RepositoryWithGitHubRepository,
-    isLoadingPullRequests: boolean
+    isLoadingPullRequests: boolean,
+    pullRequestLoadFailed = false
   ) {
     this.emitter.emit('onIsLoadingPullRequest', {
       repository,
       isLoadingPullRequests,
+      pullRequestLoadFailed,
     })
   }
 

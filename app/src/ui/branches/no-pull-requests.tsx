@@ -26,11 +26,24 @@ interface INoPullRequestsProps {
 
   /** Are we currently loading pull requests? */
   readonly isLoadingPullRequests: boolean
+  readonly pullRequestLoadFailed: boolean
+  readonly onRetry: () => void
 }
 
 /** The placeholder for when there are no open pull requests. */
 export class NoPullRequests extends React.Component<INoPullRequestsProps, {}> {
   public render() {
+    if (this.props.pullRequestLoadFailed) {
+      return (
+        <div className="no-pull-requests">
+          <div className="title">Unable to load pull requests</div>
+          <div className="call-to-action">
+            <LinkButton onClick={this.props.onRetry}>Retry</LinkButton>
+          </div>
+        </div>
+      )
+    }
+
     return (
       <div className="no-pull-requests">
         <img src={BlankSlateImage} className="blankslate-image" alt="" />
