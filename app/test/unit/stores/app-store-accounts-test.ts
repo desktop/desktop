@@ -388,6 +388,39 @@ describe('AppStore repository accounts', () => {
       assert.equal(state().pullRequestLoadFailed, true)
       assert.equal((await stores.pullRequestStore.getAll(gh)).length, 1)
 
+      const db = stores.pullRequestStore['db']
+      const lastUpdated = await db.getLastUpdated(gh)
+      const putPullRequests = db.putPullRequests.bind(db)
+      const put = t.mock.method(
+        db,
+        'putPullRequests',
+        async (records: Parameters<typeof putPullRequests>[0]) => {
+          await putPullRequests(records)
+          throw new Error('Failed to store replacement pull requests')
+        }
+      )
+      const replacement = { ...pr, number: 43, title: 'Replacement' }
+      request.mock.mockImplementation(async (input: RequestInfo | URL) =>
+        String(input).includes('state=open')
+          ? Response.json([replacement])
+          : unavailable()
+      )
+      await appStore._refreshPullRequests(repository)
+      assert.equal(state().pullRequestLoadFailed, true)
+      assert.deepEqual(
+        (await db.getAllPullRequestsInRepository(gh)).map(pr => pr.number),
+        [42]
+      )
+      assert.deepEqual(await db.getLastUpdated(gh), lastUpdated)
+      put.mock.restore()
+
+      await appStore._refreshPullRequests(repository)
+      assert.equal(state().pullRequestLoadFailed, false)
+      assert.deepEqual(
+        state().openPullRequests.map(pr => pr.pullRequestNumber),
+        [43]
+      )
+
       request.mock.mockImplementation(async (input: RequestInfo | URL) =>
         String(input).includes('state=open') ? Response.json([]) : unavailable()
       )

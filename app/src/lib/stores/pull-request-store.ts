@@ -136,14 +136,10 @@ export class PullRequestStore {
       return await this.storePullRequestsAndEmitUpdate(updated, repository)
     }
 
-    // Keep the cache until the full list has loaded.
     const open = await api.fetchAllOpenPullRequests(owner, name)
-    await this.db.deleteAllPullRequestsInRepository(repository)
-    if (open.length === 0) {
-      this.emitPullRequestsChanged(repository, [])
-      return
+    if (await this.storePullRequests(open, repository, 'replace')) {
+      this.emitPullRequestsChanged(repository, await this.getAll(repository))
     }
-    await this.storePullRequestsAndEmitUpdate(open, repository)
   }
 
   public getLastRefreshed(repository: GitHubRepository) {
@@ -228,13 +224,14 @@ export class PullRequestStore {
    */
   private async storePullRequests(
     pullRequestsFromAPI: ReadonlyArray<IAPIPullRequest>,
-    repository: GitHubRepository
+    repository: GitHubRepository,
+    mode: 'update' | 'replace' = 'update'
   ) {
-    if (pullRequestsFromAPI.length === 0) {
+    if (mode === 'update' && pullRequestsFromAPI.length === 0) {
       return false
     }
 
-    let mostRecentlyUpdated = pullRequestsFromAPI[0].updated_at
+    let mostRecentlyUpdated = pullRequestsFromAPI[0]?.updated_at
 
     const prsToDelete = new Array<PullRequestKey>()
     const prsToUpsert = new Array<IPullRequest>()
@@ -265,7 +262,10 @@ export class PullRequestStore {
     for (const pr of pullRequestsFromAPI) {
       // We can do this string comparison here rather than convert to date
       // because ISO8601 is lexicographically sortable
-      if (pr.updated_at > mostRecentlyUpdated) {
+      if (
+        mostRecentlyUpdated === undefined ||
+        pr.updated_at > mostRecentlyUpdated
+      ) {
         mostRecentlyUpdated = pr.updated_at
       }
 
@@ -326,7 +326,11 @@ export class PullRequestStore {
     // check detect this particular condition and lets us avoid expensive
     // branch pruning and updates for a single PR that hasn't actually
     // been updated.
-    if (prsToDelete.length === 0 && prsToUpsert.length === 1) {
+    if (
+      mode === 'update' &&
+      prsToDelete.length === 0 &&
+      prsToUpsert.length === 1
+    ) {
       const cur = prsToUpsert[0]
       const prev = await this.db.getPullRequest(repository, cur.number)
 
@@ -340,9 +344,18 @@ export class PullRequestStore {
       this.db.pullRequests,
       this.db.pullRequestsLastUpdated,
       async () => {
-        await this.db.deletePullRequests(prsToDelete)
+        if (mode === 'replace') {
+          await this.db.deleteAllPullRequestsInRepository(repository)
+        } else {
+          await this.db.deletePullRequests(prsToDelete)
+        }
         await this.db.putPullRequests(prsToUpsert)
-        await this.db.setLastUpdated(repository, new Date(mostRecentlyUpdated))
+        if (mostRecentlyUpdated !== undefined) {
+          await this.db.setLastUpdated(
+            repository,
+            new Date(mostRecentlyUpdated)
+          )
+        }
       }
     )
 
