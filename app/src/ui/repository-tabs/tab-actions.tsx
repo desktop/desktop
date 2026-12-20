@@ -7,7 +7,8 @@ import {
   ToolbarDropdownStyle,
   DropdownState,
 } from '../toolbar/dropdown'
-import { sync } from '../octicons/octicons.generated'
+import { Octicon } from '../octicons'
+import { download, sync } from '../octicons/octicons.generated'
 import { TabDispatcher, SyncAction, syncTabs } from './tab-sync'
 
 export const TabActionsContext = React.createContext<TabDispatcher | null>(null)
@@ -78,7 +79,8 @@ export function TabActions({ repositories, switching }: IProps) {
           onClick={fetchAll}
           disabled={disabled}
         >
-          Fetch all open tabs
+          <Octicon symbol={sync} />
+          <span>Fetch all open tabs</span>
         </button>
         <button
           type="button"
@@ -86,11 +88,14 @@ export function TabActions({ repositories, switching }: IProps) {
           onClick={pullAll}
           disabled={disabled}
         >
-          Pull all open tabs
-          <small>
-            Skips local changes, diverged branches and branches without an
-            upstream.
-          </small>
+          <Octicon symbol={download} />
+          <span>
+            Pull all open tabs
+            <small>
+              Skips local changes, diverged branches and branches without an
+              upstream.
+            </small>
+          </span>
         </button>
         {results.length > 0 && (
           <div className="repository-tabs__results">

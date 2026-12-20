@@ -238,3 +238,36 @@ body[data-repo-indicator='Top'] .repository-tabs__tab.active {
 body[data-repo-indicator='Outline'] .repository-tabs__tab.active {
   box-shadow: inset 0 0 0 2px var(--repo-accent, var(--tab-bar-active-color));
 }
+
+.repository-tabs__actions .repository-tabs__menu-item:has(> .octicon) {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--spacing);
+
+  > .octicon {
+    flex: none;
+    margin-top: 1px;
+  }
+
+  > span {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.repository-tabs__select {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+
+  .octicon {
+    flex: none;
+  }
+
+  span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

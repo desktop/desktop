@@ -4,6 +4,11 @@ import {
   getThemeName,
   getCurrentlyAppliedTheme,
 } from './lib/application-theme'
+import {
+  themeManager,
+  applyImportedColors,
+  clearImportedColors,
+} from './custom/themes'
 import * as ipcRenderer from '../lib/ipc-renderer'
 
 interface IAppThemeProps {
@@ -23,7 +28,10 @@ interface IAppThemeProps {
  * body class list.
  */
 export class AppTheme extends React.PureComponent<IAppThemeProps> {
+  private unsubscribe?: () => void
+
   public componentDidMount() {
+    this.unsubscribe = themeManager.subscribe(() => this.ensureTheme())
     this.ensureTheme()
   }
 
@@ -32,6 +40,8 @@ export class AppTheme extends React.PureComponent<IAppThemeProps> {
   }
 
   public componentWillUnmount() {
+    this.unsubscribe?.()
+    clearImportedColors(document.body)
     this.clearThemes()
   }
 
@@ -42,13 +52,15 @@ export class AppTheme extends React.PureComponent<IAppThemeProps> {
       themeToDisplay = await getCurrentlyAppliedTheme()
     }
 
-    const newThemeClassName = `theme-${getThemeName(themeToDisplay)}`
+    const base = themeManager.current?.base ?? getThemeName(themeToDisplay)
+    const newThemeClassName = `theme-${base}`
 
     if (!document.body.classList.contains(newThemeClassName)) {
       this.clearThemes()
       document.body.classList.add(newThemeClassName)
-      this.updateColorScheme()
     }
+    applyImportedColors(document.body)
+    this.updateColorScheme()
   }
 
   private updateColorScheme = () => {

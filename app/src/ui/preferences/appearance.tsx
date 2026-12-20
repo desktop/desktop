@@ -4,6 +4,7 @@ import {
   supportsSystemThemeChanges,
   getCurrentlyAppliedTheme,
 } from '../lib/application-theme'
+import { ThemePicker } from '../custom/themes/components/theme-picker'
 import { Row } from '../lib/row'
 import { DialogContent } from '../dialog'
 import { RadioGroup } from '../lib/radio-group'
@@ -192,14 +193,20 @@ export class Appearance extends React.Component<
       <div className="appearance-section">
         <h2 id="theme-heading">Theme</h2>
 
-        <RadioGroup<ApplicationTheme>
-          ariaLabelledBy="theme-heading"
-          className="theme-selector"
-          selectedKey={selectedTheme}
-          radioButtonKeys={themes}
-          onSelectionChanged={this.onSelectedThemeChanged}
-          renderRadioButtonLabelContents={this.renderThemeSwatch}
-        />
+        <ThemePicker
+          nativeTheme={selectedTheme}
+          builtIns={themes}
+          onNativeChange={this.onSelectedThemeChanged}
+        >
+          <RadioGroup<ApplicationTheme>
+            ariaLabelledBy="theme-heading"
+            className="theme-selector"
+            selectedKey={selectedTheme}
+            radioButtonKeys={themes}
+            onSelectionChanged={this.onSelectedThemeChanged}
+            renderRadioButtonLabelContents={this.renderThemeSwatch}
+          />
+        </ThemePicker>
       </div>
     )
   }
@@ -299,7 +306,7 @@ export class Appearance extends React.Component<
 
   public render() {
     return (
-      <DialogContent>
+      <DialogContent className="theme-appearance">
         {this.renderSelectedTheme()}
         {this.renderFormatting()}
         {this.renderMiscellaneous()}

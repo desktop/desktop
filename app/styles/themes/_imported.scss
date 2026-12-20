@@ -1,0 +1,113 @@
+// Only scoped aliases that Desktop does not already provide belong here.
+body.has-imported-theme {
+  --base-border: 1px solid var(--box-border-color);
+  --contrast-border: 1px solid var(--box-border-contrast-color);
+
+  --custom-base-bg: var(--background-color);
+  --custom-base-box: var(--box-background-color);
+
+  #repository-sidebar {
+    --background-color: var(--custom-sidebar-bg, var(--custom-base-bg));
+    --box-background-color: var(--custom-sidebar-bg, var(--custom-base-box));
+    background-color: var(--custom-sidebar-bg, var(--background-color));
+    color: var(--custom-sidebar-fg, var(--text-color));
+  }
+
+  .repository-tabs__tab {
+    border-right-color: var(--custom-tab-border, var(--toolbar-button-border-color));
+
+    &:not(.active):not(:hover) {
+      background-color: var(--custom-tab-inactive-bg, transparent);
+      color: var(--custom-tab-inactive-fg, var(--toolbar-text-color));
+    }
+
+    &.active {
+      background-color: var(--custom-tab-bg, var(--toolbar-button-hover-background-color));
+      color: var(--custom-tab-fg, var(--toolbar-text-color));
+    }
+  }
+
+  .text-box-component input:enabled,
+  textarea:enabled {
+    background-color: var(--custom-input-bg, var(--box-background-color));
+    color: var(--custom-input-fg, var(--text-color));
+
+    &:not(:focus) {
+      border-color: var(--custom-input-border, var(--box-border-contrast-color));
+    }
+  }
+
+  .select-component select,
+  .repository-tabs__menu,
+  .repository-tabs__actions,
+  #foldout-container .foldout {
+    background-color: var(--custom-dropdown-bg, var(--box-background-color));
+    color: var(--custom-dropdown-fg, var(--text-color));
+
+    &:not(:focus) {
+      border-color: var(--custom-dropdown-border, var(--box-border-color));
+    }
+  }
+}
+
+#preferences .theme-appearance {
+  max-height: min(65vh, 620px);
+  overflow-y: auto;
+}
+
+.imported-theme-picker {
+  .theme-fields,
+  .theme-actions,
+  .theme-preview {
+    display: flex;
+    gap: var(--spacing);
+    align-items: center;
+    flex-wrap: wrap;
+    margin-top: var(--spacing);
+    overflow-wrap: anywhere;
+  }
+
+  .theme-fields > div {
+    flex: 1 1 130px;
+    min-width: 0;
+  }
+
+  .theme-preview {
+    border: var(--base-border);
+    padding: var(--spacing);
+    border-radius: var(--border-radius);
+    background-color: var(--box-alt-background-color);
+  }
+
+  .theme-swatches {
+    display: flex;
+    border-radius: var(--border-radius);
+    border: var(--base-border);
+    overflow: hidden;
+
+    span {
+      width: 22px;
+      height: 22px;
+    }
+  }
+
+  .theme-actions {
+    align-items: flex-end;
+
+    .button-component {
+      min-width: 0;
+    }
+  }
+
+  // Keep recovery available even if a file uses identical text and surface colors.
+  .button-component.restore-theme {
+    background: ButtonFace;
+    color: ButtonText;
+    border-color: ButtonText;
+  }
+
+  [role='alert'] {
+    overflow-wrap: anywhere;
+    color: var(--input-error-text-color);
+  }
+}

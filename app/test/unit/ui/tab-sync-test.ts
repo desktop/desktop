@@ -1,8 +1,12 @@
+import { repositoryIcon } from '../../../src/ui/repository-tabs/tab-icons'
 import assert from 'node:assert'
 import { describe, it } from 'node:test'
 import type { Repository } from '../../../src/models/repository'
 import type { IStatusResult } from '../../../src/lib/git/status'
-import { syncTabs, TabDispatcher } from '../../../src/ui/repository-tabs/tab-sync'
+import {
+  syncTabs,
+  TabDispatcher,
+} from '../../../src/ui/repository-tabs/tab-sync'
 
 const repositories = ['one', 'two', 'three'].map(
   path => ({ path } as Repository)
@@ -29,6 +33,12 @@ function mockDispatcher(calls: string[]): TabDispatcher {
 }
 
 describe('Open tab actions', () => {
+  it('keeps repository icons stable and distinct across the first few tabs', () => {
+    const icon = repositoryIcon(1)
+    assert.equal(icon, repositoryIcon(1))
+    assert.notEqual(icon, repositoryIcon(2))
+  })
+
   it('fetches open repositories in order and continues after a failure', async () => {
     const calls: string[] = []
     const dispatcher = mockDispatcher(calls)

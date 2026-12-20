@@ -19,6 +19,7 @@ import {
   gitAuthorNameIsValid,
   InvalidGitAuthorNameMessage,
 } from '../lib/identifier-rules'
+import { themeManager } from '../custom/themes/theme-manager'
 import { Appearance } from './appearance'
 import { ApplicationTheme } from '../lib/application-theme'
 import { OkCancelButtonGroup } from '../dialog/ok-cancel-button-group'
@@ -376,6 +377,10 @@ export class Preferences extends React.Component<
           this.props.alwaysUseCopilotForConflictResolution,
       })
     }
+  }
+
+  public componentWillUnmount() {
+    themeManager.cancel()
   }
 
   private onCancel = () => {
@@ -1283,6 +1288,12 @@ export class Preferences extends React.Component<
       dispatcher.setPreferAbsoluteDates(this.state.preferAbsoluteDates)
     }
 
+    try {
+      themeManager.commit()
+    } catch (error) {
+      dispatcher.postError(error)
+      return
+    }
     this.props.onDismissed()
   }
 

@@ -1,4 +1,6 @@
 import * as React from 'react'
+import { Octicon } from './octicons'
+import { repositoryIcon } from './repository-tabs/tab-icons'
 import { plus } from './octicons/octicons.generated'
 import { TabActions } from './repository-tabs/tab-actions'
 import { Repository } from '../models/repository'
@@ -81,7 +83,8 @@ function RepositoryTab({
         disabled={disabled}
         onClick={handleSelect}
       >
-        {repository.name}
+        <Octicon symbol={repositoryIcon(repository.id)} />
+        <span>{repository.name}</span>
       </button>
 
       <button
