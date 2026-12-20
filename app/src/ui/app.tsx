@@ -11,6 +11,7 @@ import {
   CommitOptions,
 } from '../lib/app-state'
 import { Dispatcher } from './dispatcher'
+import { RepositoryTabs } from './repository-tabs'
 import { AppStore, GitHubUserStore, IssuesStore } from '../lib/stores'
 import { assertNever } from '../lib/fatal-error'
 import { shell } from '../lib/app-shell'
@@ -387,6 +388,10 @@ export class App extends React.Component<IAppProps, IAppState> {
     if (__DARWIN__) {
       window.removeEventListener('keydown', this.onMacOSWindowKeyDown)
     }
+  }
+
+  private onSelectRepositoryTab = (repository: Repository) => {
+    return this.props.dispatcher.selectRepository(repository)
   }
 
   private async performDeferredLaunchActions() {
@@ -3414,6 +3419,15 @@ export class App extends React.Component<IAppProps, IAppState> {
         id="desktop-app-contents"
         className={this.getDesktopAppContentsClassNames()}
       >
+        <RepositoryTabs
+          repositories={this.getLocalRepositories(this.state.repositories)}
+          selectedPath={
+            this.state.selectedState?.type === SelectionType.Repository
+              ? this.state.selectedState.repository.path
+              : null
+          }
+          onSelect={this.onSelectRepositoryTab}
+        />
         {this.renderToolbar()}
         {this.renderBanner()}
         {this.renderRepository()}
