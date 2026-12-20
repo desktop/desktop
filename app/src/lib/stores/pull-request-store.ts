@@ -134,25 +134,16 @@ export class PullRequestStore {
 
     if (updated !== null) {
       return await this.storePullRequestsAndEmitUpdate(updated, repository)
-    } else {
-      // If we fail to load updated pull requests either because
-      // there's too many updated PRs since the last time we
-      // fetched (and it's likely that it'll be much more
-      // efficient to just load the open PRs) or it's because the
-      // API told us we couldn't load PRs (rate limit or permissions
-      // problems). In either case we delete the PRs we've got
-      // for this repo and attempt to load just the open ones.
-      //
-      // This scenario can happen for repositories that are
-      // very active while simultaneously infrequently used
-      // by the user. Think of a very active open source repository
-      // where the user only visits once a year to make a contribution.
-      // It's likely that there's at most a few hundred PRs open but
-      // the number of merged PRs since the last time we fetched could
-      // number in the thousands.
-      await this.db.deleteAllPullRequestsInRepository(repository)
-      await this.fetchAndStoreOpenPullRequests(api, repository)
     }
+
+    // Keep the cache until the full list has loaded.
+    const open = await api.fetchAllOpenPullRequests(owner, name)
+    await this.db.deleteAllPullRequestsInRepository(repository)
+    if (open.length === 0) {
+      this.emitPullRequestsChanged(repository, [])
+      return
+    }
+    await this.storePullRequestsAndEmitUpdate(open, repository)
   }
 
   public getLastRefreshed(repository: GitHubRepository) {

@@ -1228,7 +1228,9 @@ export class API {
       state: 'open',
     })
     try {
-      return await this.fetchAll<IAPIPullRequest>(url)
+      return await this.fetchAll<IAPIPullRequest>(url, {
+        suppressErrors: false,
+      })
     } catch (e) {
       log.warn(`failed fetching open PRs for repository ${owner}/${name}`, e)
       throw e

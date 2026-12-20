@@ -324,6 +324,79 @@ describe('AppStore repository accounts', () => {
       )
     }
 
+    for (const failure of ['HTTP 503', 'network error']) {
+      it(`clears the pull request error on retry after ${failure}`, async t => {
+        const repository = await addRepository('/refresh-' + failure, 'bob')
+        await waitForRepositorySnapshot(repository)
+        const state = () =>
+          stores.repositoryStateCache.get(repository).branchesState
+        const loading: boolean[] = []
+        t.mock.method(globalThis, 'fetch', async () => {
+          loading.push(state().isLoadingPullRequests)
+          if (loading.length === 1) {
+            if (failure === 'network error') {
+              throw new TypeError('Failed to fetch')
+            }
+            return Response.json({ message: 'Unavailable' }, { status: 503 })
+          }
+          return Response.json([])
+        })
+
+        await appStore._refreshPullRequests(repository)
+        assert.equal(state().isLoadingPullRequests, false)
+        assert.equal(state().pullRequestLoadFailed, true)
+
+        await appStore._refreshPullRequests(repository)
+        assert.deepEqual(loading, [true, true])
+        assert.equal(state().isLoadingPullRequests, false)
+        assert.equal(state().pullRequestLoadFailed, false)
+      })
+    }
+
+    it('replaces cached pull requests only after a successful fallback', async t => {
+      const { GitStore } = await import('../../../src/lib/stores/git-store')
+      t.mock.method(GitStore.prototype, 'pruneForkedRemotes', async () => {})
+      const repository = await addRepository('/refresh-fallback', 'bob')
+      await waitForRepositorySnapshot(repository)
+      assert.ok(isRepositoryWithGitHubRepository(repository))
+      const gh = repository.gitHubRepository
+      const repo = createMockAPIRepository()
+      const pr = {
+        number: 42,
+        title: 'Cached',
+        state: 'open',
+        user: repo.owner,
+        created_at: '2025-01-01T00:00:00Z',
+        updated_at: '2025-01-02T00:00:00Z',
+        base: { repo, ref: 'main', sha: 'abc' },
+        head: { repo, ref: 'topic', sha: 'def' },
+      }
+      const unavailable = () =>
+        Response.json({ message: 'Unavailable' }, { status: 503 })
+      const request = t.mock.method(
+        globalThis,
+        'fetch',
+        async (_input: RequestInfo | URL) => Response.json([pr])
+      )
+      const state = () =>
+        stores.repositoryStateCache.get(repository).branchesState
+      await appStore._refreshPullRequests(repository)
+      assert.equal(state().openPullRequests.length, 1)
+
+      request.mock.mockImplementation(async () => unavailable())
+      await appStore._refreshPullRequests(repository)
+      assert.equal(state().pullRequestLoadFailed, true)
+      assert.equal((await stores.pullRequestStore.getAll(gh)).length, 1)
+
+      request.mock.mockImplementation(async (input: RequestInfo | URL) =>
+        String(input).includes('state=open') ? Response.json([]) : unavailable()
+      )
+      await appStore._refreshPullRequests(repository)
+      assert.equal(state().pullRequestLoadFailed, false)
+      assert.deepEqual(await stores.pullRequestStore.getAll(gh), [])
+      assert.deepEqual(state().openPullRequests, [])
+    })
+
     it('refreshes with the account the repository is assigned to', async t => {
       const repository = await addRepository('/refresh-assigned', 'bob')
       const refresh = mockRefresh(t)
