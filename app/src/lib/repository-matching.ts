@@ -3,7 +3,13 @@ import * as Path from 'path'
 
 import { Account, isSameAccount } from '../models/account'
 import { IRemote } from '../models/remote'
-import { API, getAPIEndpoint, getHTMLURL, IAPIFullRepository } from './api'
+import {
+  API,
+  getAPIEndpoint,
+  getDotComAPIEndpoint,
+  getHTMLURL,
+  IAPIFullRepository,
+} from './api'
 import {
   IGitRemoteURL,
   parseRemote,
@@ -187,6 +193,15 @@ export function remoteMatchesEndpoint(
   const remoteHost = getRemoteWebHost(remote)
   if (remoteHost === null) {
     return false
+  }
+
+  if (
+    __E2E__ &&
+    process.env.DESKTOP_E2E === '1' &&
+    endpoint === getDotComAPIEndpoint() &&
+    remoteHost === 'github.com'
+  ) {
+    return true
   }
 
   const html = new URL.URL(getHTMLURL(endpoint))
