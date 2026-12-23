@@ -17,6 +17,7 @@ import {
 } from '../../helpers/mock-api'
 import { createTempDirectory } from '../../helpers/temp'
 import { fireEvent, render, screen, waitFor } from '../../helpers/ui/render'
+import { TopMostDialog } from '../../helpers/ui/top-most-dialog'
 import { protectAssistedCommitResources } from '../../../src/lib/git/repository-operation'
 
 const applicationPathError =
@@ -64,7 +65,7 @@ async function renderCloneDialog(
       isTopMost={true}
     />
   )
-  const view = render(element)
+  const view = render(element, { wrapper: TopMostDialog })
 
   const pathInput = screen.getByRole('textbox', {
     name: /Local path/i,
@@ -424,7 +425,7 @@ describe('CloneRepository GitHub tab account changes', () => {
         isTopMost={true}
       />
     )
-    const view = render(element(accounts, null))
+    const view = render(element(accounts, null), { wrapper: TopMostDialog })
     const cloneButton = screen.getByRole('button', {
       name: 'Clone',
       hidden: true,

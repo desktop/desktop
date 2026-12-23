@@ -4,7 +4,13 @@ import { mock } from 'node:test'
 
 // These constants are defined by Webpack at build time, but since tests aren't
 // built with Webpack we need to make sure these exist at runtime.
-const packageInfo = await import('../package.json')
+//
+// The import attribute is required: jsdom runs synchronous XMLHttpRequests in
+// a worker thread that inherits our `--import`s and rejects the import without
+// it, leaving the request to hang until jsdom's sync XHR timeout.
+const { default: packageInfo } = await import('../package.json', {
+  with: { type: 'json' },
+})
 
 Object.assign(globalThis, {
   __DEV__: false,
