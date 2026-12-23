@@ -19,6 +19,7 @@ import {
 import { gitHubRepoFixture } from '../../helpers/github-repo-builder'
 import { createTempDirectory } from '../../helpers/temp'
 import { fireEvent, render, screen, waitFor } from '../../helpers/ui/render'
+import { TopMostDialog } from '../../helpers/ui/top-most-dialog'
 
 const endpoint = 'https://api.github.com'
 const alice = new Account('alice', endpoint, 'alice-token', [], '', 1, '')
@@ -103,7 +104,8 @@ describe('account pickers with multiple accounts on one endpoint', () => {
         repository={new Repository('/does-not-exist', 1, null, false)}
         accounts={[alice, bob]}
         onDismissed={t.mock.fn()}
-      />
+      />,
+      { wrapper: TopMostDialog }
     )
 
     await selectAccount(view.container, bob)
@@ -162,7 +164,8 @@ describe('account pickers with multiple accounts on one endpoint', () => {
         }
         accounts={[alice, bob, enterpriseAlice, enterpriseBob]}
         onDismissed={t.mock.fn()}
-      />
+      />,
+      { wrapper: TopMostDialog }
     )
 
     assert.strictEqual(view.container.querySelector('.tab-bar'), null)
@@ -253,7 +256,8 @@ async function renderClone(
     changeCloneRepositoriesAccount,
   }
   const view = render(
-    <CloneHarness {...props} dispatcher={dispatcher as Dispatcher} />
+    <CloneHarness {...props} dispatcher={dispatcher as Dispatcher} />,
+    { wrapper: TopMostDialog }
   )
   return { view, clone, changeCloneRepositoriesAccount }
 }

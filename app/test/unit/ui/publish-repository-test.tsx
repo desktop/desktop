@@ -10,6 +10,7 @@ import type { Dispatcher } from '../../../src/ui/dispatcher'
 import { Publish } from '../../../src/ui/publish-repository/publish'
 import { createMockAPI } from '../../helpers/mock-api'
 import { fireEvent, render, screen, waitFor } from '../../helpers/ui/render'
+import { TopMostDialog } from '../../helpers/ui/top-most-dialog'
 
 const endpoint = 'https://api.github.com'
 const zebraEndpoint = 'https://zebra.example.com/api/v3'
@@ -131,7 +132,7 @@ function renderPublish(
       onDismissed={t.mock.fn()}
     />
   )
-  const view = render(element(accounts))
+  const view = render(element(accounts), { wrapper: TopMostDialog })
   return {
     ...view,
     setAccounts: (accounts: ReadonlyArray<Account>) =>
