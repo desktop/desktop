@@ -23,6 +23,8 @@ import {
   MultiCommitOperationConflictState,
   IMultiCommitOperationState,
   CommitOptions,
+  ExternalEditorConfiguration,
+  ShellConfiguration,
 } from '../../lib/app-state'
 import { assertNever, fatalError } from '../../lib/fatal-error'
 import {
@@ -49,7 +51,6 @@ import {
   matchExistingRepository,
   urlsMatch,
 } from '../../lib/repository-matching'
-import { Shell } from '../../lib/shells'
 import { ILaunchStats, StatsStore } from '../../lib/stats'
 import { AppStore } from '../../lib/stores/app-store'
 import type {
@@ -2383,15 +2384,17 @@ export class Dispatcher {
   /**
    * Sets the user's preference for an external program to open repositories in.
    */
-  public setExternalEditor(editor: string): Promise<void> {
-    return this.appStore._setExternalEditor(editor)
+  public setExternalEditorConfiguration(
+    externalEditor: ExternalEditorConfiguration
+  ): Promise<void> {
+    return this.appStore._setExternalEditorConfiguration(externalEditor)
   }
 
   /**
-   * Sets the user's preferred shell.
+   * Sets the user's preferred shell configuration.
    */
-  public setShell(shell: Shell): Promise<void> {
-    return this.appStore._setShell(shell)
+  public setShellConfiguration(shell: ShellConfiguration): Promise<void> {
+    return this.appStore._setShellConfiguration(shell)
   }
 
   private async checkoutLocalBranch(repository: Repository, branch: string) {
@@ -3677,26 +3680,6 @@ export class Dispatcher {
   /** Set whether thank you is in order for external contributions */
   public setLastThankYou(lastThankYou: ILastThankYou) {
     this.appStore._setLastThankYou(lastThankYou)
-  }
-
-  /** Set whether or not the user wants to use a custom external editor */
-  public setUseCustomEditor(useCustomEditor: boolean) {
-    this.appStore._setUseCustomEditor(useCustomEditor)
-  }
-
-  /** Set the custom external editor info */
-  public setCustomEditor(customEditor: ICustomIntegration) {
-    this.appStore._setCustomEditor(customEditor)
-  }
-
-  /** Set whether or not the user wants to use a custom shell */
-  public setUseCustomShell(useCustomShell: boolean) {
-    this.appStore._setUseCustomShell(useCustomShell)
-  }
-
-  /** Set the custom shell info */
-  public setCustomShell(customShell: ICustomIntegration) {
-    this.appStore._setCustomShell(customShell)
   }
 
   public async reorderCommits(
