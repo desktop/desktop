@@ -160,6 +160,27 @@ export function renderBanner(
         </SuccessBanner>
       )
     }
+    case BannerType.SuccessfulReword:
+      return (
+        <SuccessBanner
+          key="successful-reword"
+          timeout={15000}
+          onDismissed={onDismissed}
+          onUndo={banner.onUndo}
+        >
+          <span>Successfully edited commit message.</span>
+        </SuccessBanner>
+      )
+    case BannerType.RewordUndone:
+      return (
+        <SuccessBanner
+          key="reword-undone"
+          timeout={5000}
+          onDismissed={onDismissed}
+        >
+          Commit message edit undone.
+        </SuccessBanner>
+      )
     case BannerType.ConflictsFound:
       return (
         <ConflictsFoundBanner
