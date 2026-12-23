@@ -421,7 +421,7 @@ export function parseCopilotConflictResolution(
       if (type === 'pullRequest' && !/^\d{1,9}$/.test(trimmed)) {
         continue
       }
-      if (type === 'commit' && !/^[0-9a-f]{4,40}$/i.test(trimmed)) {
+      if (type === 'commit' && !/^[0-9a-f]{4,64}$/i.test(trimmed)) {
         continue
       }
       references.push({ type, id: trimmed })

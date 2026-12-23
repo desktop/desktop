@@ -337,9 +337,7 @@ export class Dispatcher {
    *
    * @param repository The currently active repository instance
    *
-   * @param sha The object id of one of the commits currently
-   *            the history list, represented as a SHA-1 hash
-   *            digest. This should match exactly that of Commit.Sha
+   * @param shas The object IDs of commits currently in the history list.
    */
   public changeCommitSelection(
     repository: Repository,
