@@ -10,6 +10,7 @@ import {
   runCopilotEvaluation,
 } from '../../src/lib/copilot-evaluation'
 import { CopilotAssistedCommitResponseSchema } from '../../src/lib/copilot-assisted-commit'
+import { CopilotCommitMessageResponseSchema } from '../../src/lib/copilot-commit-message'
 import { isolateGitConfig } from '../helpers/git-config'
 import { createTempDirectory } from '../helpers/temp'
 import { deferred } from '../helpers/copilot-assisted-commit'
@@ -722,5 +723,547 @@ describe('Copilot evaluation adapter', () => {
       assert.strictEqual(result.status, 'error')
       assert.strictEqual(result.error?.code, 'invalid-request')
     }
+  })
+
+  it('runs commit-message evaluation with partial hunks and enforced rules', async () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `line ${i}\n`)
+    const changed = [...lines]
+    changed[1] = 'selected change\n'
+    changed[25] = 'UNSELECTED_HUNK_SENTINEL\n'
+    const result = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'offline-fixture',
+      input: {
+        kind: 'repository',
+        baseFiles: { 'file.txt': lines.join(''), other: 'old\n' },
+        files: {
+          'file.txt': changed.join(''),
+          other: 'UNSELECTED_FILE_SENTINEL\n',
+        },
+        selection: [{ path: 'file.txt', hunks: [0] }],
+      },
+      commitMessageRules: [
+        { enforced: true, humanDescription: 'Start with fix: ' },
+        { enforced: false, humanDescription: 'IGNORED_UNENFORCED_RULE' },
+      ],
+      transport: {
+        kind: 'fixture',
+        responses: [
+          {
+            type: 'commit-message',
+            title: 'fix: update selected hunk',
+            description: '',
+          },
+        ],
+      },
+    })
+    assert.strictEqual(result.status, 'ok', result.error?.message)
+    assert.strictEqual(result.feature, 'commit-message')
+    assert.strictEqual(result.response?.kind, 'commit-message')
+    assert.strictEqual(result.response.title, 'fix: update selected hunk')
+    assert.strictEqual(result.response.description, '')
+    assert.ok(result.diff?.includes('+selected change'))
+    assert.ok(!result.diff?.includes('UNSELECTED_'))
+    assert.strictEqual(result.turns.length, 1)
+    assert.strictEqual(result.turns[0].mode, 'commit-message')
+    assert.deepStrictEqual(
+      result.turns[0].responseSchema,
+      CopilotCommitMessageResponseSchema
+    )
+    assert.ok(result.turns[0].userPrompt.includes('Start with fix:'))
+    assert.ok(!result.turns[0].userPrompt.includes('IGNORED_UNENFORCED_RULE'))
+    assert.deepStrictEqual(result.validation, {
+      kind: 'repository',
+      preservedHead: true,
+      preservedIndex: true,
+      preservedWorktree: true,
+    })
+  })
+
+  it('rejects markdown-wrapped commit-message responses', async () => {
+    const result = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'offline-fixture',
+      input: repository,
+      transport: {
+        kind: 'fixture',
+        responses: [
+          {
+            type: 'raw',
+            content: '```json\n{"title":"Bad","description":""}\n```',
+          },
+        ],
+      },
+    })
+    assert.strictEqual(result.status, 'error')
+    assert.strictEqual(result.feature, 'commit-message')
+    assert.strictEqual(result.turns.length, 1)
+  })
+
+  it('filters dependency lockfiles from commit-message prompt diff when non-lockfile files are selected', async () => {
+    const mixedResult = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'offline-fixture',
+      input: {
+        kind: 'repository',
+        baseFiles: {
+          'src/app.ts': 'export const timeout = 1000\n',
+          'package-lock.json': '{"name":"demo","version":"1.0.0"}\n',
+        },
+        files: {
+          'src/app.ts': 'export const timeout = 5000\n',
+          'package-lock.json': '{"name":"demo","version":"1.0.1"}\n',
+        },
+        selection: [{ path: 'src/app.ts' }, { path: 'package-lock.json' }],
+      },
+      transport: {
+        kind: 'fixture',
+        responses: [
+          {
+            type: 'commit-message',
+            title: 'Increase timeout to 5000ms',
+            description: '',
+          },
+        ],
+      },
+    })
+    assert.strictEqual(mixedResult.status, 'ok', mixedResult.error?.message)
+    assert.ok(mixedResult.turns[0].userPrompt.includes('src/app.ts'))
+    assert.ok(!mixedResult.turns[0].userPrompt.includes('package-lock.json'))
+    assert.ok(mixedResult.diff?.includes('package-lock.json'))
+
+    const lockfileOnlyResult = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'offline-fixture',
+      input: {
+        kind: 'repository',
+        baseFiles: {
+          'package-lock.json': '{"name":"demo","version":"1.0.0"}\n',
+        },
+        files: {
+          'package-lock.json': '{"name":"demo","version":"1.0.1"}\n',
+        },
+        selection: [{ path: 'package-lock.json' }],
+      },
+      transport: {
+        kind: 'fixture',
+        responses: [
+          {
+            type: 'commit-message',
+            title: 'Update package-lock.json',
+            description: '',
+          },
+        ],
+      },
+    })
+    assert.strictEqual(
+      lockfileOnlyResult.status,
+      'ok',
+      lockfileOnlyResult.error?.message
+    )
+    assert.ok(
+      lockfileOnlyResult.turns[0].userPrompt.includes('package-lock.json')
+    )
+  })
+
+  it('rejects invalid timeoutMs and analysis input for commit-message evaluation', async () => {
+    const invalidTimeout = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'offline-fixture',
+      timeoutMs: 0,
+      input: repository,
+      transport: {
+        kind: 'fixture',
+        responses: [
+          {
+            type: 'commit-message',
+            title: 'Unused',
+            description: '',
+          },
+        ],
+      },
+    })
+    assert.strictEqual(invalidTimeout.status, 'error')
+    assert.strictEqual(invalidTimeout.error?.code, 'invalid-request')
+    assert.strictEqual(invalidTimeout.turns.length, 0)
+
+    const unsupportedAnalysis = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'offline-fixture',
+      input: {
+        kind: 'analysis',
+        analysis: {
+          snapshotId: 'snap-1',
+          changes: [],
+        },
+      },
+      transport: {
+        kind: 'fixture',
+        responses: [
+          {
+            type: 'commit-message',
+            title: 'Unused',
+            description: '',
+          },
+        ],
+      },
+    })
+    assert.strictEqual(unsupportedAnalysis.status, 'error')
+    assert.strictEqual(unsupportedAnalysis.error?.code, 'invalid-request')
+    assert.strictEqual(unsupportedAnalysis.turns.length, 0)
+  })
+
+  it('fails commit-message evaluation when disconnect stays pending past force-stop join', async t => {
+    const previous = process.env.COPILOT_GITHUB_TOKEN
+    process.env.COPILOT_GITHUB_TOKEN = 'synthetic-evaluation-token'
+    t.after(() => {
+      if (previous === undefined) {
+        delete process.env.COPILOT_GITHUB_TOKEN
+      } else {
+        process.env.COPILOT_GITHUB_TOKEN = previous
+      }
+    })
+    const disconnectPending = deferred<void>()
+    const handlers = new Set<(event: any) => void>()
+    t.mock.method(CopilotClient.prototype, 'start', async () => {})
+    t.mock.method(CopilotClient.prototype, 'listModels', async () => [])
+    t.mock.method(CopilotClient.prototype, 'createSession', async () => ({
+      on: (handler: (event: any) => void) => {
+        handlers.add(handler)
+        return () => handlers.delete(handler)
+      },
+      send: async () => {
+        queueMicrotask(() => {
+          handlers.forEach(handler => {
+            handler({
+              type: 'assistant.message',
+              id: 'msg-1',
+              parentId: null,
+              timestamp: new Date().toISOString(),
+              data: {
+                messageId: 'msg-1',
+                originatingMessageId: 'req-1',
+                content: '{"title":"Update file","description":""}',
+              },
+            })
+            handler({
+              type: 'session.idle',
+              id: 'idle-1',
+              parentId: null,
+              timestamp: new Date().toISOString(),
+              ephemeral: true,
+              data: {},
+            })
+          })
+        })
+        return 'req-1'
+      },
+      disconnect: async () => {
+        await disconnectPending.promise
+      },
+    }))
+    const stop = t.mock.method(CopilotClient.prototype, 'stop', async () => [])
+    const forceStop = t.mock.method(
+      CopilotClient.prototype,
+      'forceStop',
+      async () => {}
+    )
+
+    const result = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'gpt-5.6-sol',
+      input: repository,
+      transport: { kind: 'copilot' },
+    })
+
+    assert.strictEqual(result.status, 'error')
+    assert.strictEqual(forceStop.mock.callCount(), 1)
+    assert.strictEqual(stop.mock.callCount(), 0)
+    const recordedDuration = result.turns[0].durationMs
+    assert.ok(recordedDuration > 0)
+
+    // Settling the hung disconnect afterwards must not call stop() or mutate durationMs.
+    disconnectPending.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    assert.strictEqual(stop.mock.callCount(), 0)
+    assert.strictEqual(result.turns[0].durationMs, recordedDuration)
+  })
+
+  it('fails commit-message evaluation if cancelled during graceful teardown', async t => {
+    const previous = process.env.COPILOT_GITHUB_TOKEN
+    process.env.COPILOT_GITHUB_TOKEN = 'synthetic-evaluation-token'
+    t.after(() => {
+      if (previous === undefined) {
+        delete process.env.COPILOT_GITHUB_TOKEN
+      } else {
+        process.env.COPILOT_GITHUB_TOKEN = previous
+      }
+    })
+    const controller = new AbortController()
+    const handlers = new Set<(event: any) => void>()
+    t.mock.method(CopilotClient.prototype, 'start', async () => {})
+    t.mock.method(CopilotClient.prototype, 'listModels', async () => [])
+    t.mock.method(CopilotClient.prototype, 'createSession', async () => ({
+      on: (handler: (event: any) => void) => {
+        handlers.add(handler)
+        return () => handlers.delete(handler)
+      },
+      send: async () => {
+        queueMicrotask(() => {
+          handlers.forEach(handler => {
+            handler({
+              type: 'assistant.message',
+              id: 'msg-1',
+              parentId: null,
+              timestamp: new Date().toISOString(),
+              data: {
+                messageId: 'msg-1',
+                originatingMessageId: 'req-1',
+                content: '{"title":"Update file","description":""}',
+              },
+            })
+            handler({
+              type: 'session.idle',
+              id: 'idle-1',
+              parentId: null,
+              timestamp: new Date().toISOString(),
+              ephemeral: true,
+              data: {},
+            })
+          })
+        })
+        return 'req-1'
+      },
+      disconnect: async () => {
+        controller.abort()
+      },
+    }))
+    t.mock.method(CopilotClient.prototype, 'stop', async () => [])
+
+    const result = await runCopilotEvaluation(
+      {
+        protocolVersion: 1,
+        feature: 'commit-message',
+        model: 'gpt-5.6-sol',
+        input: repository,
+        transport: { kind: 'copilot' },
+      },
+      controller.signal
+    )
+
+    assert.strictEqual(result.status, 'error')
+    assert.strictEqual(result.error?.code, 'cancelled')
+    assert.match(result.error?.message ?? '', /cancelled/i)
+  })
+
+  it('reports timed-out error code when commit-message evaluation exceeds timeoutMs', async t => {
+    const previous = process.env.COPILOT_GITHUB_TOKEN
+    process.env.COPILOT_GITHUB_TOKEN = 'synthetic-evaluation-token'
+    t.after(() => {
+      if (previous === undefined) {
+        delete process.env.COPILOT_GITHUB_TOKEN
+      } else {
+        process.env.COPILOT_GITHUB_TOKEN = previous
+      }
+    })
+    t.mock.method(CopilotClient.prototype, 'start', async () => {})
+    t.mock.method(CopilotClient.prototype, 'listModels', async () => [])
+    t.mock.method(CopilotClient.prototype, 'createSession', async () => ({
+      on: () => () => {},
+      send: async () => 'req-1',
+      disconnect: async () => {},
+    }))
+    t.mock.method(CopilotClient.prototype, 'forceStop', async () => {})
+
+    const result = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'gpt-5.6-sol',
+      timeoutMs: 25,
+      input: repository,
+      transport: { kind: 'copilot' },
+    })
+
+    assert.strictEqual(result.status, 'error')
+    assert.strictEqual(result.error?.code, 'timed-out')
+    assert.match(result.error?.message ?? '', /timed out/i)
+  })
+
+  it('does not fail a successful commit-message generation when teardown exceeds timeoutMs', async t => {
+    const previous = process.env.COPILOT_GITHUB_TOKEN
+    process.env.COPILOT_GITHUB_TOKEN = 'synthetic-evaluation-token'
+    t.after(() => {
+      if (previous === undefined) {
+        delete process.env.COPILOT_GITHUB_TOKEN
+      } else {
+        process.env.COPILOT_GITHUB_TOKEN = previous
+      }
+    })
+    const handlers = new Set<(event: any) => void>()
+    t.mock.method(CopilotClient.prototype, 'start', async () => {})
+    t.mock.method(CopilotClient.prototype, 'listModels', async () => [])
+    t.mock.method(CopilotClient.prototype, 'createSession', async () => ({
+      on: (handler: (event: any) => void) => {
+        handlers.add(handler)
+        return () => handlers.delete(handler)
+      },
+      send: async () => {
+        queueMicrotask(() => {
+          handlers.forEach(handler => {
+            handler({
+              type: 'assistant.message',
+              id: 'msg-1',
+              parentId: null,
+              timestamp: new Date().toISOString(),
+              data: {
+                messageId: 'msg-1',
+                originatingMessageId: 'req-1',
+                content: '{"title":"Update file","description":""}',
+              },
+            })
+            handler({
+              type: 'session.idle',
+              id: 'idle-1',
+              parentId: null,
+              timestamp: new Date().toISOString(),
+              ephemeral: true,
+              data: {},
+            })
+          })
+        })
+        return 'req-1'
+      },
+      disconnect: async () => {
+        await new Promise(resolve => setTimeout(resolve, 120))
+      },
+    }))
+    t.mock.method(CopilotClient.prototype, 'stop', async () => [])
+
+    const result = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'gpt-5.6-sol',
+      timeoutMs: 50,
+      input: repository,
+      transport: { kind: 'copilot' },
+    })
+
+    assert.strictEqual(result.status, 'ok', result.error?.message)
+    assert.deepStrictEqual(result.response, {
+      kind: 'commit-message',
+      title: 'Update file',
+      description: '',
+    })
+  })
+
+  it('resolves lowest supported reasoning effort for live commit-message evaluations', async t => {
+    const previous = process.env.COPILOT_GITHUB_TOKEN
+    process.env.COPILOT_GITHUB_TOKEN = 'synthetic-evaluation-token'
+    t.after(() => {
+      if (previous === undefined) {
+        delete process.env.COPILOT_GITHUB_TOKEN
+      } else {
+        process.env.COPILOT_GITHUB_TOKEN = previous
+      }
+    })
+
+    t.mock.method(CopilotClient.prototype, 'start', async () => {})
+    t.mock.method(
+      CopilotClient.prototype,
+      'listModels',
+      async () =>
+        [
+          {
+            id: 'model-with-medium-min',
+            name: 'Model With Medium Min',
+            capabilities: { supports: { vision: false }, limits: {} },
+            supportedReasoningEfforts: ['medium', 'high'],
+          },
+          {
+            id: 'model-without-reasoning',
+            name: 'Model Without Reasoning',
+            capabilities: { supports: { vision: false }, limits: {} },
+          },
+        ] as any
+    )
+    const capturedEfforts: Array<SessionConfig['reasoningEffort']> = []
+    t.mock.method(
+      CopilotClient.prototype,
+      'createSession',
+      async (config: SessionConfig) => {
+        capturedEfforts.push(config.reasoningEffort)
+        throw new Error('Session configuration captured')
+      }
+    )
+    t.mock.method(CopilotClient.prototype, 'stop', async () => [])
+
+    for (const model of [
+      'model-with-medium-min',
+      'model-without-reasoning',
+      'auto',
+      'unknown-model',
+    ]) {
+      const result = await runCopilotEvaluation({
+        protocolVersion: 1,
+        feature: 'commit-message',
+        model,
+        input: repository,
+        transport: { kind: 'copilot' },
+      })
+      assert.strictEqual(result.status, 'error')
+      assert.strictEqual(
+        result.error?.message,
+        'Session configuration captured'
+      )
+    }
+
+    assert.deepStrictEqual(capturedEfforts, [
+      'medium',
+      undefined,
+      undefined,
+      'low',
+    ])
+  })
+
+  it('surfaces full selected diff collection failures instead of substituting promptDiff', async () => {
+    const oversizedLockfile = `${'x'.repeat(1024)}\n`.repeat(11 * 1024)
+    const result = await runCopilotEvaluation({
+      protocolVersion: 1,
+      feature: 'commit-message',
+      model: 'offline-fixture',
+      input: {
+        kind: 'repository',
+        baseFiles: {
+          'src/app.ts': 'export const timeout = 1000\n',
+          'package-lock.json': '{}\n',
+        },
+        files: {
+          'src/app.ts': 'export const timeout = 5000\n',
+          'package-lock.json': oversizedLockfile,
+        },
+        selection: [{ path: 'src/app.ts' }, { path: 'package-lock.json' }],
+      },
+      transport: {
+        kind: 'fixture',
+        responses: [
+          {
+            type: 'commit-message',
+            title: 'Increase timeout',
+            description: '',
+          },
+        ],
+      },
+    })
+    assert.strictEqual(result.status, 'error')
+    assert.strictEqual(result.diff, undefined)
+    assert.strictEqual(result.turns.length, 0)
   })
 })
