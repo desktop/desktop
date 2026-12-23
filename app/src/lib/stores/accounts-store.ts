@@ -109,7 +109,8 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     secureStore: ISecureStore,
     renewToken = refreshOAuthToken,
     now = Date.now,
-    revokeToken = deleteToken
+    revokeToken = deleteToken,
+    private readonly fetchAccount = fetchUser
   ) {
     super()
 
@@ -418,15 +419,27 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
     const currentToken = this.credentials.trackToken(account)
     try {
       const fresh = await this.getAccountWithFreshToken(account)
-      const updated = await updatedAccount(fresh)
+      const updated = await updatedAccount(fresh, this.fetchAccount)
       const token = currentToken()
       if (token !== null) {
         const key = getAccountKey(account)
-        this.accounts = this.accounts.map(a =>
-          getAccountKey(a) === key
-            ? this.credentials.inheritSession(a, updated.withToken(token))
-            : a
-        )
+        this.accounts = this.accounts.map(a => {
+          if (getAccountKey(a) !== key) {
+            return a
+          }
+          // Preserve the session's login so sessionsByKey, secure storage, and
+          // this.accounts stay aligned if the user renamed their GitHub login.
+          const refreshed =
+            updated.login === a.login
+              ? updated.withToken(token)
+              : updated.withLogin(a.login).withToken(token)
+          if (getAccountKey(updated) !== key) {
+            log.warn(
+              `Account login changed from '${a.login}' to '${updated.login}'; keeping existing session key until sign-in.`
+            )
+          }
+          return this.credentials.inheritSession(a, refreshed)
+        })
         this.save()
       }
     } catch (e) {
@@ -596,12 +609,15 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
   }
 }
 
-async function updatedAccount(account: Account): Promise<Account> {
+async function updatedAccount(
+  account: Account,
+  fetchAccount = fetchUser
+): Promise<Account> {
   if (!account.token) {
     return fatalError(
       `Cannot update an account which doesn't have a token: ${account.login}`
     )
   }
 
-  return fetchUser(account.endpoint, account.token)
+  return fetchAccount(account.endpoint, account.token)
 }

@@ -47,7 +47,13 @@ export class InvalidatedToken extends React.Component<IInvalidatedTokenProps> {
     onDismissed()
 
     // Other accounts may still be signed in to the same endpoint, so sign
-    // back in to this specific account rather than any account.
-    dispatcher.showAccountSignInDialog(account.endpoint, account.login)
+    // back in to this specific account rather than any account. Pass the
+    // immutable account ID so users who renamed their login can still recover.
+    dispatcher.showAccountSignInDialog(
+      account.endpoint,
+      account.login,
+      undefined,
+      account.id
+    )
   }
 }

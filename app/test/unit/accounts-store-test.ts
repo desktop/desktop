@@ -3,7 +3,10 @@ import assert from 'node:assert'
 import { Account } from '../../src/models/account'
 import { AccountsStore } from '../../src/lib/stores'
 import { InMemoryStore, AsyncInMemoryStore } from '../helpers/stores'
-import { TokenRefreshEvent } from '../../src/lib/credential-sessions'
+import {
+  AccountRequiresSignInError,
+  TokenRefreshEvent,
+} from '../../src/lib/credential-sessions'
 import { OAuthRefreshRejectedError } from '../../src/lib/oauth-token'
 
 describe('AccountsStore', () => {
@@ -388,6 +391,129 @@ describe('AccountsStore', () => {
       assert.deepStrictEqual(await store.getPersistedIdentities(), [
         { endpoint: 'https://api.whatever.ghe.com/', login: 'joan' },
       ])
+    })
+  })
+
+  describe('refreshing profile after a login change', () => {
+    it('keeps the session key aligned and retires once on non-transient refresh failure', async () => {
+      const now = 1_800_000_000_000
+      let clock = now
+      let renewCalls = 0
+      const refreshEvents: TokenRefreshEvent[] = []
+      const invalidated: Account[] = []
+      const dataStore = new InMemoryStore()
+      const secureStore = new AsyncInMemoryStore()
+
+      const store = new AccountsStore(
+        dataStore,
+        secureStore,
+        async () => {
+          renewCalls++
+          throw new OAuthRefreshRejectedError()
+        },
+        () => clock,
+        async () => true,
+        async (endpoint, token) =>
+          new Account(
+            'renamed-octocat',
+            endpoint,
+            token,
+            [],
+            '',
+            42,
+            'Octocat Renamed',
+            'pro'
+          )
+      )
+      store.onTokenRefreshEvent(e => refreshEvents.push(e))
+      store.onTokenInvalidated(a => invalidated.push(a))
+
+      const initial = new Account(
+        'old-octocat',
+        'https://api.github.com',
+        'access-1',
+        [],
+        '',
+        42,
+        'Octocat',
+        'free'
+      )
+      const signedIn = await store.addAccount(initial, {
+        accessToken: 'access-1',
+        refreshToken: 'refresh-1',
+        expiresAt: now + 60 * 60 * 1000,
+        refreshTokenExpiresAt: now + 100_000_000,
+      })
+      assert.ok(signedIn !== null)
+
+      await store.refresh()
+
+      const afterRefresh = await store.getAll()
+      assert.equal(afterRefresh.length, 1)
+      assert.equal(afterRefresh[0].login, 'old-octocat')
+      assert.equal(afterRefresh[0].name, 'Octocat Renamed')
+      assert.equal(afterRefresh[0].plan, 'pro')
+
+      const getToken = store.createTokenGetter(afterRefresh[0])
+      clock = now + 2 * 60 * 60 * 1000
+
+      await assert.rejects(
+        store.resolveToken('https://api.github.com', 'access-1'),
+        OAuthRefreshRejectedError
+      )
+      await assert.rejects(
+        store.resolveToken('https://api.github.com', 'access-1'),
+        AccountRequiresSignInError
+      )
+      await assert.rejects(getToken(), AccountRequiresSignInError)
+
+      assert.equal(renewCalls, 1)
+      assert.deepStrictEqual(refreshEvents, [
+        { kind: 'attempt' },
+        { kind: 'non-transient-failure' },
+        { kind: 'required-sign-in' },
+      ])
+      assert.equal(invalidated.length, 1)
+      assert.deepStrictEqual(await store.getAll(), [])
+    })
+
+    it('allows signing out cleanly after a login change during refresh', async () => {
+      const dataStore = new InMemoryStore()
+      const secureStore = new AsyncInMemoryStore()
+      const store = new AccountsStore(
+        dataStore,
+        secureStore,
+        undefined,
+        undefined,
+        async () => true,
+        async (endpoint, token) =>
+          new Account('renamed-octocat', endpoint, token, [], '', 42, 'Renamed')
+      )
+
+      await store.addAccount(
+        new Account(
+          'old-octocat',
+          'https://api.github.com',
+          'access-1',
+          [],
+          '',
+          42,
+          'Octocat'
+        ),
+        { accessToken: 'access-1' }
+      )
+
+      await store.refresh()
+      const [current] = await store.getAll()
+      assert.equal(current.login, 'old-octocat')
+
+      const removed = await store.removeAccount(current)
+      assert.ok(removed !== null)
+      assert.deepStrictEqual(await store.getAll(), [])
+      await assert.rejects(
+        store.resolveToken('https://api.github.com', 'access-1'),
+        AccountRequiresSignInError
+      )
     })
   })
 })
