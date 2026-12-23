@@ -51,7 +51,9 @@ function enableProductionWithRemoteFlag(
  * they should not need access to the test menu items.
  */
 export const enableTestMenuItems = () =>
-  enableDevelopmentFeatures() || __RELEASE_CHANNEL__ === 'test'
+  enableDevelopmentFeatures() ||
+  __RELEASE_CHANNEL__ === 'test' ||
+  (__E2E__ && process.env.DESKTOP_E2E === '1')
 
 export function enableReadmeOverwriteWarning(): boolean {
   return enableBetaFeatures()
