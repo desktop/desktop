@@ -187,7 +187,7 @@ export class AssistedCommitCoordinator {
         isRepositoryAffectedByAssistedCommit(target.path) ||
         this.state.selectionReaders.has(target.id) ||
         isAssistedCommitRepositoryLocked(state.changesState.assistedCommit) ||
-        state.isGeneratingCommitMessage ||
+        state.commitMessageGeneration.kind === 'generating' ||
         state.isPushPullFetchInProgress ||
         state.checkoutProgress !== null ||
         state.revertProgress !== null ||
