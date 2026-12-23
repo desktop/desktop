@@ -66,6 +66,12 @@ describe('sanitizedBranchName', () => {
     assert.equal(sanitizedRefName('hello/.world'), 'hello/-world')
     assert.equal(sanitizedRefName('hello.lock/world'), 'hello-/world')
   })
+
+  it('does not leave a leading slash or dot behind other stripped characters', () => {
+    assert.equal(sanitizedRefName('/./hello'), 'hello')
+    assert.equal(sanitizedRefName('-/hello'), 'hello')
+    assert.equal(sanitizedRefName('-.hello'), 'hello')
+  })
 })
 
 describe('testForInvalidChars', () => {
