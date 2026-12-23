@@ -996,14 +996,14 @@ export interface ICompareBranch {
 
   /** The number of commits the selected branch is ahead/behind the current branch */
   readonly aheadBehind: IAheadBehind
+
+  /** The result of merging the compare branch into the current branch */
+  readonly mergeStatus: MergeTreeResult | null
 }
 
 export interface ICompareState {
   /** The current state of the compare form, based on user input */
   readonly formState: IDisplayHistory | ICompareBranch
-
-  /** The result of merging the compare branch into the current branch, if a branch selected */
-  readonly mergeStatus: MergeTreeResult | null
 
   /** Whether the branch list should be expanded or hidden */
   readonly showBranchList: boolean
