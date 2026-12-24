@@ -408,18 +408,20 @@ export class Dispatcher {
   }
 
   /**
-   * Changes the selection in the changes view to the stash entry view and
-   * optionally selects a particular file from the current stash entry.
+   * Changes the selection in the changes view to the given stash entry and
+   * optionally selects a particular file from it.
    *
+   *  @param stashSha  The SHA of the stash entry to show.
    *  @param file  A file to select when showing the stash entry.
    *               If undefined this method will preserve the previously selected
    *               file or pick the first changed file if no selection exists.
    */
   public selectStashedFile(
     repository: Repository,
+    stashSha: string,
     file?: CommittedFileChange | null
   ): Promise<void> {
-    return this.appStore._selectStashedFile(repository, file)
+    return this.appStore._selectStashedFile(repository, stashSha, file)
   }
 
   /**
@@ -3073,21 +3075,17 @@ export class Dispatcher {
   }
 
   /**
-   * Creates a stash for the current branch. Note that this will
-   * override any stash that already exists for the current branch.
+   * Creates a stash for the current branch, keeping any existing stash entries.
    *
    * @param repository
-   * @param showConfirmationDialog  Whether to show a confirmation dialog if an
-   *                                existing stash exists (defaults to true).
+   * @param filePaths When provided, only the changes to these files are
+   *                  stashed.
    */
   public createStashForCurrentBranch(
     repository: Repository,
-    showConfirmationDialog: boolean = true
+    filePaths?: ReadonlyArray<string>
   ) {
-    return this.appStore._createStashForCurrentBranch(
-      repository,
-      showConfirmationDialog
-    )
+    return this.appStore._createStashForCurrentBranch(repository, filePaths)
   }
 
   /** Drops the given stash in the given repository */
