@@ -463,6 +463,8 @@ export class App extends React.Component<IAppProps, IAppState> {
     switch (name) {
       case 'push':
         return this.push()
+      case 'push-with-ci-skip':
+        return this.pushWithCISkip()
       case 'force-push':
         return this.push({ forceWithLease: true })
       case 'pull':
@@ -1017,6 +1019,15 @@ export class App extends React.Component<IAppProps, IAppState> {
     } else {
       this.props.dispatcher.push(state.repository)
     }
+  }
+
+  private pushWithCISkip() {
+    const state = this.state.selectedState
+    if (state == null || state.type !== SelectionType.Repository) {
+      return
+    }
+
+    this.props.dispatcher.pushWithCISkip(state.repository)
   }
 
   private async pull() {

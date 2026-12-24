@@ -19,6 +19,18 @@ export type PushOptions = {
   readonly branch?: Branch
 
   readonly noVerify?: boolean
+
+  /**
+   * Options to pass to the server using git's --push-option flag. Servers
+   * which don't advertise the push-options capability will reject the push.
+   */
+  readonly pushOptions?: ReadonlyArray<string>
+
+  /**
+   * Whether to ask the server to skip CI for this push. The caller is
+   * responsible for translating this into a mechanism the server understands.
+   */
+  readonly ciSkip?: boolean
 } & HookCallbackOptions
 
 /**
@@ -63,6 +75,12 @@ export async function push(
 
   if (options?.noVerify) {
     args.push('--no-verify')
+  }
+
+  if (options?.pushOptions !== undefined) {
+    for (const pushOption of options.pushOptions) {
+      args.push(`--push-option=${pushOption}`)
+    }
   }
 
   const remoteEnv = await envForRemoteOperation(remote.url)

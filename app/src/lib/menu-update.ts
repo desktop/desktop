@@ -119,6 +119,7 @@ const allMenuIds: ReadonlyArray<MenuIDs> = [
   'branch-on-github',
   'open-in-shell',
   'push',
+  'push-with-ci-skip',
   'pull',
   'fetch',
   'branch',
@@ -317,6 +318,10 @@ function getRepositoryMenuBuilder(state: IAppState): MenuStateBuilder {
       !branchIsUnborn && !onDetachedHead && !networkActionInProgress
     )
     menuStateBuilder.setEnabled(
+      'push-with-ci-skip',
+      !branchIsUnborn && !onDetachedHead && !networkActionInProgress
+    )
+    menuStateBuilder.setEnabled(
       'pull',
       hasPublishedBranch && !networkActionInProgress
     )
@@ -375,6 +380,7 @@ function getRepositoryMenuBuilder(state: IAppState): MenuStateBuilder {
     menuStateBuilder.disable('rebase-branch')
 
     menuStateBuilder.disable('push')
+    menuStateBuilder.disable('push-with-ci-skip')
     menuStateBuilder.disable('pull')
     menuStateBuilder.disable('fetch')
     menuStateBuilder.disable('compare-to-branch')
@@ -392,6 +398,7 @@ function getRepositoryMenuBuilder(state: IAppState): MenuStateBuilder {
   ) {
     const disabledIds: ReadonlyArray<MenuIDs> = [
       'push',
+      'push-with-ci-skip',
       'pull',
       'fetch',
       'create-branch',
