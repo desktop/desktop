@@ -282,14 +282,14 @@ export interface IAppState {
   /** The current setting for whether the user has disable usage reports */
   readonly optOutOfUsageTracking: boolean
   /**
-   * A cached entry representing an external editor found on the user's machine:
-   *
-   *  - If the `selectedExternalEditor` can be found, choose that
-   *  - Otherwise, if any editors found, this will be set to the first value
-   *    based on the search order in `app/src/lib/editors/{platform}.ts`
-   *  - If no editors found, this will remain `null`
+   * The resolved editor for the selected checkout, or the global editor when
+   * no checkout is selected. Custom editors use a generic label. Null means
+   * resolution is pending or no editor is available.
    */
   readonly resolvedExternalEditor: string | null
+
+  /** Resolved editor labels keyed by checkout, including null for custom editors. */
+  readonly repositoryEditorLabels: ReadonlyMap<string, string | null>
 
   /** What type of visual diff mode we should use to compare images */
   readonly imageDiffType: ImageDiffType

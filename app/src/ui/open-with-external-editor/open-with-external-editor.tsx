@@ -1,6 +1,6 @@
 import * as React from 'react'
 
-import { Dialog, DialogContent, DialogFooter } from '../dialog'
+import { Dialog, DialogContent, DialogFooter, DialogError } from '../dialog'
 import { Row } from '../lib/row'
 import { Select } from '../lib/select'
 import { OkCancelButtonGroup } from '../dialog/ok-cancel-button-group'
@@ -10,14 +10,22 @@ import {
   TargetPathArgument,
 } from '../../lib/custom-integration'
 import { getAvailableEditors } from '../../lib/editors/lookup'
+import { Checkbox, CheckboxValue } from '../lib/checkbox'
+import { Repository } from '../../models/repository'
+import {
+  getRepositoryEditor,
+  RepositoryEditor,
+} from '../../lib/editors/repository-editor'
 
 const CustomIntegrationValue = 'other'
+const AutomaticValue = 'automatic'
 
 interface IOpenWithExternalEditorProps {
+  readonly repository: Repository
   readonly onDismissed: () => void
   readonly onOpenWithEditor: (
-    editor: string | null,
-    customEditor: ICustomIntegration | null
+    editor: RepositoryEditor | null,
+    remember: boolean
   ) => Promise<void>
 }
 
@@ -26,12 +34,18 @@ interface IOpenWithExternalEditorState {
   readonly selectedEditor: string | null
   readonly useCustomEditor: boolean
   readonly customEditor: ICustomIntegration
+  readonly remember: boolean
+  readonly loading: boolean
+  readonly submitting: boolean
+  readonly error?: string
 }
 
 export class OpenWithExternalEditor extends React.Component<
   IOpenWithExternalEditorProps,
   IOpenWithExternalEditorState
 > {
+  private disposed = false
+
   public constructor(props: IOpenWithExternalEditorProps) {
     super(props)
 
@@ -40,20 +54,46 @@ export class OpenWithExternalEditor extends React.Component<
       selectedEditor: null,
       useCustomEditor: false,
       customEditor: { path: '', arguments: TargetPathArgument },
+      remember: false,
+      loading: true,
+      submitting: false,
     }
   }
 
   public async componentDidMount() {
-    const editors = await getAvailableEditors()
-    const availableEditors = editors.map(e => e.editor)
-    const selectedEditor =
-      availableEditors.length > 0 ? availableEditors[0] : null
+    try {
+      const editors = await getAvailableEditors()
+      if (this.disposed) {
+        return
+      }
+      this.setState({ availableEditors: editors.map(e => e.editor) })
+      const saved = getRepositoryEditor(this.props.repository)
+      this.setState({
+        selectedEditor: saved?.kind === 'editor' ? saved.editor : null,
+        useCustomEditor: saved?.kind === 'custom',
+        customEditor:
+          saved?.kind === 'custom'
+            ? saved.customEditor
+            : this.state.customEditor,
+        remember: saved !== null,
+        loading: false,
+      })
+    } catch (error) {
+      if (!this.disposed) {
+        this.setState({
+          loading: false,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+  }
 
-    this.setState({
-      availableEditors,
-      selectedEditor,
-      useCustomEditor: availableEditors.length === 0,
-    })
+  public componentWillUnmount(): void {
+    this.disposed = true
+  }
+
+  private onRememberChanged = (event: React.FormEvent<HTMLInputElement>) => {
+    this.setState({ remember: event.currentTarget.checked })
   }
 
   private onSelectedEditorChanged = (
@@ -63,7 +103,10 @@ export class OpenWithExternalEditor extends React.Component<
     if (value === CustomIntegrationValue) {
       this.setState({ useCustomEditor: true, selectedEditor: null })
     } else {
-      this.setState({ useCustomEditor: false, selectedEditor: value })
+      this.setState({
+        useCustomEditor: false,
+        selectedEditor: value === AutomaticValue ? null : value,
+      })
     }
   }
 
@@ -85,17 +128,31 @@ export class OpenWithExternalEditor extends React.Component<
   }
 
   private onSubmit = async () => {
-    const { useCustomEditor, selectedEditor, customEditor } = this.state
-
-    if (useCustomEditor) {
-      if (!customEditor.path) {
-        return
-      }
-      await this.props.onOpenWithEditor(null, customEditor)
-    } else {
-      await this.props.onOpenWithEditor(selectedEditor, null)
+    if (this.state.loading || this.state.submitting) {
+      return
     }
-    this.props.onDismissed()
+    const { useCustomEditor, selectedEditor, customEditor, remember } =
+      this.state
+    this.setState({ submitting: true, error: undefined })
+    try {
+      if (useCustomEditor && !customEditor.path) {
+        throw new Error('Choose a custom editor location.')
+      }
+      const editor: RepositoryEditor | null = useCustomEditor
+        ? { kind: 'custom', customEditor }
+        : selectedEditor === null
+        ? null
+        : { kind: 'editor', editor: selectedEditor }
+      await this.props.onOpenWithEditor(editor, remember)
+      this.props.onDismissed()
+    } catch (error) {
+      if (!this.disposed) {
+        this.setState({
+          submitting: false,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
   }
 
   private renderEditorSelect() {
@@ -107,10 +164,17 @@ export class OpenWithExternalEditor extends React.Component<
         value={
           this.state.useCustomEditor
             ? CustomIntegrationValue
-            : this.state.selectedEditor ?? undefined
+            : this.state.selectedEditor ?? AutomaticValue
         }
         onChange={this.onSelectedEditorChanged}
       >
+        <option value={AutomaticValue}>Automatic (project detection)</option>
+        {this.state.selectedEditor !== null &&
+          !options.includes(this.state.selectedEditor) && (
+            <option value={this.state.selectedEditor}>
+              {this.state.selectedEditor} (not installed)
+            </option>
+          )}
         {options.map(n => (
           <option key={n} value={n}>
             {n}
@@ -144,7 +208,8 @@ export class OpenWithExternalEditor extends React.Component<
   public render() {
     const title = __DARWIN__ ? 'Open With…' : 'Open with…'
     const disabled =
-      (!this.state.useCustomEditor && this.state.selectedEditor === null) ||
+      this.state.loading ||
+      this.state.submitting ||
       (this.state.useCustomEditor && !this.state.customEditor.path)
 
     return (
@@ -154,9 +219,24 @@ export class OpenWithExternalEditor extends React.Component<
         onDismissed={this.props.onDismissed}
         onSubmit={this.onSubmit}
       >
+        {this.state.error !== undefined && (
+          <DialogError>{this.state.error}</DialogError>
+        )}
         <DialogContent>
           <Row>{this.renderEditorSelect()}</Row>
           {this.renderCustomEditor()}
+          <Row>
+            <Checkbox
+              label="Remember for this repository"
+              value={this.state.remember ? CheckboxValue.On : CheckboxValue.Off}
+              onChange={this.onRememberChanged}
+              disabled={this.state.submitting}
+            />
+          </Row>
+          <p>
+            Automatic uses project detection and your default editor.
+            Remembering Automatic clears this repository's saved editor.
+          </p>
         </DialogContent>
         <DialogFooter>
           <OkCancelButtonGroup

@@ -29,6 +29,7 @@ import {
 import { MenuEvent, isTestMenuEvent } from '../main-process/menu'
 import {
   Repository,
+  getRepositoryStateKey,
   getGitHubHtmlUrl,
   getNonForkGitHubRepository,
   isRepositoryWithGitHubRepository,
@@ -182,7 +183,7 @@ import { showContextualMenu } from '../lib/menu-item'
 import { UnreachableCommitsDialog } from './history/unreachable-commits-dialog'
 import { OpenPullRequestDialog } from './open-pull-request/open-pull-request-dialog'
 import { sendNonFatalException } from '../lib/helpers/non-fatal-exception'
-import { ICustomIntegration } from '../lib/custom-integration'
+import { RepositoryEditor } from '../lib/editors/repository-editor'
 import { createCommitURL } from '../lib/commit-url'
 import { InstallingUpdate } from './installing-update/installing-update'
 import { DialogStackContext } from './dialog'
@@ -1380,7 +1381,12 @@ export class App extends React.Component<IAppProps, IAppState> {
    * `undefined` if the user has selected a custom editor.
    */
   private get externalEditorLabel() {
-    return this.state.useCustomEditor
+    const repository = this.getRepository()
+    return repository instanceof Repository
+      ? this.state.repositoryEditorLabels.get(
+          getRepositoryStateKey(repository)
+        ) ?? undefined
+      : this.state.useCustomEditor
       ? undefined
       : this.state.selectedExternalEditor ?? undefined
   }
@@ -2110,6 +2116,7 @@ export class App extends React.Component<IAppProps, IAppState> {
       case PopupType.OpenWithExternalEditor:
         return (
           <OpenWithExternalEditor
+            repository={popup.repository}
             onDismissed={onPopupDismissedFn}
             onOpenWithEditor={this.openRepositoryInSelectedEditor}
           />
@@ -2739,7 +2746,6 @@ export class App extends React.Component<IAppProps, IAppState> {
           currentBranch,
           defaultBranch,
           imageDiffType,
-          externalEditorLabel,
           nonLocalCommitSHA,
           prRecentBaseBranches,
           repository,
@@ -2761,7 +2767,11 @@ export class App extends React.Component<IAppProps, IAppState> {
             pullRequestState={pullRequestState}
             prRecentBaseBranches={prRecentBaseBranches}
             repository={repository}
-            externalEditorLabel={externalEditorLabel}
+            externalEditorLabel={
+              this.state.repositoryEditorLabels.get(
+                getRepositoryStateKey(repository)
+              ) ?? undefined
+            }
             showSideBySideDiff={showSideBySideDiff}
             currentBranchHasPullRequest={currentBranchHasPullRequest}
             onDismissed={onPopupDismissedFn}
@@ -3280,8 +3290,13 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   private showOpenWithExternalEditor = () => {
+    const repository = this.getRepository()
+    if (!(repository instanceof Repository)) {
+      return
+    }
     this.props.dispatcher.showPopup({
       type: PopupType.OpenWithExternalEditor,
+      repository,
     })
   }
 
@@ -3449,6 +3464,7 @@ export class App extends React.Component<IAppProps, IAppState> {
         onShowRepository={this.showRepository}
         onOpenInExternalEditor={this.openInExternalEditor}
         externalEditorLabel={this.externalEditorLabel}
+        repositoryEditorLabels={this.state.repositoryEditorLabels}
         shellLabel={useCustomShell ? undefined : selectedShell}
         accounts={this.state.accounts}
         onChangeRepositoryAccount={this.changeRepositoryAccount}
@@ -3513,7 +3529,12 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   private openFileInExternalEditor = (fullPath: string) => {
-    this.props.dispatcher.openInExternalEditor(fullPath)
+    const repository = this.getRepository()
+
+    this.props.dispatcher.openInExternalEditor(
+      fullPath,
+      repository instanceof Repository ? repository : undefined
+    )
   }
 
   private openInExternalEditor = (
@@ -3523,22 +3544,22 @@ export class App extends React.Component<IAppProps, IAppState> {
       return
     }
 
-    this.props.dispatcher.openInExternalEditor(repository.path)
+    this.props.dispatcher.openInExternalEditor(repository.path, repository)
   }
 
   private openRepositoryInSelectedEditor = async (
-    selectedEditor: string | null,
-    customEditor: ICustomIntegration | null
+    editor: RepositoryEditor | null,
+    remember: boolean
   ) => {
-    const repository = this.getRepository()
-    if (!(repository instanceof Repository)) {
-      return
+    const popup = this.state.currentPopup
+    if (popup?.type !== PopupType.OpenWithExternalEditor) {
+      throw new Error('The repository editor dialog is no longer open.')
     }
 
-    await this.props.dispatcher.openInSelectedExternalEditor(
-      repository.path,
-      selectedEditor,
-      customEditor
+    await this.props.dispatcher.openWithRepositoryEditor(
+      popup.repository,
+      editor,
+      remember
     )
   }
 
@@ -3549,7 +3570,10 @@ export class App extends React.Component<IAppProps, IAppState> {
     }
 
     const fullPath = Path.join(repository.path, path)
-    this.props.dispatcher.openInExternalEditor(fullPath)
+    this.props.dispatcher.openInExternalEditor(
+      fullPath,
+      repository instanceof Repository ? repository : undefined
+    )
   }
 
   private showRepository = (repository: Repository | CloningRepository) => {
@@ -3681,7 +3705,12 @@ export class App extends React.Component<IAppProps, IAppState> {
       accounts: this.state.accounts,
       onChangeRepositoryAccount: this.changeRepositoryAccount,
       onShowRepositorySettings: this.showRepositorySettingsFor,
-      externalEditorLabel: this.externalEditorLabel,
+      externalEditorLabel:
+        repository instanceof Repository
+          ? this.state.repositoryEditorLabels.get(
+              getRepositoryStateKey(repository)
+            ) ?? undefined
+          : undefined,
       onChangeRepositoryAlias: onChangeRepositoryAlias,
       onRemoveRepositoryAlias: onRemoveRepositoryAlias,
       onViewOnGitHub: this.viewOnGitHub,
