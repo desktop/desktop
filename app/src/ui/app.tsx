@@ -2110,6 +2110,7 @@ export class App extends React.Component<IAppProps, IAppState> {
       case PopupType.OpenWithExternalEditor:
         return (
           <OpenWithExternalEditor
+            repositoryPath={popup.repositoryPath}
             onDismissed={onPopupDismissedFn}
             onOpenWithEditor={this.openRepositoryInSelectedEditor}
           />
@@ -3280,8 +3281,10 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   private showOpenWithExternalEditor = () => {
+    const repository = this.getRepository()
     this.props.dispatcher.showPopup({
       type: PopupType.OpenWithExternalEditor,
+      repositoryPath: repository instanceof Repository ? repository.path : null,
     })
   }
 
