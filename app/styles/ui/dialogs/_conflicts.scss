@@ -1,7 +1,11 @@
 @import '../../mixins';
 
 dialog#conflicts-dialog {
-  width: 500px;
+  // Override the shared dialog max-width (600px) so this dialog can grow
+  // toward 800px on large screens, while never exceeding the viewport.
+  width: clamp(500px, 40vw, 800px);
+  min-width: min(500px, calc(100vw - 32px));
+  max-width: min(800px, calc(100vw - 32px));
 
   .summary {
     margin-bottom: 20px;
@@ -30,7 +34,7 @@ dialog#conflicts-dialog {
     list-style: none;
     padding: 0 var(--spacing-double);
     margin: 0 calc(-1 * var(--spacing-double));
-    max-height: 285px;
+    max-height: min(calc(100vh - 250px), max(285px, calc(80vh - 250px)));
     overflow-y: auto;
 
     li {
@@ -61,6 +65,7 @@ dialog#conflicts-dialog {
 
         .path-text-component {
           text-overflow: ellipsis;
+          width: 100%;
           max-width: 100%;
         }
       }
