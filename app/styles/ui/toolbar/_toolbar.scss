@@ -21,12 +21,6 @@
   color: var(--toolbar-text-color);
   background-color: var(--toolbar-background-color);
 
-  .sidebar-section {
-    display: flex;
-    flex-direction: row;
-    flex-shrink: 0;
-  }
-
   .toolbar-button {
     // Fill the available height of the parent
     flex-grow: 1;

@@ -57,6 +57,7 @@ import {
   WorktreeDropdown,
   RevertProgress,
 } from './toolbar'
+import { Resizable } from './resizable'
 import { iconForRepository, OcticonSymbol } from './octicons'
 import * as octicons from './octicons/octicons.generated'
 import {
@@ -4011,6 +4012,14 @@ export class App extends React.Component<IAppProps, IAppState> {
     this.props.dispatcher.clearBanner()
   }
 
+  private onSidebarWidthReset = () => {
+    this.props.dispatcher.resetSidebarWidth()
+  }
+
+  private onSidebarResize = (width: number) => {
+    this.props.dispatcher.setSidebarWidth(width)
+  }
+
   private renderToolbar() {
     /**
      * No toolbar if we're in the blank slate view.
@@ -4019,13 +4028,20 @@ export class App extends React.Component<IAppProps, IAppState> {
       return null
     }
 
-    const width = clamp(this.state.sidebarWidth)
+    const { sidebarWidth } = this.state
 
     return (
       <Toolbar id="desktop-app-toolbar">
-        <div className="sidebar-section" style={{ width }}>
+        <Resizable
+          width={sidebarWidth.value}
+          maximumWidth={sidebarWidth.max}
+          minimumWidth={sidebarWidth.min}
+          onReset={this.onSidebarWidthReset}
+          onResize={this.onSidebarResize}
+          description="Current repository dropdown button"
+        >
           {this.renderRepositoryToolbarButton()}
-        </div>
+        </Resizable>
         {this.renderWorktreeToolbarButton()}
         {this.renderBranchToolbarButton()}
         {this.renderPushPullToolbarButton()}
