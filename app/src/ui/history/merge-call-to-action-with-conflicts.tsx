@@ -4,6 +4,7 @@ import { HistoryTabMode } from '../../lib/app-state'
 import { Repository } from '../../models/repository'
 import { Branch } from '../../models/branch'
 import { Dispatcher } from '../dispatcher'
+import { PopupType } from '../../models/popup'
 import { ActionStatusIcon } from '../lib/action-status-icon'
 import { MergeTreeResult } from '../../models/merge'
 import { ComputedAction } from '../../models/computed-action'
@@ -150,6 +151,28 @@ export class MergeCallToActionWithConflicts extends React.Component<
         this.state.rebasePreview.kind === ComputedAction.Clean
           ? this.state.rebasePreview.commitsAhead
           : []
+
+      // Unlike the Branch → Rebase menu flow, this entry point has no popup
+      // open yet. startRebase early-returns to show the force push warning
+      // (and runs behind the popup afterwards), so the popup has to be
+      // opened here or the operation would silently do nothing.
+      dispatcher.initializeMultiCommitOperation(
+        repository,
+        {
+          kind: MultiCommitOperationKind.Rebase,
+          sourceBranch: comparisonBranch,
+          commits,
+          currentTip: comparisonBranch.tip.sha,
+        },
+        currentBranch,
+        commits,
+        currentBranch.tip.sha
+      )
+      dispatcher.showPopup({
+        type: PopupType.MultiCommitOperation,
+        repository,
+      })
+
       return dispatcher.startRebase(
         repository,
         comparisonBranch,
