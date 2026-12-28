@@ -61,6 +61,8 @@ export async function applyPatchToIndex(
     '--cached',
     '--unidiff-zero',
     '--whitespace=nowarn',
+    // Overrides apply.ignoreWhitespace, which could make another line match
+    '--no-ignore-whitespace',
     '-',
   ]
 
@@ -120,7 +122,14 @@ export async function discardChangesFromSelection(
     return
   }
 
-  const args = ['apply', '--unidiff-zero', '--whitespace=nowarn', '-']
+  const args = [
+    'apply',
+    '--unidiff-zero',
+    '--whitespace=nowarn',
+    // Overrides apply.ignoreWhitespace, which could make another line match
+    '--no-ignore-whitespace',
+    '-',
+  ]
 
   await git(args, repository.path, 'discardChangesFromSelection', {
     stdin: patch,

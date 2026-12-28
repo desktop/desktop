@@ -48,10 +48,16 @@ describe('git/apply', () => {
       t: TestContext,
       before: ReadonlyArray<string>,
       after: ReadonlyArray<string>,
-      selectedLines: ReadonlyArray<string>
+      selectedLines: ReadonlyArray<string>,
+      config: Readonly<Record<string, string>> = {}
     ) {
       const repository = await setupEmptyRepository(t)
       const path = Path.join(repository.path, fileName)
+
+      const allConfig = { 'core.autocrlf': 'false', ...config }
+      for (const [name, value] of Object.entries(allConfig)) {
+        await exec(['config', name, value], repository.path)
+      }
 
       await writeFile(path, toText(before))
       await exec(['add', fileName], repository.path)
@@ -116,6 +122,51 @@ describe('git/apply', () => {
       await applyPatchToIndex(repository, file)
 
       assert.equal(await getStagedText(repository), toText(changed))
+    })
+
+    // Without context lines, git starts to look one line before a removed line
+    const ignoreWhitespaceConfig = {
+      'diff.context': '0',
+      'apply.ignoreWhitespace': 'change',
+    }
+
+    it('stages the removed line if another one only differs in whitespace', async t => {
+      const { repository, file } = await setupChange(
+        t,
+        ['first', 'a b', 'a  b', 'last'],
+        ['first', 'a b', 'new', 'last'],
+        ['-a  b'],
+        ignoreWhitespaceConfig
+      )
+
+      await applyPatchToIndex(repository, file)
+
+      assert.equal(
+        await getStagedText(repository),
+        toText(['first', 'a b', 'last'])
+      )
+    })
+
+    it('discards the added line if another one only differs in whitespace', async t => {
+      const { repository, path, diff, file } = await setupChange(
+        t,
+        ['first', 'a b', 'old', 'last'],
+        ['first', 'a b', 'a  b', 'last'],
+        ['+a  b'],
+        ignoreWhitespaceConfig
+      )
+
+      await discardChangesFromSelection(
+        repository,
+        fileName,
+        diff,
+        file.selection
+      )
+
+      assert.equal(
+        await readFile(path, 'utf8'),
+        toText(['first', 'a b', 'last'])
+      )
     })
 
     it('discards a removed line in the right place', async t => {
