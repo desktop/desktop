@@ -1,11 +1,15 @@
-import { describe, it } from 'node:test'
+import { describe, it, TestContext } from 'node:test'
 import assert from 'node:assert'
-import { setupFixtureRepository } from '../../helpers/repositories'
+import {
+  setupEmptyRepository,
+  setupFixtureRepository,
+} from '../../helpers/repositories'
 import { Repository } from '../../../src/models/repository'
 import {
   getWorkingDirectoryDiff,
   discardChangesFromSelection,
 } from '../../../src/lib/git'
+import { applyPatchToIndex } from '../../../src/lib/git/apply'
 import {
   WorkingDirectoryFileChange,
   AppFileStatusKind,
@@ -16,11 +20,143 @@ import {
   ITextDiff,
 } from '../../../src/models/diff'
 import { findInteractiveDiffRange } from '../../../src/ui/diff/diff-explorer'
-import { readFile } from 'fs/promises'
+import { readFile, writeFile } from 'fs/promises'
 import * as Path from 'path'
 import { structuredPatch } from 'diff'
+import { exec } from 'dugite'
 
 describe('git/apply', () => {
+  describe('with similar lines in several places', () => {
+    const fileName = 'file.txt'
+    const block = ['start', 'a', 'b', 'c', 'end']
+    const added = Array.from({ length: 10 }, (_, i) => `added ${i}`)
+    const lines = [
+      ...Array.from({ length: 10 }, (_, i) => `line ${i}`),
+      ...Array.from({ length: 6 }, () => block).flat(),
+    ]
+
+    const insert = (to: ReadonlyArray<string>, index: number, line: string) => [
+      ...to.slice(0, index),
+      line,
+      ...to.slice(index),
+    ]
+
+    const toText = (from: ReadonlyArray<string>) => from.join('\n') + '\n'
+
+    /** Changes a file and selects the given lines of the diff. */
+    async function setupChange(
+      t: TestContext,
+      before: ReadonlyArray<string>,
+      after: ReadonlyArray<string>,
+      selectedLines: ReadonlyArray<string>
+    ) {
+      const repository = await setupEmptyRepository(t)
+      const path = Path.join(repository.path, fileName)
+
+      await writeFile(path, toText(before))
+      await exec(['add', fileName], repository.path)
+      await exec(['commit', '-m', 'Add file'], repository.path)
+      await writeFile(path, toText(after))
+
+      const file = new WorkingDirectoryFileChange(
+        fileName,
+        { kind: AppFileStatusKind.Modified },
+        DiffSelection.fromInitialSelection(DiffSelectionType.None)
+      )
+      const diff = (await getWorkingDirectoryDiff(
+        repository,
+        file
+      )) as ITextDiff
+
+      let { selection } = file
+      for (const hunk of diff.hunks) {
+        for (const [index, line] of hunk.lines.entries()) {
+          if (selectedLines.includes(line.text)) {
+            selection = selection.withLineSelection(
+              hunk.unifiedDiffStart + index,
+              true
+            )
+          }
+        }
+      }
+
+      return { repository, path, diff, file: file.withSelection(selection) }
+    }
+
+    async function getStagedText(repository: Repository) {
+      const args = ['show', `:${fileName}`]
+      return (await exec(args, repository.path)).stdout
+    }
+
+    it('stages a line in the right place', async t => {
+      const { repository, file } = await setupChange(
+        t,
+        lines,
+        [...added, ...insert(lines, 32, 'new')],
+        ['+new']
+      )
+
+      await applyPatchToIndex(repository, file)
+
+      assert.equal(
+        await getStagedText(repository),
+        toText(insert(lines, 32, 'new'))
+      )
+    })
+
+    it('stages lines of several hunks in the right place', async t => {
+      const changed = insert(insert(lines, 32, 'second'), 17, 'first')
+      const { repository, file } = await setupChange(
+        t,
+        lines,
+        [...added, ...changed],
+        ['+first', '+second']
+      )
+
+      await applyPatchToIndex(repository, file)
+
+      assert.equal(await getStagedText(repository), toText(changed))
+    })
+
+    it('discards a removed line in the right place', async t => {
+      const before = insert(lines, 32, 'removed')
+      const { repository, path, diff, file } = await setupChange(
+        t,
+        before,
+        [...added, ...lines],
+        ['-removed']
+      )
+
+      await discardChangesFromSelection(
+        repository,
+        fileName,
+        diff,
+        file.selection
+      )
+
+      assert.equal(await readFile(path, 'utf8'), toText([...added, ...before]))
+    })
+
+    it('discards lines of several hunks in the right place', async t => {
+      const before = insert(lines, 32, 'removed')
+      const { repository, path, diff, file } = await setupChange(
+        t,
+        before,
+        [...added, ...insert(lines, 17, 'new')],
+        ['+new', '-removed']
+      )
+
+      await discardChangesFromSelection(
+        repository,
+        fileName,
+        diff,
+        file.selection
+      )
+
+      assert.equal(await readFile(path, 'utf8'), toText([...added, ...before]))
+    })
+  })
+
   describe('discardChangesFromSelection()', () => {
     async function getDiff(repository: Repository, filePath: string) {
       const file = new WorkingDirectoryFileChange(

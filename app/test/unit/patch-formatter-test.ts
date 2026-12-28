@@ -16,7 +16,10 @@ import {
   DiffType,
 } from '../../src/models/diff'
 import { DiffParser } from '../../src/lib/diff-parser'
-import { formatPatch } from '../../src/lib/patch-formatter'
+import {
+  formatPatch,
+  formatPatchToDiscardChanges,
+} from '../../src/lib/patch-formatter'
 import { getWorkingDirectoryDiff, convertDiff } from '../../src/lib/git'
 import { setupFixtureRepository } from '../helpers/repositories'
 
@@ -122,7 +125,7 @@ describe('patch formatting', () => {
 
       assert(patch.includes('--- a/modified-file.md\n'))
       assert(patch.includes('+++ b/modified-file.md\n'))
-      assert(patch.includes('@@ -21,6 +17,10 @@'))
+      assert(patch.includes('@@ -21,6 +21,10 @@'))
     })
 
     it('creates right patch when first and third hunk is selected', async t => {
@@ -164,7 +167,7 @@ describe('patch formatting', () => {
 
       assert(patch.includes('--- a/modified-file.md\n'))
       assert(patch.includes('+++ b/modified-file.md\n'))
-      assert(patch.includes('@@ -31,3 +31,8 @@'))
+      assert(patch.includes('@@ -31,3 +27,8 @@'))
     })
 
     it(`creates the right patch when an addition is selected but preceding deletions aren't`, async t => {
@@ -282,6 +285,26 @@ describe('patch formatting', () => {
 +added line 2
  context
 `
+      )
+    })
+
+    it('uses the right line numbers when all lines are deleted', async () => {
+      const diff = await parseDiff(
+        ['--- a/file.md', '+++ b/file.md', '@@ -1,2 +0,0 @@', '-a', '-b'].join(
+          '\n'
+        )
+      )
+      const file = new WorkingDirectoryFileChange(
+        'file.md',
+        { kind: AppFileStatusKind.Modified },
+        DiffSelection.fromInitialSelection(DiffSelectionType.All)
+      )
+
+      assert(formatPatch(file, diff).includes('@@ -1,2 +0,0 @@'))
+      assert(
+        formatPatchToDiscardChanges('file.md', diff, file.selection)?.includes(
+          '@@ -0,0 +1,2 @@'
+        )
       )
     })
 
