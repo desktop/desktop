@@ -7,7 +7,18 @@ import { Button } from '../lib/button'
 import { Octicon } from '../octicons'
 import * as octicons from '../octicons/octicons.generated'
 
+interface IDisclosureChoice {
+  readonly expanded: boolean
+  /** Failing check IDs when the choice was made; a new failure resets it. */
+  readonly failures: ReadonlySet<number>
+}
+
+/** Open/closed choices per pull request for this app session. */
+const choices = new Map<string, IDisclosureChoice>()
+
 interface ICIChecksUnitProps {
+  /** Identifies the pull request whose open/closed choice is remembered. */
+  readonly memoryKey: string
   readonly checkRuns: ReadonlyArray<IRefCheck>
   /** The status icon, title and counts shown in the disclosure button. */
   readonly summary: JSX.Element
@@ -16,31 +27,36 @@ interface ICIChecksUnitProps {
   readonly children: React.ReactNode
 }
 
-interface ICIChecksUnitState {
-  /** The user's open/closed choice, or null to open only for failures. */
-  readonly expanded: boolean | null
-}
-
 /** A pull request's checks as one collapsible unit. */
-export class CIChecksUnit extends React.Component<
-  ICIChecksUnitProps,
-  ICIChecksUnitState
-> {
-  public state: ICIChecksUnitState = { expanded: null }
-
-  private toggle = () => this.setState({ expanded: !this.isExpanded() })
-
-  private isExpanded() {
-    const { checkRuns } = this.props
-    return (
-      this.state.expanded ??
-      (checkRuns.length === 0 ||
-        checkRuns.some(
+export class CIChecksUnit extends React.Component<ICIChecksUnitProps> {
+  private getFailures() {
+    return new Set(
+      this.props.checkRuns
+        .filter(
           c =>
             c.conclusion !== null &&
             FailingCheckConclusions.includes(c.conclusion)
-        ))
+        )
+        .map(c => c.id)
     )
+  }
+
+  private toggle = () => {
+    const expanded = !this.isExpanded()
+    choices.set(this.props.memoryKey, {
+      expanded,
+      failures: this.getFailures(),
+    })
+    this.forceUpdate()
+  }
+
+  private isExpanded() {
+    const failures = this.getFailures()
+    const choice = choices.get(this.props.memoryKey)
+    return choice !== undefined &&
+      [...failures].every(id => choice.failures.has(id))
+      ? choice.expanded
+      : this.props.checkRuns.length === 0 || failures.size > 0
   }
 
   public render() {

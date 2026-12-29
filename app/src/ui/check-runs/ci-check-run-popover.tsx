@@ -390,9 +390,11 @@ export class CICheckRunPopover extends React.PureComponent<
       somePendingNoFailures,
       loading
     )
-    if (this.props.pullRequest !== undefined) {
+    const { pullRequest, repository } = this.props
+    if (pullRequest !== undefined) {
       return (
         <CIChecksUnit
+          memoryKey={`${repository.endpoint}/${repository.fullName}#${pullRequest.pullRequestNumber}`}
           checkRuns={checkRuns}
           summary={
             <>

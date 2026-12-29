@@ -257,6 +257,47 @@ describe('Current branch pull request button', () => {
     assert.ok(view.getByText('CI'))
   })
 
+  it('opens on failures and keeps a choice for the PR until a new failure', () => {
+    const failed = (ids: ReadonlyArray<number>) => ({
+      ...successfulChecks,
+      conclusion: APICheckConclusion.Failure,
+      checks: ids.map(id => ({
+        ...successfulChecks.checks[0],
+        id,
+        name: `Check ${id}`,
+        conclusion: APICheckConclusion.Failure,
+      })),
+    })
+    const pr43 = new PullRequest(
+      pr.created,
+      pr.title,
+      43,
+      pr.head,
+      pr.base,
+      pr.author,
+      pr.draft,
+      pr.body
+    )
+    const name43 = 'Show checks for pull request #43 Update docs'
+    const summary = (view: ReturnType<typeof toolbar>) =>
+      view.getByRole('button', { name: /not successful|have failed/ })
+
+    let view = toolbar(pr43, failed([1]))
+    fireEvent.click(view.getByRole('button', { name: name43 }))
+    assert.strictEqual(summary(view).getAttribute('aria-expanded'), 'true')
+    fireEvent.click(summary(view))
+    view.unmount()
+
+    view = toolbar(pr43, failed([1]))
+    fireEvent.click(view.getByRole('button', { name: name43 }))
+    assert.strictEqual(summary(view).getAttribute('aria-expanded'), 'false')
+    view.unmount()
+
+    view = toolbar(pr43, failed([1, 2]))
+    fireEvent.click(view.getByRole('button', { name: name43 }))
+    assert.strictEqual(summary(view).getAttribute('aria-expanded'), 'true')
+  })
+
   it('keeps the number, title and check status in one focusable PR button', () => {
     const view = toolbar(pr, successfulChecks)
     const button = view.getByRole('button', { name })
