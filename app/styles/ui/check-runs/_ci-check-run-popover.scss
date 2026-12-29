@@ -110,6 +110,61 @@
     }
   }
 
+  .ci-check-run-list-header.ci-checks-unit-header {
+    background-color: var(--background-color);
+    align-items: center;
+    gap: var(--spacing);
+
+    .ci-checks-unit-summary {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: var(--spacing);
+      min-width: 0;
+      height: auto;
+      margin: calc(-1 * var(--spacing)) 0 calc(-1 * var(--spacing)) calc(-1 * var(--spacing));
+      padding: var(--spacing);
+      border: 0;
+      border-radius: 0;
+      background: none;
+      color: inherit;
+      text-align: start;
+      font-size: inherit;
+
+      &:hover {
+        background-color: var(--box-hover-background-color);
+      }
+
+      > .octicon {
+        flex: none;
+        margin-left: auto;
+        color: var(--text-secondary-color);
+      }
+    }
+
+    .completeness-indicator {
+      margin-right: 0;
+
+      .octicon,
+      .donut {
+        width: 32px;
+        height: 32px;
+        margin: 0;
+      }
+    }
+
+    .ci-check-run-list-title-container {
+      min-width: 0;
+      white-space: normal;
+    }
+
+    .ci-check-run-list-title-container,
+    .title,
+    .check-run-list-summary {
+      display: block;
+    }
+  }
+
   .ci-check-run-list-container {
     overflow-y: auto;
     overflow-x: hidden;
