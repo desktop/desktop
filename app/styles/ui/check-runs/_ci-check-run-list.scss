@@ -41,3 +41,45 @@
     }
   }
 }
+
+.ci-check-run-result-group {
+  .ci-check-run-result-group-header {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-half);
+    width: 100%;
+    height: auto;
+    padding: var(--spacing-half) var(--spacing) var(--spacing-half) 52px;
+    border: 0;
+    border-bottom: var(--base-border);
+    border-radius: 0;
+    background-color: var(--background-color);
+    color: inherit;
+    font-weight: var(--font-weight-semibold);
+
+    &:hover {
+      background-color: var(--box-hover-background-color);
+    }
+
+    > .octicon:last-child {
+      margin-left: auto;
+      color: var(--text-secondary-color);
+    }
+  }
+
+  .ci-check-list-item {
+    padding-left: 66px;
+
+    &:hover {
+      background-color: var(--box-hover-background-color);
+    }
+
+    .ci-check-status-symbol {
+      margin: var(--spacing-half) 0;
+
+      .octicon {
+        width: 12px;
+      }
+    }
+  }
+}

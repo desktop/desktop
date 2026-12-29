@@ -444,6 +444,7 @@ export class CICheckRunPopover extends React.PureComponent<
       <div className="ci-check-run-list-container">
         <CICheckRunList
           checkRuns={checkRuns}
+          groupByResult={this.props.pullRequest !== undefined}
           onViewCheckDetails={this.onViewCheckDetails}
           onViewJobStep={this.onViewJobStep}
           onRerunJob={

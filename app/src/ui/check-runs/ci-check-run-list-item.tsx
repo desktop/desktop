@@ -59,6 +59,9 @@ interface ICICheckRunListItemProps {
 
   /** Callback to rerun a job*/
   readonly onRerunJob?: (checkRun: IRefCheck) => void
+
+  /** The workflow or app to name before the description, if any. */
+  readonly workflowName?: string
 }
 
 /** The CI check list item. */
@@ -139,7 +142,10 @@ export class CICheckRunListItem extends React.PureComponent<ICICheckRunListItemP
         </TooltippedContent>
 
         {isCondensedView ? null : (
-          <div className="ci-check-description">{description}</div>
+          <div className="ci-check-description">
+            {this.props.workflowName ? `${this.props.workflowName} · ` : ''}
+            {description}
+          </div>
         )}
       </div>
     )

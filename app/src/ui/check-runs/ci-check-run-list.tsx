@@ -5,7 +5,12 @@ import {
   getCheckRunsGroupedByActionWorkflowNameAndEvent,
   IRefCheck,
   isFailure,
+  FailingCheckConclusions,
 } from '../../lib/ci-checks/ci-checks'
+import { Button } from '../lib/button'
+import { Octicon } from '../octicons'
+import * as octicons from '../octicons/octicons.generated'
+import { getClassNameForCheck, getSymbolForCheck } from '../branches/ci-status'
 import { CICheckRunListItem } from './ci-check-run-list-item'
 import { FocusContainer } from '../lib/focus-container'
 import classNames from 'classnames'
@@ -40,12 +45,28 @@ interface ICICheckRunListProps {
 
   /** Callback to rerun a job*/
   readonly onRerunJob?: (checkRun: IRefCheck) => void
+
+  /** Group checks into failed, in progress, successful and skipped. */
+  readonly groupByResult?: boolean
+}
+
+const resultGroups = ['failed', 'in progress', 'successful', 'skipped']
+
+function getResultGroup(check: IRefCheck) {
+  return check.conclusion === null
+    ? 'in progress'
+    : FailingCheckConclusions.includes(check.conclusion)
+    ? 'failed'
+    : check.conclusion === 'success'
+    ? 'successful'
+    : 'skipped'
 }
 
 interface ICICheckRunListState {
   readonly checkRunGroups: Map<string, ReadonlyArray<IRefCheck>>
   readonly checkRunExpanded: string | null
   readonly hasUserToggledCheckRun: boolean
+  readonly openResultGroups: ReadonlySet<string>
 }
 
 /** The CI Check list. */
@@ -119,6 +140,7 @@ export class CICheckRunList extends React.PureComponent<
       checkRunGroups,
       checkRunExpanded,
       hasUserToggledCheckRun: currentState?.hasUserToggledCheckRun || false,
+      openResultGroups: currentState?.openResultGroups ?? new Set(['failed']),
     }
   }
 
@@ -143,8 +165,52 @@ export class CICheckRunList extends React.PureComponent<
     this.props.onCheckRunClick?.(checkRun)
   }
 
+  private toggleResultGroup = (group: string) => () => {
+    const open = new Set(this.state.openResultGroups)
+    if (!open.delete(group)) {
+      open.add(group)
+    }
+    this.setState({ openResultGroups: open })
+  }
+
+  private renderResultGroups() {
+    return resultGroups.map(group => {
+      const checks = this.props.checkRuns.filter(
+        c => getResultGroup(c) === group
+      )
+      if (checks.length === 0) {
+        return null
+      }
+      const open = this.state.openResultGroups.has(group)
+      const id = `ci-check-result-group-${group.replace(' ', '-')}`
+      return (
+        <div className="ci-check-run-result-group" key={group}>
+          <Button
+            className="ci-check-run-result-group-header"
+            ariaExpanded={open}
+            ariaControls={open ? id : undefined}
+            onClick={this.toggleResultGroup(group)}
+          >
+            <Octicon
+              className={`ci-status ci-status-${getClassNameForCheck(
+                checks[0]
+              )}`}
+              symbol={getSymbolForCheck(checks[0])}
+            />
+            {checks.length} {group} {checks.length === 1 ? 'check' : 'checks'}
+            <Octicon
+              symbol={open ? octicons.chevronUp : octicons.chevronDown}
+            />
+          </Button>
+          {open && <div id={id}>{this.renderListItems(checks, true)}</div>}
+        </div>
+      )
+    })
+  }
+
   private renderListItems = (
-    checkRuns: ReadonlyArray<IRefCheck> | undefined
+    checkRuns: ReadonlyArray<IRefCheck> | undefined,
+    showWorkflow = false
   ) => {
     if (checkRuns === undefined) {
       // This shouldn't happen as the selection is based off the keys of the map
@@ -171,6 +237,9 @@ export class CICheckRunList extends React.PureComponent<
           isCondensedView={this.props.isCondensedView}
           isHeader={false}
           hasStatusTooltip={this.props.hasStatusTooltip}
+          workflowName={
+            showWorkflow ? c.actionsWorkflow?.name ?? c.appName : undefined
+          }
         />
       )
     })
@@ -181,6 +250,10 @@ export class CICheckRunList extends React.PureComponent<
   }
 
   private renderList = (): JSX.Element | null => {
+    if (this.props.groupByResult) {
+      return <>{this.renderResultGroups()}</>
+    }
+
     const { checkRunGroups } = this.state
     const checkRunGroupNames = getCheckRunGroupNames(checkRunGroups)
     if (

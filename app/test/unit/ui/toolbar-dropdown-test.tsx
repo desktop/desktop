@@ -17,7 +17,10 @@ import { IRepositoryState } from '../../../src/lib/app-state'
 import { Dispatcher } from '../../../src/ui/dispatcher'
 import { fireEvent, render, waitFor, within } from '../../helpers/ui/render'
 import { APICheckConclusion, APICheckStatus } from '../../../src/lib/api'
-import { ICombinedRefCheck } from '../../../src/lib/ci-checks/ci-checks'
+import {
+  ICombinedRefCheck,
+  IRefCheck,
+} from '../../../src/lib/ci-checks/ci-checks'
 
 function createTestBranch(name = 'main'): Branch {
   return new Branch(
@@ -236,7 +239,46 @@ describe('Current branch pull request button', () => {
     )
     fireEvent.click(summary)
     assert.strictEqual(summary.getAttribute('aria-expanded'), 'true')
+    fireEvent.click(dialog.getByRole('button', { name: '1 successful check' }))
     assert.ok(dialog.getByText('CI'))
+  })
+
+  it('groups checks by result with only failures open', () => {
+    const check = successfulChecks.checks[0]
+    const view = toolbar(pr, {
+      ...successfulChecks,
+      conclusion: APICheckConclusion.Failure,
+      checks: [
+        {
+          ...check,
+          id: 2,
+          name: 'Lint',
+          description: 'Failed after 1m',
+          conclusion: APICheckConclusion.Failure,
+          actionsWorkflow: { name: 'CI' } as IRefCheck['actionsWorkflow'],
+        },
+        {
+          ...check,
+          id: 3,
+          name: 'Docs',
+          conclusion: APICheckConclusion.Skipped,
+        },
+        check,
+      ],
+    })
+    fireEvent.click(view.getByRole('button', { name }))
+    const dialog = within(view.getByRole('dialog'))
+    const failed = dialog.getByRole('button', { name: '1 failed check' })
+    assert.strictEqual(failed.getAttribute('aria-expanded'), 'true')
+    assert.ok(dialog.getByText('Lint'))
+    assert.ok(dialog.getByText('CI ·', { exact: false }))
+    for (const group of ['1 successful check', '1 skipped check']) {
+      const button = dialog.getByRole('button', { name: group })
+      assert.strictEqual(button.getAttribute('aria-expanded'), 'false')
+    }
+    assert.strictEqual(dialog.queryByText('Docs'), null)
+    fireEvent.click(failed)
+    assert.strictEqual(dialog.queryByText('Lint'), null)
   })
 
   it('opens failing checks without hiding Re-run', () => {
