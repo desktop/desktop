@@ -3,7 +3,10 @@ import { afterEach, before, beforeEach, describe, it, mock } from 'node:test'
 import * as React from 'react'
 import { act } from 'react-dom/test-utils'
 import { ToolbarDropdown } from '../../../src/ui/toolbar/dropdown'
-import { AgentMergeRow } from '../../../src/ui/check-runs/ci-check-run-popover'
+import {
+  AgentMergeRow,
+  clearCopilotRowChoices,
+} from '../../../src/ui/check-runs/ci-check-run-popover'
 import { AgentMergeDialog } from '../../../src/ui/check-runs/agent-merge-dialog'
 import { DialogStackContext } from '../../../src/ui/dialog/dialog'
 import { BranchDropdown } from '../../../src/ui/toolbar/branch-dropdown'
@@ -358,6 +361,7 @@ describe('Current branch pull request button', () => {
 
   const development = __DEV__
   beforeEach(() => {
+    clearCopilotRowChoices()
     focused = true
     hidden = false
     mock.method(document, 'hasFocus', () => focused)
@@ -716,7 +720,7 @@ describe('Current branch pull request button', () => {
     assert.deepStrictEqual(capabilityRequests, requests)
   })
 
-  it('starts collapsed when reopening a PR with no checks', () => {
+  it('keeps the Copilot row open when reopening a PR with no checks', () => {
     const view = toolbar(pr, null, { account: enabledAccount })
     const button = view.getByRole('button', { name })
     fireEvent.click(button)
@@ -725,7 +729,7 @@ describe('Current branch pull request button', () => {
 
     fireEvent.click(button)
     fireEvent.click(button)
-    assert.ok(view.getByRole('button', { ...disclosure, expanded: false }))
+    assert.ok(view.getByRole('button', { ...disclosure, expanded: true }))
     assert.ok(view.getByText('Checks will appear here when available'))
     assert.strictEqual(requests.length, 2)
   })
@@ -1494,6 +1498,41 @@ describe('Current branch pull request button', () => {
     })
   }
 
+  it('remembers the Copilot row open or closed for each pull request', async () => {
+    fetchCapabilities = async () => canEnroll
+    const first = render(
+      <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
+    )
+    await first.findByText(canWatch)
+    fireEvent.click(first.getByRole('button', disclosure))
+    first.unmount()
+
+    const again = render(
+      <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
+    )
+    await again.findByText(canWatch)
+    assert.ok(again.getByRole('button', { ...disclosure, expanded: true }))
+    const other = new PullRequest(
+      pr.created,
+      pr.title,
+      43,
+      pr.head,
+      pr.base,
+      pr.author,
+      pr.draft,
+      pr.body
+    )
+    again.rerender(
+      <AgentMergeRow
+        {...rowProps}
+        account={enabledAccount}
+        pullRequest={other}
+      />
+    )
+    await again.findByText(canWatch)
+    assert.ok(again.getByRole('button', { ...disclosure, expanded: false }))
+  })
+
   it('guides focus to an action only for an empty selection and blocks enrollment', async () => {
     fetchCapabilities = async () => canEnroll
     const view = toolbar(pr, successfulChecks, { account: enabledAccount })
@@ -1666,6 +1705,7 @@ describe('Current branch pull request button', () => {
     await enrolled.findByRole('group', { name: /^Actions(?! \(read-only\))/ })
     assert.strictEqual(enrolled.queryByRole('button', watchAndFix), null)
     enrolled.unmount()
+    clearCopilotRowChoices()
 
     fetchEnrollment = async () => null
     const view = await openUnenrolledRow()
@@ -2089,7 +2129,7 @@ describe('Current branch pull request button', () => {
 
     fireEvent.click(trigger)
     await view.findByText(watching)
-    fireEvent.click(view.getByRole('button', disclosure))
+    assert.ok(view.getByRole('button', { ...disclosure, expanded: true }))
     assert.ok(
       view.getByRole('checkbox', {
         name: 'Address review feedback',

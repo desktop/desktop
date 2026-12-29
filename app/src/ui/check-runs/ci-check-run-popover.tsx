@@ -169,6 +169,14 @@ const isRecoverable = (kind: AgentMergeErrorKind | null) =>
   kind === 'unavailable'
 
 type AgentMergeIdentity = Pick<IAgentMergeRowProps, 'account' | 'pullRequest'>
+/** Copilot row open/closed choices per pull request for this app session. */
+const copilotRowChoices = new Map<string, boolean>()
+
+/** Forget remembered Copilot row choices; used between tests. */
+export function clearCopilotRowChoices() {
+  copilotRowChoices.clear()
+}
+
 const agentMergeIdentity = ({ account, pullRequest }: AgentMergeIdentity) =>
   `${getAccountKey(account)}/${account.id}/${
     pullRequest.base.gitHubRepository.fullName
@@ -192,7 +200,9 @@ export class AgentMergeRow extends React.PureComponent<
     capabilities: 'loading',
     pullRequestClosed: false,
     visibilityDenied: false,
-    expanded: this.props.inDialog === true,
+    expanded:
+      this.props.inDialog === true ||
+      copilotRowChoices.get(agentMergeIdentity(this.props)) === true,
     selectedActions: null,
     draftBasis: null,
     submitting: false,
@@ -222,7 +232,8 @@ export class AgentMergeRow extends React.PureComponent<
         capabilities: 'loading',
         pullRequestClosed: false,
         visibilityDenied: false,
-        expanded: false,
+        expanded:
+          copilotRowChoices.get(agentMergeIdentity(this.props)) === true,
         selectedActions: null,
         submitting: false,
         unassigned: false,
@@ -542,6 +553,12 @@ export class AgentMergeRow extends React.PureComponent<
     this.setState(
       s => ({ expanded: !s.expanded }),
       () => {
+        if (this.props.inDialog !== true) {
+          copilotRowChoices.set(
+            agentMergeIdentity(this.props),
+            this.state.expanded
+          )
+        }
         if (
           this.state.expanded &&
           !this.state.submitting &&
