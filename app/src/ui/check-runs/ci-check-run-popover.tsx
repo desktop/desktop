@@ -797,6 +797,11 @@ export class AgentMergeRow extends React.PureComponent<
       kind => kind !== null && !isRecoverable(kind)
     )
 
+    const canWatch =
+      enrollment === null &&
+      this.canEditActions() &&
+      typeof capabilities !== 'string' &&
+      (capabilities.agentMerge?.availableActions?.length ?? 0) > 0
     const status = pullRequestClosed
       ? 'Copilot cannot watch this pull request'
       : enrollment === 'loading'
@@ -804,20 +809,37 @@ export class AgentMergeRow extends React.PureComponent<
       : enrollment === 'error'
       ? 'Could not load agent merge status'
       : enrollment === null
-      ? 'Agent merge is not enabled or not available'
-      : 'Agent merge is enabled for this pull request'
+      ? canWatch
+        ? 'Copilot can watch this pull request'
+        : 'Agent merge is not enabled or not available'
+      : 'Copilot is watching this pull request'
     const saved = typeof enrollment === 'string' ? null : enrollment
+    const permissions = getAgentMergePermissionSummary(
+      capabilities,
+      saved !== null
+    )
     return renderAgentMergeRow(
-      <span className="agent-merge-status" role="status">
-        {this.state.unassigned && (
-          <span>Copilot unassigned from this pull request.</span>
-        )}
-        {(pullRequestClosed ||
-          !this.state.unassigned ||
-          enrollment !== null) && <span>{status}</span>}
-        <span>{getAgentMergePermissionSummary(capabilities)}</span>
-        {activityMessage && <span>{activityMessage}</span>}
-        {!expanded && this.hasUnsavedChanges() && <span>Unsaved changes</span>}
+      <span className="agent-merge-status">
+        <span role="status">
+          {this.state.unassigned && (
+            <span>Copilot unassigned from this pull request.</span>
+          )}
+          {(pullRequestClosed ||
+            !this.state.unassigned ||
+            enrollment !== null) && <span>{status}</span>}
+          {canWatch && (
+            <span>
+              Copilot can monitor this pull request for failed Actions workflows
+              and merge conflicts and fix them automatically.
+            </span>
+          )}
+          {permissions !== null && <span>{permissions}</span>}
+          {activityMessage && <span>{activityMessage}</span>}
+          {!expanded && this.hasUnsavedChanges() && (
+            <span>Unsaved changes</span>
+          )}
+        </span>
+        {saved !== null && this.renderSavedActions(saved)}
       </span>,
       <>
         {sessionURL != null && (
@@ -829,7 +851,6 @@ export class AgentMergeRow extends React.PureComponent<
         {this.canRetryRead() && (
           <Button onClick={this.onTryAgain}>Try again</Button>
         )}
-        {saved !== null && this.renderSavedActions(saved)}
         {this.state.confirmingDiscard && this.hasUnsavedChanges() && (
           <div role="alertdialog" aria-labelledby={`${this.idPrefix}-discard`}>
             <p id={`${this.idPrefix}-discard`}>
@@ -864,25 +885,43 @@ export class AgentMergeRow extends React.PureComponent<
   private renderSavedActions(enrollment: IAPIAgentMergeEnrollment) {
     const { actions, unknownActions } = parseAgentMergeEnrollment(enrollment)
     const names = unknownActions.filter(isDisplayableSavedAction)
-    const known =
-      actions.length > 0
-        ? `Saved actions: ${toSentence(actions.map(getAgentMergeActionLabel))}.`
-        : names.length > 0
-        ? `Saved actions: ${toSentence(names)}.`
-        : unknownActions.length > 0
-        ? "GitHub Desktop can't show the saved actions."
-        : 'Saved actions: None.'
+    const enabled = actions.map(a => {
+      const label = getAgentMergeActionLabel(a)
+      return label.charAt(0).toLowerCase() + label.slice(1)
+    })
+    const disabled = agentMergeActions
+      .filter(a => !actions.includes(a))
+      .map(getDisabledActionSentence)
     const unknown =
-      actions.length > 0 && names.length > 0
-        ? ` Other saved actions: ${toSentence(names)}.`
+      names.length > 0
+        ? `Other saved actions: ${toSentence(names)}.`
+        : unknownActions.length > 0
+        ? "GitHub Desktop can't show some saved actions."
         : ''
 
     return (
-      <p className="agent-merge-saved-actions">
-        {known}
-        {unknown}
-      </p>
+      <span className="agent-merge-saved-actions">
+        {[
+          enabled.length > 0 ? `Copilot will ${toSentence(enabled)}.` : '',
+          ...disabled,
+          unknown,
+        ]
+          .filter(sentence => sentence !== '')
+          .join(' ')}
+      </span>
     )
+  }
+}
+
+/** GitHub.com's wording for an action Copilot won't take. */
+function getDisabledActionSentence(action: AgentMergeAction) {
+  switch (action) {
+    case 'fix_ci':
+      return 'Failed Actions workflow fixes are disabled.'
+    case 'resolve_merge_conflicts':
+      return 'Merge conflict resolution is disabled.'
+    case 'respond_to_reviewers':
+      return 'Review feedback fixes are disabled.'
   }
 }
 
@@ -891,7 +930,8 @@ function isDisplayableSavedAction(action: unknown): action is string {
 }
 
 function getAgentMergePermissionSummary(
-  capabilities: IAgentMergeRowState['capabilities']
+  capabilities: IAgentMergeRowState['capabilities'],
+  enrolled: boolean
 ) {
   if (capabilities === 'loading') {
     return 'Checking agent merge permissions…'
@@ -903,11 +943,17 @@ function getAgentMergePermissionSummary(
     return 'Agent merge permissions unavailable'
   }
 
-  const describe = (permission: boolean | null) =>
-    permission === null ? 'unknown' : permission ? 'allowed' : 'not allowed'
-  return `GitHub-reported permissions (not eligibility): enable ${describe(
-    capabilities.viewerCanEnableAgentMerge
-  )}; disable ${describe(capabilities.viewerCanDisableAgentMerge)}.`
+  const { viewerCanEnableAgentMerge: enable, viewerCanDisableAgentMerge } =
+    capabilities
+  // Only an explicit grant allows a change, so unknown permissions block it.
+  const disable = !enrolled || viewerCanDisableAgentMerge === true
+  return enable === true
+    ? disable
+      ? null
+      : "You can't unassign Copilot from this pull request."
+    : disable
+    ? "You can't change Copilot's actions on this pull request."
+    : "You can't change or unassign Copilot on this pull request."
 }
 
 function renderAgentMergeRow(

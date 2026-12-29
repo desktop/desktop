@@ -240,14 +240,17 @@ describe('Current branch pull request button', () => {
   // jsdom 31 omits the space between the number and the status icon's label.
   const badgeName = /^#42 ?Checks: Successful$/
   const loading = 'Checking agent merge status…'
-  const watching = 'Agent merge is enabled for this pull request'
+  const watching = 'Copilot is watching this pull request'
   const notFound = 'Agent merge is not enabled or not available'
+  const canWatch = 'Copilot can watch this pull request'
   const cannotWatch = 'Copilot cannot watch this pull request'
   const permissionsLoading = 'Checking agent merge permissions…'
   const permissionsUnavailable = 'Agent merge permissions unavailable'
-  const permissionsPrefix = 'GitHub-reported permissions (not eligibility):'
-  const permissions = `${permissionsPrefix} enable not allowed; disable not allowed.`
-  const savedActions = /saved actions/i
+  const permissions = "You can't change Copilot's actions on this pull request."
+  const cannotUnassign = "You can't unassign Copilot from this pull request."
+  const cannotChangeOrUnassign =
+    "You can't change or unassign Copilot on this pull request."
+  const savedActions = /Copilot will|disabled\./
   const disclosure = {
     name: /^(Copilot|Checking agent merge|Could not load agent merge|Agent merge)/,
   }
@@ -605,7 +608,7 @@ describe('Current branch pull request button', () => {
     const status = dialog.getByRole('status')
     assert.ok(await within(status).findByText(watching))
     const summary = dialog.getByText(
-      'Saved actions: Fix failed Actions workflows.'
+      'Copilot will fix failed Actions workflows. Merge conflict resolution is disabled. Review feedback fixes are disabled.'
     )
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
     assert.strictEqual(dialog.queryByText(explanation), null)
@@ -616,11 +619,20 @@ describe('Current branch pull request button', () => {
   for (const [actions, summary] of [
     [
       ['respond_to_reviewers', 'future_action', 'fix_ci'],
-      'Saved actions: Fix failed Actions workflows and Address review feedback. Other saved actions: future_action.',
+      'Copilot will fix failed Actions workflows and address review feedback. Merge conflict resolution is disabled. Other saved actions: future_action.',
     ],
-    [['resolve_merge_conflicts'], 'Saved actions: Resolve merge conflicts.'],
-    [['future_action'], 'Saved actions: future_action.'],
-    [[], 'Saved actions: None.'],
+    [
+      ['resolve_merge_conflicts'],
+      'Copilot will resolve merge conflicts. Failed Actions workflow fixes are disabled. Review feedback fixes are disabled.',
+    ],
+    [
+      ['future_action'],
+      'Failed Actions workflow fixes are disabled. Merge conflict resolution is disabled. Review feedback fixes are disabled. Other saved actions: future_action.',
+    ],
+    [
+      [],
+      'Failed Actions workflow fixes are disabled. Merge conflict resolution is disabled. Review feedback fixes are disabled.',
+    ],
   ] as const) {
     it(`shows confirmed saved scope for ${
       actions.join(', ') || 'no actions'
@@ -634,7 +646,7 @@ describe('Current branch pull request button', () => {
       assert.ok(await view.findByText(summary))
       const status = within(view.getByRole('status'))
       assert.ok(status.getByText(watching))
-      assert.ok(await status.findByText(permissions))
+      assert.ok(await status.findByText(cannotChangeOrUnassign))
       fireEvent.click(view.getByRole('button', disclosure))
       const group = within(view.getByRole('group', checklist))
       const knownActions = [
@@ -685,7 +697,11 @@ describe('Current branch pull request button', () => {
         })
         .matches(':disabled')
     )
-    assert.ok(view.getByText('Saved actions: Fix failed Actions workflows.'))
+    assert.ok(
+      view.getByText(
+        'Copilot will fix failed Actions workflows. Merge conflict resolution is disabled. Review feedback fixes are disabled.'
+      )
+    )
 
     fetchCapabilities = async () => ({
       ...capabilities,
@@ -693,7 +709,7 @@ describe('Current branch pull request button', () => {
     })
     setFocus(false)
     setFocus(true)
-    assert.ok(await view.findByText(permissions))
+    assert.ok(await view.findByText(cannotChangeOrUnassign))
     assert.ok(group.getByText(unavailableActions))
     assert.strictEqual(group.queryByText(noAvailableActions), null)
     assert.ok(
@@ -779,7 +795,7 @@ describe('Current branch pull request button', () => {
     }
     assert.ok(
       view.getByText(
-        /Saved actions: Fix failed Actions workflows and Resolve merge conflicts/
+        /Copilot will fix failed Actions workflows and resolve merge conflicts\./
       )
     )
     fireEvent.click(view.getByRole('button', disclosure))
@@ -1037,7 +1053,7 @@ describe('Current branch pull request button', () => {
       ...enrollment,
       allowed_actions: ['resolve_merge_conflicts', 'new_saved_action'],
     })
-    await view.findByText(/Saved actions: Resolve merge conflicts/)
+    await view.findByText(/Copilot will resolve merge conflicts\./)
     assert.strictEqual(row.current?.state.selectedActions, null)
     assert.ok(
       view.getByRole('checkbox', {
@@ -1270,7 +1286,9 @@ describe('Current branch pull request button', () => {
     const view = toolbar(pr, successfulChecks, { account: enabledAccount })
     fireEvent.click(view.getByRole('button', { name }))
     assert.ok(
-      await view.findByText('Saved actions: Fix failed Actions workflows.')
+      await view.findByText(
+        'Copilot will fix failed Actions workflows. Merge conflict resolution is disabled. Review feedback fixes are disabled.'
+      )
     )
     assert.ok(view.getByText(permissionsLoading))
     fireEvent.click(view.getByRole('button', disclosure))
@@ -1363,7 +1381,7 @@ describe('Current branch pull request button', () => {
         {...props}
       />
     )
-    await view.findByText(notFound)
+    await view.findByText(canWatch)
     fireEvent.click(view.getByRole('button', disclosure))
     await view.findByRole('button', watchAndFix)
     return view
@@ -1450,7 +1468,7 @@ describe('Current branch pull request button', () => {
     fetchCapabilities = async () => canEnroll
     const view = toolbar(pr, successfulChecks, { account: enabledAccount })
     fireEvent.click(view.getByRole('button', { name }))
-    await view.findByText(/enable allowed/)
+    await view.findByText(canWatch)
     fireEvent.click(view.getByRole('button', disclosure))
     const first = view.getByRole('checkbox', {
       name: 'Fix failed Actions workflows',
@@ -1506,7 +1524,11 @@ describe('Current branch pull request button', () => {
       allowed_actions: ['respond_to_reviewers'],
     })
     assert.ok(await view.findByText(watching))
-    assert.ok(view.getByText('Saved actions: Address review feedback.'))
+    assert.ok(
+      view.getByText(
+        'Copilot will address review feedback. Failed Actions workflow fixes are disabled. Merge conflict resolution is disabled.'
+      )
+    )
     assert.strictEqual(view.queryByRole('button', watchAndFix), null)
     await waitFor(() => assert.strictEqual(requests.length, 2))
     assert.strictEqual(capabilityRequests.length, 2)
@@ -1534,7 +1556,7 @@ describe('Current branch pull request button', () => {
       updateEnrollment = result
       fireEvent.click(view.getByRole('button', watchAndFix))
       assert.strictEqual((await view.findByRole('alert')).textContent, message)
-      assert.ok(view.getByText(notFound))
+      assert.ok(view.getByText(canWatch))
       assert.strictEqual(view.queryByText(savedActions), null)
       assert.strictEqual(requests.length, 1)
       assert.ok(
@@ -1617,8 +1639,11 @@ describe('Current branch pull request button', () => {
     fetchEnrollment = () => pending.promise
     setFocus(false)
     setFocus(true)
-    const granted = `${permissionsPrefix} enable allowed; disable not allowed.`
-    assert.ok(await view.findByText(granted))
+    // Everything is granted for an unenrolled PR, so no permission line shows.
+    await waitFor(() =>
+      assert.strictEqual(view.queryByText(permissionsLoading) === null, true)
+    )
+    assert.strictEqual(capabilityRequests.length, 2)
     assert.ok(view.getByText(loading))
     assert.strictEqual(view.queryAllByRole('button', watchAndFix).length, 0)
 
@@ -1653,7 +1678,7 @@ describe('Current branch pull request button', () => {
         pullRequest={nextPR}
       />
     )
-    await view.findByText(notFound)
+    await view.findByText(canWatch)
     pending.resolve(enrollment)
     await pending.promise
     await new Promise(resolve => setTimeout(resolve, 0))
@@ -1702,7 +1727,7 @@ describe('Current branch pull request button', () => {
     }
     fetchEnrollment = async () => saved
     pending.resolve(saved)
-    await view.findByText(/Saved actions: .*Address review feedback/)
+    await view.findByText(/Copilot will .*address review feedback/)
     assert.strictEqual(view.queryByText(unsaved), null)
   })
 
@@ -1737,7 +1762,9 @@ describe('Current branch pull request button', () => {
     const trigger = view.getByRole('button', { name })
     fireEvent.click(trigger)
     await view.findByText(watching)
-    await waitFor(() => assert.strictEqual(view.queryByText(loading), null))
+    await waitFor(() =>
+      assert.strictEqual(view.queryByText(loading) === null, true)
+    )
     fireEvent.click(view.getByRole('button', disclosure))
     const review = view.getByRole('checkbox', {
       name: 'Address review feedback',
@@ -2215,9 +2242,11 @@ describe('Current branch pull request button', () => {
     )
     await view.findByText(watching)
     fireEvent.click(view.getByRole('button', disclosure))
-    await waitFor(() => assert.strictEqual(view.queryByText(loading), null))
     await waitFor(() =>
-      assert.strictEqual(view.queryByText(permissionsLoading), null)
+      assert.strictEqual(view.queryByText(loading) === null, true)
+    )
+    await waitFor(() =>
+      assert.strictEqual(view.queryByText(permissionsLoading) === null, true)
     )
     return view
   }
@@ -2294,13 +2323,14 @@ describe('Current branch pull request button', () => {
 
   it('requires fresh enrollment and explicit disable permission', async () => {
     const view = await openEnrolledRow([], canEnroll)
+    assert.ok(view.getByText(cannotUnassign))
     assert.strictEqual(view.queryByRole('button', unassign), null)
     const pending = deferred<IAPIAgentMergeEnrollment>()
     fetchEnrollment = () => pending.promise
     fetchCapabilities = async () => canDisable
     setFocus(false)
     setFocus(true)
-    await view.findByText(/disable allowed/)
+    await view.findByText(permissions)
     assert.strictEqual(view.queryByRole('button', unassign), null)
     pending.resolve(enrollment)
     await view.findByRole('button', unassign)
@@ -2311,7 +2341,7 @@ describe('Current branch pull request button', () => {
     setFocus(false)
     setFocus(true)
     assert.strictEqual(view.queryByRole('button', unassign), null)
-    await view.findByText(/disable unknown/)
+    await view.findByText(cannotChangeOrUnassign)
     assert.strictEqual(view.queryByRole('button', unassign), null)
   })
 
@@ -2372,7 +2402,7 @@ describe('Current branch pull request button', () => {
     pending.resolve({ ...enrollment, allowed_actions: next })
     assert.ok(
       await view.findByText(
-        /Saved actions: Resolve merge conflicts and Address review feedback/
+        /Copilot will resolve merge conflicts and address review feedback\./
       )
     )
     await waitFor(() => assert.strictEqual(requests.length, 2))
@@ -2542,7 +2572,7 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(view.queryByRole('button', { name: 'Try again' }), null)
     assert.ok(
       view.getByText(
-        /Saved actions: Fix failed Actions workflows and Resolve merge conflicts/
+        /Copilot will fix failed Actions workflows and resolve merge conflicts\./
       )
     )
     assert.ok(
@@ -2636,7 +2666,7 @@ describe('Current branch pull request button', () => {
     assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
     assert.ok(
       view.getByText(
-        /Saved actions: Fix failed Actions workflows and Resolve merge conflicts/
+        /Copilot will fix failed Actions workflows and resolve merge conflicts\./
       )
     )
   })
@@ -2748,7 +2778,7 @@ describe('Current branch pull request button', () => {
       ...capabilities,
       viewerCanDisableAgentMerge: true,
     })
-    const granted = `${permissionsPrefix} enable not allowed; disable allowed.`
+    const granted = permissions
     assert.ok(await view.findByText(granted))
     const button = view.getByRole('button', unassign)
     assert.deepStrictEqual(interactive(view), [
@@ -2817,7 +2847,7 @@ describe('Current branch pull request button', () => {
       agentMerge: { availableActions: ['RESOLVE_MERGE_CONFLICTS'] },
     })
     view.update(pr, otherAccount)
-    const summary = `${permissionsPrefix} enable unknown; disable not allowed.`
+    const summary = cannotChangeOrUnassign
     assert.ok(await view.findByText(summary))
     await view.findByText(watching)
     fireEvent.click(view.getByRole('button', disclosure))
@@ -3272,7 +3302,7 @@ describe('Current branch pull request button', () => {
     let dismissed = 0
     const view = await renderAgentMergeDialog(t, () => dismissed++)
     await view.findByText(selectionRequired)
-    assert.ok(view.getByText(notFound))
+    assert.ok(view.getByText(canWatch))
     assert.ok(view.getByRole('dialog', { name: 'Agent merge for #42' }))
     assert.strictEqual(
       view.getByRole('button', watchAndFix).getAttribute('aria-disabled'),
@@ -3357,7 +3387,9 @@ describe('Current branch pull request button', () => {
       />
     )
     const fix = { name: 'Fix failed Actions workflows' }
-    await waitFor(() => assert.strictEqual(view.queryByText(loading), null))
+    await waitFor(() =>
+      assert.strictEqual(view.queryByText(loading) === null, true)
+    )
     for (const details of view.getAllByRole('button', disclosure)) {
       if (details.getAttribute('aria-expanded') !== 'true') {
         fireEvent.click(details)

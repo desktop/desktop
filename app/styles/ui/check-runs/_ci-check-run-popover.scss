@@ -65,13 +65,13 @@
     .agent-merge-status {
       min-width: 0;
 
-      > span {
+      span {
         display: block;
         color: var(--text-secondary-color);
       }
 
-      > span:first-child {
-        color: inherit;
+      [role='status'] > span:first-child {
+        color: var(--text-color);
         font-weight: var(--font-weight-semibold);
       }
     }
