@@ -1462,17 +1462,55 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(view.queryByText(cannotWatch), null)
   })
 
-  it('guides focus to an action and blocks enrollment with an empty selection', async () => {
+  for (const [offered, expected] of [
+    [['RESPOND_TO_REVIEWERS', 'FIX_CI'], ['fix_ci']],
+    [
+      ['FUTURE_ACTION', 'RESPOND_TO_REVIEWERS', 'FIX_CI_LATER'],
+      ['respond_to_reviewers'],
+    ],
+  ] as const) {
+    it(`enrolls with one click using ${expected} when ${offered} are offered`, async () => {
+      fetchCapabilities = async () => ({
+        ...canEnroll,
+        agentMerge: { availableActions: offered },
+      })
+      updateEnrollment = async () => enrollment
+      const view = render(
+        <AgentMergeRow
+          {...rowProps}
+          account={enabledAccount}
+          pullRequest={pr}
+        />
+      )
+      await view.findByText(canWatch)
+      const toggle = view.getByRole('button', disclosure)
+      const button = view.getByRole('button', watchAndFix)
+      assert.strictEqual(toggle.contains(button), false)
+      fetchEnrollment = async () => enrollment
+      fireEvent.click(button)
+      assert.ok(await view.findByText(watching))
+      assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
+      assert.deepStrictEqual(updates, [[remote, 42, expected]])
+    })
+  }
+
+  it('guides focus to an action only for an empty selection and blocks enrollment', async () => {
     fetchCapabilities = async () => canEnroll
     const view = toolbar(pr, successfulChecks, { account: enabledAccount })
     fireEvent.click(view.getByRole('button', { name }))
     await view.findByText(canWatch)
-    fireEvent.click(view.getByRole('button', disclosure))
+    const button = view.getByRole('button', watchAndFix)
+    assert.strictEqual(button.getAttribute('aria-disabled'), null)
+    const toggle = view.getByRole('button', disclosure)
+    toggle.focus()
+    fireEvent.click(toggle)
     const first = view.getByRole('checkbox', {
       name: 'Fix failed Actions workflows',
+      checked: true,
     })
-    const button = view.getByRole('button', watchAndFix)
-    assert.ok(first === document.activeElement, 'first action receives focus')
+    assert.ok(toggle === document.activeElement, 'expanding keeps focus')
+    fireEvent.click(first)
+    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
     assert.strictEqual(
       first.getAttribute('aria-describedby'),
       button.getAttribute('aria-describedby')
@@ -1485,7 +1523,13 @@ describe('Current branch pull request button', () => {
     fireEvent.click(button)
     assert.strictEqual(updates.length, 0)
 
-    fireEvent.click(first)
+    fireEvent.click(toggle)
+    fireEvent.click(toggle)
+    const refocused = view.getByRole('checkbox', {
+      name: 'Fix failed Actions workflows',
+    })
+    assert.ok(refocused === document.activeElement, 'first action has focus')
+    fireEvent.click(refocused)
     assert.strictEqual(view.queryByText(selectionRequired), null)
     assert.strictEqual(button.getAttribute('aria-disabled'), null)
   })
@@ -1493,11 +1537,14 @@ describe('Current branch pull request button', () => {
   it('enrolls an unenrolled pull request once with the selected offered actions', async () => {
     const view = await openUnenrolledRow()
     const button = view.getByRole('button', watchAndFix)
-    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
     assert.strictEqual(
       view.getAllByRole('checkbox', { checked: false }).length,
-      2
+      1
     )
+    fireEvent.click(
+      view.getByRole('checkbox', { name: 'Fix failed Actions workflows' })
+    )
+    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
     fireEvent.click(
       view.getByRole('checkbox', { name: 'Address review feedback' })
     )
@@ -1548,9 +1595,6 @@ describe('Current branch pull request button', () => {
   ] as const) {
     it(`reports ${label} without implying enrollment and allows another attempt`, async () => {
       const view = await openUnenrolledRow()
-      fireEvent.click(
-        view.getByRole('checkbox', { name: 'Fix failed Actions workflows' })
-      )
       updateEnrollment = result
       fireEvent.click(view.getByRole('button', watchAndFix))
       assert.strictEqual((await view.findByRole('alert')).textContent, message)
@@ -1582,6 +1626,10 @@ describe('Current branch pull request button', () => {
     [
       'no actions are offered',
       () => ({ agentMerge: { availableActions: [] } }),
+    ],
+    [
+      'only unknown actions are offered',
+      () => ({ agentMerge: { availableActions: ['FUTURE_ACTION'] } }),
     ],
   ] as const) {
     it(`offers no Watch and fix when ${label}`, async () => {
@@ -1684,7 +1732,7 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(view.queryByRole('alert'), null)
     fireEvent.click(view.getByRole('button', disclosure))
     const button = await view.findByRole('button', watchAndFix)
-    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
+    assert.strictEqual(button.getAttribute('aria-disabled'), null)
     assert.strictEqual(
       view.queryByRole('button', { name: 'Enabling agent merge…' }),
       null
@@ -2538,7 +2586,6 @@ describe('Current branch pull request button', () => {
   it('does not retry an uncertain enrollment based on a 404', async () => {
     const view = await openUnenrolledRow()
     const action = { name: 'Fix failed Actions workflows' }
-    fireEvent.click(view.getByRole('checkbox', action))
     updateEnrollment = async () => {
       throw new TypeError('offline')
     }
@@ -3299,16 +3346,19 @@ describe('Current branch pull request button', () => {
     updateEnrollment = async () => enrollment
     let dismissed = 0
     const view = await renderAgentMergeDialog(t, () => dismissed++)
-    await view.findByText(selectionRequired)
+    await view.findByRole('checkbox', {
+      name: 'Fix failed Actions workflows',
+      checked: true,
+    })
     assert.ok(view.getByText(canWatch))
     assert.ok(view.getByRole('dialog', { name: 'Agent merge for #42' }))
     assert.strictEqual(
       view.getByRole('button', watchAndFix).getAttribute('aria-disabled'),
-      'true'
+      null
     )
 
     fireEvent.click(
-      view.getByRole('checkbox', { name: 'Fix failed Actions workflows' })
+      view.getByRole('checkbox', { name: 'Address review feedback' })
     )
     const close = () =>
       fireEvent.click(view.getByText('Close', { selector: '[type=submit]' }))
@@ -3321,7 +3371,9 @@ describe('Current branch pull request button', () => {
     fetchEnrollment = async () => enrollment
     fireEvent.click(view.getByRole('button', watchAndFix))
     await view.findByText(watching)
-    assert.deepStrictEqual(updates, [[remote, 42, ['fix_ci']]])
+    assert.deepStrictEqual(updates, [
+      [remote, 42, ['fix_ci', 'respond_to_reviewers']],
+    ])
     await view.findByRole('button', { name: 'Apply' })
     close()
     assert.strictEqual(dismissed, 1)
