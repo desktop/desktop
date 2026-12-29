@@ -836,7 +836,7 @@ export class AgentMergeRow extends React.PureComponent<
           {permissions !== null && <span>{permissions}</span>}
           {activityMessage && <span>{activityMessage}</span>}
           {!expanded && this.hasUnsavedChanges() && (
-            <span>Unsaved changes</span>
+            <span className="agent-merge-badge">Unsaved changes</span>
           )}
         </span>
         {saved !== null && this.renderSavedActions(saved)}
@@ -999,6 +999,14 @@ function renderAgentMergeRow(
   const selectionDescription = selectionRequired
     ? `${idPrefix}-selection-required`
     : undefined
+  const unsaved =
+    saved === null || selectedActions === null
+      ? []
+      : actions.filter(
+          action =>
+            saved.allowed_actions.includes(action) !==
+            selectedActions.includes(action)
+        )
   const showUpdate =
     !pullRequestClosed &&
     (operation === 'update' || (editable && actions.length > 0))
@@ -1022,21 +1030,17 @@ function renderAgentMergeRow(
       {controls}
       {expanded && (
         <div id={settingsId} className="agent-merge-settings">
-          <p>
-            With agent merge, Copilot can help fix failing checks and address
-            review feedback as it comes in.
-          </p>
           {(saved !== null || editable || selectedActions !== null) && (
             <fieldset disabled={!editable || submitting}>
               <legend>
-                {editable ? 'Actions (local draft)' : 'Actions (read-only)'}
+                {editable ? 'Actions' : 'Actions (read-only)'}
+                {editable && unsaved.length > 0 && (
+                  <span className="agent-merge-badge">
+                    Local draft · {unsaved.length} unsaved{' '}
+                    {unsaved.length === 1 ? 'change' : 'changes'}
+                  </span>
+                )}
               </legend>
-              {editable && (
-                <p>
-                  Changes are local only. A refresh may discard them if GitHub
-                  Desktop can't confirm the same actions and permissions.
-                </p>
-              )}
               {available === null ? (
                 <p>
                   {capabilities === 'loading'
@@ -1054,22 +1058,37 @@ function renderAgentMergeRow(
                 ) ? (
                 <p>Some available actions aren't shown in GitHub Desktop.</p>
               ) : null}
-              {actions.map(action => (
-                <Checkbox
-                  key={action}
-                  ref={action === actions[0] ? firstAction : undefined}
-                  ariaDescribedBy={
-                    action === actions[0] ? selectionDescription : undefined
-                  }
-                  label={getAgentMergeActionLabel(action)}
-                  onChange={onActionChange(action)}
-                  value={
-                    selected.includes(action)
-                      ? CheckboxValue.On
-                      : CheckboxValue.Off
-                  }
-                />
-              ))}
+              {actions.map(action => {
+                const notSavedId = `${idPrefix}-${action}-not-saved`
+                const describedBy = [
+                  action === actions[0] ? selectionDescription : undefined,
+                  unsaved.includes(action) ? notSavedId : undefined,
+                ].filter(id => id !== undefined)
+                return (
+                  <div key={action} className="agent-merge-option">
+                    <Checkbox
+                      ref={action === actions[0] ? firstAction : undefined}
+                      ariaDescribedBy={
+                        describedBy.length > 0
+                          ? describedBy.join(' ')
+                          : undefined
+                      }
+                      label={getAgentMergeActionLabel(action)}
+                      onChange={onActionChange(action)}
+                      value={
+                        selected.includes(action)
+                          ? CheckboxValue.On
+                          : CheckboxValue.Off
+                      }
+                    />
+                    {unsaved.includes(action) && (
+                      <span id={notSavedId} className="agent-merge-badge">
+                        Not saved
+                      </span>
+                    )}
+                  </div>
+                )
+              })}
               {readOnlySavedActions.map(action => {
                 const known = agentMergeActions.find(known => known === action)
                 return (
@@ -1086,6 +1105,13 @@ function renderAgentMergeRow(
                   />
                 )
               })}
+              {editable && (
+                <p className="agent-merge-helper">
+                  {saved === null
+                    ? 'Watch and fix starts with these actions.'
+                    : 'Changes are local until applied. A refresh may discard the draft.'}
+                </p>
+              )}
             </fieldset>
           )}
           {readOnlySavedActions.length > 0 && (
@@ -1098,12 +1124,19 @@ function renderAgentMergeRow(
               )}
             </div>
           )}
-          {showUpdate && (
-            <>
-              <p id={`${idPrefix}-selection-required`} aria-live="polite">
-                {selectionRequired ? 'Select at least one action.' : null}
-              </p>
+          <div className="agent-merge-footer">
+            {(onUnassign !== undefined || operation === 'disable') && (
               <Button
+                className="agent-merge-unassign"
+                onClick={onUnassign}
+                disabled={submitting}
+              >
+                {operation === 'disable' ? 'Unassigning…' : 'Unassign Copilot'}
+              </Button>
+            )}
+            {showUpdate && (
+              <Button
+                className="agent-merge-apply"
                 onClick={onSubmit}
                 disabled={submitting || typeof submission === 'string'}
                 ariaDescribedBy={selectionDescription}
@@ -1116,16 +1149,17 @@ function renderAgentMergeRow(
                   ? 'Applying…'
                   : 'Apply'}
               </Button>
-              {saved !== null && !submitting && submission === 'unchanged' && (
-                <p>No changes to apply.</p>
-              )}
-            </>
+            )}
+          </div>
+          {showUpdate && (
+            <p id={`${idPrefix}-selection-required`} aria-live="polite">
+              {selectionRequired ? 'Select at least one action.' : null}
+            </p>
           )}
-          {(onUnassign !== undefined || operation === 'disable') && (
-            <Button onClick={onUnassign} disabled={submitting}>
-              {operation === 'disable' ? 'Unassigning…' : 'Unassign Copilot'}
-            </Button>
-          )}
+          {showUpdate &&
+            saved !== null &&
+            !submitting &&
+            submission === 'unchanged' && <p>No changes to apply.</p>}
           {writeError !== null && <p role="alert">{writeError}</p>}
         </div>
       )}

@@ -583,24 +583,22 @@ describe('Current branch pull request button', () => {
     assert.ok(dialog.getByText(loading))
     assert.strictEqual(dialog.queryByText(savedActions), null)
     const toggle = dialog.getByRole('button', disclosure)
-    const explanation = /Copilot can help fix failing checks/
     assert.strictEqual(toggle.tagName, 'BUTTON')
     assert.strictEqual(toggle.tabIndex, 0)
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
-    assert.strictEqual(dialog.queryByText(explanation), null)
+    assert.strictEqual(toggle.getAttribute('aria-controls'), null)
 
     fireEvent.click(toggle)
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'true')
-    assert.strictEqual(
-      toggle.getAttribute('aria-controls'),
-      dialog.getByText(explanation).parentElement?.id
+    assert.ok(
+      document.getElementById(toggle.getAttribute('aria-controls') ?? '')
     )
     assert.strictEqual(dialog.queryByRole('group', checklist), null)
     assert.ok(dialog.getByRole('button', { name: /checks have passed/ }))
 
     fireEvent.click(toggle)
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
-    assert.strictEqual(dialog.queryByText(explanation), null)
+    assert.strictEqual(toggle.getAttribute('aria-controls'), null)
     assert.strictEqual(dialog.queryByRole('group', checklist), null)
     assert.strictEqual(requests.length, 1)
     assert.ok(dialog.getByRole('button', { name: /checks have passed/ }))
@@ -611,7 +609,7 @@ describe('Current branch pull request button', () => {
       'Copilot will fix failed Actions workflows. Merge conflict resolution is disabled. Review feedback fixes are disabled.'
     )
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
-    assert.strictEqual(dialog.queryByText(explanation), null)
+    assert.strictEqual(toggle.getAttribute('aria-controls'), null)
     assert.ok(status.closest('.ci-check-run-agent-merge')?.contains(summary))
     assert.strictEqual(status.contains(summary), false)
   })
@@ -751,7 +749,7 @@ describe('Current branch pull request button', () => {
     await view.findByText(watching)
     fireEvent.click(view.getByRole('button', disclosure))
     const group = await view.findByRole('group', {
-      name: 'Actions (local draft)',
+      name: /^Actions(?! \(read-only\))/,
     })
     assert.ok(!group.matches(':disabled'))
     const fix = view.getByRole('checkbox', {
@@ -854,7 +852,7 @@ describe('Current branch pull request button', () => {
       })
       setFocus(false)
       setFocus(true)
-      await view.findByRole('group', { name: 'Actions (local draft)' })
+      await view.findByRole('group', { name: /^Actions(?! \(read-only\))/ })
       assert.ok(
         view.getByRole('checkbox', {
           name: 'Address review feedback',
@@ -885,7 +883,7 @@ describe('Current branch pull request button', () => {
     })
     setFocus(false)
     setFocus(true)
-    await view.findByRole('group', { name: 'Actions (local draft)' })
+    await view.findByRole('group', { name: /^Actions(?! \(read-only\))/ })
     assert.strictEqual(
       view.queryByRole('checkbox', { name: 'Address review feedback' }),
       null
@@ -918,7 +916,7 @@ describe('Current branch pull request button', () => {
       agentMerge: { availableActions: ['FIX_CI'] },
     })
     fireEvent.click(view.getByRole('button', { name: 'Try again' }))
-    await view.findByRole('group', { name: 'Actions (local draft)' })
+    await view.findByRole('group', { name: /^Actions(?! \(read-only\))/ })
     assert.ok(view.getByRole('checkbox', fixCI))
     assert.strictEqual(view.queryByRole('button', { name: 'Try again' }), null)
     assert.strictEqual(capabilityRequests.length, 4)
@@ -969,7 +967,7 @@ describe('Current branch pull request button', () => {
       assert.strictEqual(view.queryByText('Unsaved changes'), null)
       fireEvent.click(view.getByRole('button', disclosure))
       assert.ok(
-        await view.findByRole('group', { name: 'Actions (local draft)' })
+        await view.findByRole('group', { name: /^Actions(?! \(read-only\))/ })
       )
       assert.ok(
         view.getByRole('checkbox', {
@@ -1123,7 +1121,7 @@ describe('Current branch pull request button', () => {
     fetchCapabilities = async () => granted
     setFocus(false)
     setFocus(true)
-    await view.findByRole('group', { name: 'Actions (local draft)' })
+    await view.findByRole('group', { name: /^Actions(?! \(read-only\))/ })
     assert.ok(
       view.getByRole('checkbox', {
         name: 'Address review feedback',
@@ -1158,7 +1156,7 @@ describe('Current branch pull request button', () => {
     fetchEnrollment = async () => enrollment
     fetchCapabilities = async () => granted
     setFocus(true)
-    await view.findByRole('group', { name: 'Actions (local draft)' })
+    await view.findByRole('group', { name: /^Actions(?! \(read-only\))/ })
     assert.ok(
       view.getByRole('checkbox', {
         name: 'Address review feedback',
@@ -1617,7 +1615,7 @@ describe('Current branch pull request button', () => {
     )
     await enrolled.findByText(watching)
     fireEvent.click(enrolled.getByRole('button', disclosure))
-    await enrolled.findByRole('group', { name: 'Actions (local draft)' })
+    await enrolled.findByRole('group', { name: /^Actions(?! \(read-only\))/ })
     assert.strictEqual(enrolled.queryByRole('button', watchAndFix), null)
     enrolled.unmount()
 
@@ -2625,7 +2623,7 @@ describe('Current branch pull request button', () => {
       assert.strictEqual(view.queryByRole('button', apply), null)
 
       second()
-      await view.findByRole('group', { name: 'Actions (local draft)' })
+      await view.findByRole('group', { name: /^Actions(?! \(read-only\))/ })
       assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
       updateEnrollment = async () => enrollment
       fetchEnrollment = async () => enrollment
@@ -2660,7 +2658,7 @@ describe('Current branch pull request button', () => {
       allowed_actions: ['fix_ci', 'resolve_merge_conflicts', 'future_action'],
     })
     setFocus(true)
-    await view.findByRole('group', { name: 'Actions (local draft)' })
+    await view.findByRole('group', { name: /^Actions(?! \(read-only\))/ })
     stale.resolve({ ...enrollment, allowed_actions: ['respond_to_reviewers'] })
     await new Promise(resolve => setImmediate(resolve))
     assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
@@ -2681,7 +2679,7 @@ describe('Current branch pull request button', () => {
     fireEvent.click(button)
     assert.strictEqual(updates.length, 0)
     setFocus(true)
-    await view.findByRole('group', { name: 'Actions (local draft)' })
+    await view.findByRole('group', { name: /^Actions(?! \(read-only\))/ })
     updateEnrollment = async () => enrollment
     fireEvent.click(view.getByRole('button', apply))
     assert.strictEqual(updates.length, 1)

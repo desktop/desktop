@@ -93,9 +93,55 @@
     }
 
     .agent-merge-settings > p,
-    .agent-merge-saved-actions {
+    .agent-merge-saved-actions,
+    .agent-merge-helper {
       margin: 0;
       color: var(--text-secondary-color);
+    }
+
+    legend {
+      padding: 0;
+      display: flex;
+      align-items: center;
+      gap: var(--spacing-half);
+      font-weight: var(--font-weight-semibold);
+    }
+
+    .agent-merge-option {
+      display: flex;
+      align-items: center;
+      gap: var(--spacing-half);
+    }
+
+    .agent-merge-status .agent-merge-badge,
+    .agent-merge-badge {
+      display: inline-block;
+      width: fit-content;
+      padding: 0 var(--spacing-half);
+      border: 1px solid var(--dialog-warning-color);
+      border-radius: var(--border-radius);
+      background-color: var(--banner-warning-background);
+      color: var(--dialog-warning-color);
+      font-size: var(--font-size-xs);
+      font-weight: normal;
+    }
+
+    .agent-merge-footer {
+      display: flex;
+      justify-content: space-between;
+      margin-top: var(--spacing);
+
+      &:empty {
+        display: none;
+      }
+    }
+
+    .agent-merge-apply {
+      margin-left: auto;
+    }
+
+    .agent-merge-unassign {
+      color: var(--error-color);
     }
 
     .copilot-slot {
