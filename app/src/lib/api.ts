@@ -808,6 +808,10 @@ function toGitHubIsoDateString(date: Date) {
   return date.toISOString().replace(/\.\d{3}Z$/, 'Z')
 }
 
+function getAgentMergePath(owner: string, name: string, prNumber: number) {
+  return `/agents/repos/${owner}/${name}/pulls/${prNumber}/agent-merge`
+}
+
 interface IAPIAliveSignedChannel {
   readonly channel_name: string
   readonly signed_channel: string
@@ -1342,11 +1346,31 @@ export class API {
   ): Promise<IAPIAgentMergeEnrollment | null> {
     const response = await this.ghRequest(
       'GET',
-      `/agents/repos/${owner}/${name}/pulls/${prNumber}/agent-merge`
+      getAgentMergePath(owner, name, prNumber)
     )
     if (response.status === HttpStatusCode.NotFound) {
       return null
     }
+    return parsedResponse<IAPIAgentMergeEnrollment>(response)
+  }
+
+  /**
+   * Enable Copilot agent merge or replace its complete allowed action list.
+   *
+   * Passes through actions Desktop doesn't recognize. Throws an APIError on
+   * failure.
+   */
+  public async updateAgentMergeEnrollment(
+    owner: string,
+    name: string,
+    prNumber: number,
+    allowedActions: ReadonlyArray<string>
+  ): Promise<IAPIAgentMergeEnrollment> {
+    const response = await this.ghRequest(
+      'PUT',
+      getAgentMergePath(owner, name, prNumber),
+      { body: { allowed_actions: allowedActions } }
+    )
     return parsedResponse<IAPIAgentMergeEnrollment>(response)
   }
 

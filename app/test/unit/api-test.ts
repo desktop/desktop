@@ -339,15 +339,24 @@ describe('API', () => {
     })
   })
 
-  describe('fetchAgentMergeEnrollment', () => {
+  describe('agent merge enrollment', () => {
     const createAPI = (response: Response) => {
       const api = new API('https://api.github.com', 'token')
-      const requests = new Array<{ method: string; path: string }>()
+      const requests = new Array<{
+        method: string
+        path: string
+        body?: object
+      }>()
       Reflect.set(
         api,
         'request',
-        async (_endpoint: string, method: string, path: string) => {
-          requests.push({ method, path })
+        async (
+          _endpoint: string,
+          method: string,
+          path: string,
+          options: { body?: object }
+        ) => {
+          requests.push({ method, path, ...options })
           return response
         }
       )
@@ -396,6 +405,46 @@ describe('API', () => {
       await assert.rejects(
         () => api.fetchAgentMergeEnrollment('octo', 'repo', 1),
         (e: unknown) => e instanceof APIError && e.responseStatus === 403
+      )
+    })
+
+    for (const [status, description, actions] of [
+      [201, 'enabling enrollment', ['fix_ci', 'resolve_merge_conflicts']],
+      [200, 'replacing enrollment', ['fix_ci', 'future_action']],
+    ] as const) {
+      it(`sends the complete action list when ${description}`, async () => {
+        const enrollment = {
+          allowed_actions: actions,
+          created_at: '2026-12-15T18:09:51Z',
+          updated_at: '2026-12-15T18:10:51Z',
+          user: { id: 123 },
+        }
+        const { api, requests } = createAPI(
+          new Response(JSON.stringify(enrollment), { status })
+        )
+
+        assert.deepStrictEqual(
+          await api.updateAgentMergeEnrollment('octo', 'repo', 1, actions),
+          enrollment
+        )
+        assert.deepStrictEqual(requests, [
+          {
+            method: 'PUT',
+            path: '/agents/repos/octo/repo/pulls/1/agent-merge',
+            body: { allowed_actions: actions },
+          },
+        ])
+      })
+    }
+
+    it('throws an APIError when the save returns 404', async () => {
+      const { api } = createAPI(
+        new Response(JSON.stringify({ message: 'Not found.' }), { status: 404 })
+      )
+
+      await assert.rejects(
+        () => api.updateAgentMergeEnrollment('octo', 'repo', 1, ['fix_ci']),
+        (e: unknown) => e instanceof APIError && e.responseStatus === 404
       )
     })
   })
