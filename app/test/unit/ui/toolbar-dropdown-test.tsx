@@ -16,6 +16,8 @@ import { BranchesTab } from '../../../src/models/branches-tab'
 import { IRepositoryState } from '../../../src/lib/app-state'
 import { Dispatcher } from '../../../src/ui/dispatcher'
 import { fireEvent, render, waitFor } from '../../helpers/ui/render'
+import { APICheckConclusion, APICheckStatus } from '../../../src/lib/api'
+import { ICombinedRefCheck } from '../../../src/lib/ci-checks/ci-checks'
 
 function createTestBranch(name = 'main'): Branch {
   return new Branch(
@@ -106,7 +108,10 @@ describe('Current branch pull request button', () => {
     ''
   )
 
-  function toolbar(currentPullRequest: PullRequest | null) {
+  function toolbar(
+    currentPullRequest: PullRequest | null,
+    checks: ICombinedRefCheck | null = null
+  ) {
     const repository = new Repository('/tmp/test-repo', 1, remote, false)
     const repositoryState = createMinimalRepositoryState({ kind: 'idle' })
     function Toolbar() {
@@ -115,7 +120,7 @@ describe('Current branch pull request button', () => {
         <BranchDropdown
           dispatcher={createMockDispatcher({
             closeFoldout: async () => {},
-            tryGetCommitStatus: () => null,
+            tryGetCommitStatus: () => checks,
             subscribeToCommitStatus: () => new Disposable(),
             setShowCIStatusPopover: setOpen,
           })}
@@ -157,6 +162,34 @@ describe('Current branch pull request button', () => {
     assert.ok(view.getByText('Checks will appear here when available'))
     fireEvent.click(button)
     assert.strictEqual(view.queryByText('Checks Summary'), null)
+  })
+
+  it('keeps the number, title and check status in one focusable PR button', () => {
+    const status = APICheckStatus.Completed
+    const conclusion = APICheckConclusion.Success
+    const view = toolbar(pr, {
+      status,
+      conclusion,
+      checks: [
+        {
+          id: 1,
+          name: 'CI',
+          description: '',
+          status,
+          conclusion,
+          appName: '',
+          htmlUrl: null,
+          checkSuiteId: null,
+        },
+      ],
+    })
+    const button = view.getByRole('button', { name })
+    assert.ok(button.textContent?.includes('#42 Update docs'))
+    const check = button.querySelector('[aria-label="Checks: Successful"]')
+    assert.ok(check)
+    assert.strictEqual(check.hasAttribute('tabindex'), false)
+    button.focus()
+    assert.strictEqual(document.activeElement, button)
   })
 
   it('does not show a button for a PR on another branch', () => {

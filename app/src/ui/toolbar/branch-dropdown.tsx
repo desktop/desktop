@@ -22,7 +22,8 @@ import {
 import { BranchesContainer, PullRequestBadge } from '../branches'
 import { assertNever } from '../../lib/fatal-error'
 import { BranchesTab } from '../../models/branches-tab'
-import { PullRequest } from '../../models/pull-request'
+import { getPullRequestCommitRef, PullRequest } from '../../models/pull-request'
+import { CIStatus } from '../branches/ci-status'
 import classNames from 'classnames'
 import { dragAndDropManager } from '../../lib/drag-and-drop-manager'
 import { DragType } from '../../models/drag-drop'
@@ -435,14 +436,33 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
       return null
     }
 
-    const title = `#${pr.pullRequestNumber} ${pr.title}`
+    const prNumber = `#${pr.pullRequestNumber}`
+    const title = `${prNumber} ${pr.title}`
     return (
       <ToolbarButton
         ref={this.pullRequestButton}
         className="pull-request-button"
         icon={pr.draft ? octicons.gitPullRequestDraft : octicons.gitPullRequest}
-        description={pr.draft ? 'Draft pull request' : 'Pull request'}
-        title={title}
+        description={
+          <>
+            <CIStatus
+              dispatcher={this.props.dispatcher}
+              repository={pr.base.gitHubRepository}
+              localRepository={this.props.repository}
+              commitRef={getPullRequestCommitRef(pr.pullRequestNumber)}
+              focusable={false}
+            />
+            <span className="pr-kind">
+              {pr.draft ? 'Draft pull request' : 'Pull request'}
+            </span>
+          </>
+        }
+        title={
+          <>
+            {prNumber}
+            <span className="pr-title"> {pr.title}</span>
+          </>
+        }
         tooltip={title}
         ariaLabel={`Show checks for pull request ${title}`}
         ariaExpanded={this.props.showCIStatusPopover}

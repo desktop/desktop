@@ -40,7 +40,49 @@
     }
     &.pull-request-button {
       flex: 0 100 260px;
-      min-width: 110px;
+      min-width: 120px;
+      container: pull-request-button / inline-size;
+
+      .description {
+        display: flex;
+        align-items: center;
+        gap: var(--spacing-third);
+      }
+
+      .pr-kind {
+        @include ellipsis;
+      }
+
+      @container pull-request-button (max-width: 180px) {
+        > button {
+          padding-inline: var(--spacing-half);
+        }
+
+        .icon {
+          margin-right: var(--spacing-half);
+        }
+
+        .text {
+          flex-direction: row;
+          align-items: center;
+          gap: var(--spacing-half);
+          margin-right: 0;
+        }
+
+        .title {
+          order: -1;
+        }
+
+        .description {
+          flex-shrink: 0;
+        }
+
+        .description:not(:has(.ci-status)),
+        .pr-kind,
+        .pr-title {
+          display: none;
+        }
+      }
     }
     &.revert-progress {
       width: 100%;
