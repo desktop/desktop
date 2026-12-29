@@ -248,7 +248,9 @@ describe('Current branch pull request button', () => {
   const permissionsPrefix = 'GitHub-reported permissions (not eligibility):'
   const permissions = `${permissionsPrefix} enable not allowed; disable not allowed.`
   const savedActions = /saved actions/i
-  const disclosure = { name: 'Agent merge details' }
+  const disclosure = {
+    name: /^(Copilot|Checking agent merge|Could not load agent merge|Agent merge)/,
+  }
   const checklist = { name: 'Actions (read-only)' }
   const unavailableActions = 'Available actions could not be determined.'
   const noAvailableActions = 'No actions are available for this pull request.'
@@ -607,7 +609,7 @@ describe('Current branch pull request button', () => {
     )
     assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
     assert.strictEqual(dialog.queryByText(explanation), null)
-    assert.ok(status.parentElement?.contains(summary))
+    assert.ok(status.closest('.ci-check-run-agent-merge')?.contains(summary))
     assert.strictEqual(status.contains(summary), false)
   })
 

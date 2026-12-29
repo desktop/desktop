@@ -27,15 +27,64 @@
   }
 
   @at-root .ci-check-run-agent-merge {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--spacing);
+    gap: var(--spacing-half) var(--spacing);
     padding: var(--spacing);
     border-bottom: var(--base-border);
 
+    .agent-merge-disclosure {
+      flex: 1 1 0;
+      display: flex;
+      align-items: center;
+      gap: var(--spacing);
+      min-width: 0;
+      height: auto;
+      margin: calc(-1 * var(--spacing)) 0 calc(-1 * var(--spacing)) calc(-1 * var(--spacing));
+      padding: var(--spacing);
+      border: 0;
+      border-radius: 0;
+      background: none;
+      color: inherit;
+      text-align: start;
+      font-size: inherit;
+      white-space: normal;
+
+      &:hover {
+        background-color: var(--box-hover-background-color);
+      }
+
+      > .octicon {
+        flex: none;
+        margin-left: auto;
+        color: var(--text-secondary-color);
+      }
+    }
+
+    .agent-merge-status {
+      min-width: 0;
+
+      > span {
+        display: block;
+        color: var(--text-secondary-color);
+      }
+
+      > span:first-child {
+        color: inherit;
+        font-weight: var(--font-weight-semibold);
+      }
+    }
+
+    > p,
+    > [role='alertdialog'],
     .agent-merge-settings {
-      grid-column: 2 / -1;
+      flex-basis: 100%;
+      margin: 0;
+      padding-left: 42px;
+    }
+
+    .agent-merge-settings {
       fieldset {
         border: 0;
         margin: var(--spacing-half) 0 0;
@@ -50,6 +99,7 @@
     }
 
     .copilot-slot {
+      flex: none;
       display: grid;
       place-items: center;
       width: 32px;

@@ -808,18 +808,18 @@ export class AgentMergeRow extends React.PureComponent<
       : 'Agent merge is enabled for this pull request'
     const saved = typeof enrollment === 'string' ? null : enrollment
     return renderAgentMergeRow(
-      <div>
-        <div role="status">
-          {this.state.unassigned && (
-            <div>Copilot unassigned from this pull request.</div>
-          )}
-          {(pullRequestClosed ||
-            !this.state.unassigned ||
-            enrollment !== null) && <div>{status}</div>}
-          <div>{getAgentMergePermissionSummary(capabilities)}</div>
-          {activityMessage && <div>{activityMessage}</div>}
-          {!expanded && this.hasUnsavedChanges() && <div>Unsaved changes</div>}
-        </div>
+      <span className="agent-merge-status" role="status">
+        {this.state.unassigned && (
+          <span>Copilot unassigned from this pull request.</span>
+        )}
+        {(pullRequestClosed ||
+          !this.state.unassigned ||
+          enrollment !== null) && <span>{status}</span>}
+        <span>{getAgentMergePermissionSummary(capabilities)}</span>
+        {activityMessage && <span>{activityMessage}</span>}
+        {!expanded && this.hasUnsavedChanges() && <span>Unsaved changes</span>}
+      </span>,
+      <>
         {sessionURL != null && (
           <LinkButton uri={sessionURL}>View session</LinkButton>
         )}
@@ -841,7 +841,7 @@ export class AgentMergeRow extends React.PureComponent<
             <Button onClick={this.onDiscard}>Discard</Button>
           </div>
         )}
-      </div>,
+      </>,
       expanded,
       this.toggle,
       saved,
@@ -912,6 +912,7 @@ function getAgentMergePermissionSummary(
 
 function renderAgentMergeRow(
   status: JSX.Element,
+  controls: JSX.Element,
   expanded: boolean,
   toggle: () => void,
   saved: IAPIAgentMergeEnrollment | null,
@@ -958,21 +959,21 @@ function renderAgentMergeRow(
 
   return (
     <div className="ci-check-run-agent-merge">
-      <span className="copilot-slot">
-        <Octicon symbol={octicons.copilot} />
-      </span>
-      {status}
       <Button
-        ariaLabel="Agent merge details"
-        tooltip="Agent merge details"
+        className="agent-merge-disclosure"
         ariaExpanded={expanded}
         ariaControls={expanded ? settingsId : undefined}
         onClick={toggle}
       >
+        <span className="copilot-slot">
+          <Octicon symbol={octicons.copilot} />
+        </span>
+        {status}
         <Octicon
           symbol={expanded ? octicons.chevronUp : octicons.chevronDown}
         />
       </Button>
+      {controls}
       {expanded && (
         <div id={settingsId} className="agent-merge-settings">
           <p>
