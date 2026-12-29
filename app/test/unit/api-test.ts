@@ -7,6 +7,7 @@ import {
   getOAuthAuthorizationURL,
 } from '../../src/lib/api'
 import { CopilotError } from '../../src/lib/copilot-error'
+import { APIError } from '../../src/lib/http'
 import * as URL from 'url'
 
 interface IPageInfo {
@@ -335,6 +336,67 @@ describe('API', () => {
       )
 
       assert.equal(await api.fetchProtectedBranches('desktop', 'desktop'), null)
+    })
+  })
+
+  describe('fetchAgentMergeEnrollment', () => {
+    const createAPI = (response: Response) => {
+      const api = new API('https://api.github.com', 'token')
+      const requests = new Array<{ method: string; path: string }>()
+      Reflect.set(
+        api,
+        'request',
+        async (_endpoint: string, method: string, path: string) => {
+          requests.push({ method, path })
+          return response
+        }
+      )
+      return { api, requests }
+    }
+
+    it('returns the enabled enrollment', async () => {
+      const enrollment = {
+        allowed_actions: ['fix_ci'],
+        created_at: '2026-12-15T18:09:51.741974534Z',
+        updated_at: '2026-12-15T18:09:51.741974534Z',
+        user: { id: 75402236 },
+      }
+      const { api, requests } = createAPI(
+        new Response(JSON.stringify(enrollment), { status: 200 })
+      )
+
+      assert.deepStrictEqual(
+        await api.fetchAgentMergeEnrollment('octo', 'repo', 1),
+        enrollment
+      )
+      assert.deepStrictEqual(requests, [
+        { method: 'GET', path: '/agents/repos/octo/repo/pulls/1/agent-merge' },
+      ])
+    })
+
+    it('returns null when the enrollment is not found', async () => {
+      const { api } = createAPI(
+        new Response(
+          JSON.stringify({
+            documentation_url: 'https://docs.github.com/rest',
+            message: 'Not found.',
+          }),
+          { status: 404 }
+        )
+      )
+
+      assert.equal(await api.fetchAgentMergeEnrollment('octo', 'repo', 1), null)
+    })
+
+    it('throws an APIError for other failures', async () => {
+      const { api } = createAPI(
+        new Response(JSON.stringify({ message: 'Forbidden' }), { status: 403 })
+      )
+
+      await assert.rejects(
+        () => api.fetchAgentMergeEnrollment('octo', 'repo', 1),
+        (e: unknown) => e instanceof APIError && e.responseStatus === 403
+      )
     })
   })
 })

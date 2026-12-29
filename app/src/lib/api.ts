@@ -161,6 +161,16 @@ export interface IAPIRepository {
   readonly archived: boolean
 }
 
+/** An enabled Copilot agent merge enrollment for a pull request. */
+export interface IAPIAgentMergeEnrollment {
+  /** The saved actions, which may include values Desktop doesn't know. */
+  readonly allowed_actions: ReadonlyArray<string>
+  readonly created_at: string
+  readonly updated_at: string
+  /** The user who enrolled the pull request. */
+  readonly user: { readonly id: number }
+}
+
 /** Information needed to clone a repository. */
 export interface IAPIRepositoryCloneInfo {
   /** Canonical clone URL of the repository. */
@@ -1316,6 +1326,28 @@ export class API {
       log.warn(`failed fetching PR for ${owner}/${name}/pulls/${prNumber}`, e)
       throw e
     }
+  }
+
+  /**
+   * Fetch a pull request's enabled Copilot agent merge enrollment.
+   *
+   * Returns null for a 404, which means the pull request isn't enrolled but
+   * can also mean the account can't access agent merge for it. Throws an
+   * APIError for other failures.
+   */
+  public async fetchAgentMergeEnrollment(
+    owner: string,
+    name: string,
+    prNumber: number
+  ): Promise<IAPIAgentMergeEnrollment | null> {
+    const response = await this.ghRequest(
+      'GET',
+      `/agents/repos/${owner}/${name}/pulls/${prNumber}/agent-merge`
+    )
+    if (response.status === HttpStatusCode.NotFound) {
+      return null
+    }
+    return parsedResponse<IAPIAgentMergeEnrollment>(response)
   }
 
   /**
