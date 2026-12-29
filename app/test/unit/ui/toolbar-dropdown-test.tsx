@@ -210,18 +210,51 @@ describe('Current branch pull request button', () => {
     assert.ok(dialog.getByText('CI'))
   })
 
-  it('initially focuses the Checks action rather than the GitHub link', async () => {
+  it('initially focuses the Checks summary', async () => {
     const view = toolbar(pr, successfulChecks)
     const button = view.getByRole('button', { name })
     button.focus()
     fireEvent.click(button)
-    const rerun = view.getByRole('button', { name: 'Re-run Checks' })
-    await waitFor(() => assert.ok(document.activeElement === rerun))
-    fireEvent.keyDown(rerun, { key: 'Escape' })
+    const summary = view.getByRole('button', { name: /checks have passed/ })
+    await waitFor(() => assert.ok(document.activeElement === summary))
+    fireEvent.keyDown(summary, { key: 'Escape' })
     await waitFor(() => {
       assert.ok(view.queryByRole('dialog') === null)
       assert.ok(document.activeElement === button)
     })
+  })
+
+  it('collapses passing checks into one summary beside Re-run', () => {
+    const view = toolbar(pr, successfulChecks)
+    fireEvent.click(view.getByRole('button', { name }))
+    const dialog = within(view.getByRole('dialog'))
+    const summary = dialog.getByRole('button', { name: /checks have passed/ })
+    assert.strictEqual(summary.getAttribute('aria-expanded'), 'false')
+    assert.strictEqual(dialog.queryByText('CI'), null)
+    assert.ok(
+      !summary.contains(dialog.getByRole('button', { name: 'Re-run Checks' }))
+    )
+    fireEvent.click(summary)
+    assert.strictEqual(summary.getAttribute('aria-expanded'), 'true')
+    assert.ok(dialog.getByText('CI'))
+  })
+
+  it('opens failing checks without hiding Re-run', () => {
+    const failed = {
+      ...successfulChecks,
+      conclusion: APICheckConclusion.Failure,
+      checks: [
+        {
+          ...successfulChecks.checks[0],
+          conclusion: APICheckConclusion.Failure,
+        },
+      ],
+    }
+    const view = toolbar(pr, failed)
+    fireEvent.click(view.getByRole('button', { name }))
+    const summary = view.getByRole('button', { name: /have failed/ })
+    assert.strictEqual(summary.getAttribute('aria-expanded'), 'true')
+    assert.ok(view.getByText('CI'))
   })
 
   it('keeps the number, title and check status in one focusable PR button', () => {

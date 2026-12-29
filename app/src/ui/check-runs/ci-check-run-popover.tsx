@@ -34,6 +34,7 @@ import {
 import { getPullRequestCommitRef, PullRequest } from '../../models/pull-request'
 import { enablePullRequestActions } from '../../lib/feature-flag'
 import { CICheckReRunButton } from './ci-check-re-run-button'
+import { CIChecksUnit } from './ci-checks-unit'
 import groupBy from 'lodash/groupBy'
 import { toSentence } from '../../lib/to_sentence'
 
@@ -373,24 +374,52 @@ export class CICheckRunPopover extends React.PureComponent<
           !FailingCheckConclusions.includes(v.conclusion)
       )
 
+    const indicator = (
+      <div className="completeness-indicator">
+        {this.renderCompletenessIndicator(
+          allSuccessIsh,
+          allFailure,
+          loading,
+          checkRuns
+        )}
+      </div>
+    )
+    const title = this.getTitle(
+      allSuccessIsh,
+      allFailure,
+      somePendingNoFailures,
+      loading
+    )
+    if (this.props.pullRequest !== undefined) {
+      return (
+        <CIChecksUnit
+          checkRuns={checkRuns}
+          summary={
+            <>
+              {indicator}
+              <span className="ci-check-run-list-title-container">
+                <span id="ci-check-run-header" className="title">
+                  {title}
+                </span>
+                <span className="check-run-list-summary">
+                  {checkRunSummary}
+                </span>
+              </span>
+            </>
+          }
+          rerun={this.renderRerunButton()}
+        >
+          {this.renderList()}
+        </CIChecksUnit>
+      )
+    }
+
     return (
       <div className="ci-check-run-list-header">
-        <div className="completeness-indicator">
-          {this.renderCompletenessIndicator(
-            allSuccessIsh,
-            allFailure,
-            loading,
-            checkRuns
-          )}
-        </div>
+        {indicator}
         <div className="ci-check-run-list-title-container">
           <h1 id="ci-check-run-header" className="title">
-            {this.getTitle(
-              allSuccessIsh,
-              allFailure,
-              somePendingNoFailures,
-              loading
-            )}
+            {title}
           </h1>
           <div className="check-run-list-summary">{checkRunSummary}</div>
         </div>
@@ -460,7 +489,7 @@ export class CICheckRunPopover extends React.PureComponent<
             {pullRequest !== undefined &&
               this.renderPullRequestHeader(pullRequest)}
             {this.renderHeader()}
-            {this.renderList()}
+            {pullRequest === undefined && this.renderList()}
           </div>
         </Popover>
       </div>
