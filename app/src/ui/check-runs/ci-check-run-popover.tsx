@@ -32,6 +32,7 @@ import {
   supportsRerunningIndividualOrFailedChecks,
 } from '../../lib/endpoint-capabilities'
 import { getPullRequestCommitRef } from '../../models/pull-request'
+import { enablePullRequestActions } from '../../lib/feature-flag'
 import { CICheckReRunButton } from './ci-check-re-run-button'
 import groupBy from 'lodash/groupBy'
 import { toSentence } from '../../lib/to_sentence'
@@ -251,6 +252,14 @@ export class CICheckRunPopover extends React.PureComponent<
   }
 
   private renderCheckRunLoadings(): JSX.Element {
+    if (enablePullRequestActions()) {
+      return (
+        <div className="loading-check-runs">
+          <div className="title">Checks will appear here when available</div>
+        </div>
+      )
+    }
+
     return (
       <div className="loading-check-runs">
         <img src={BlankSlateImage} className="blankslate-image" alt="" />
@@ -267,6 +276,9 @@ export class CICheckRunPopover extends React.PureComponent<
     checkRuns: ReadonlyArray<IRefCheck>
   ): JSX.Element {
     if (loading) {
+      if (enablePullRequestActions()) {
+        return <Octicon symbol={octicons.info} />
+      }
       return <Octicon symbol={syncClockwise} className="spin" />
     }
 

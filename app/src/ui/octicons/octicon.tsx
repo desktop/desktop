@@ -27,6 +27,9 @@ interface IOcticonProps {
   readonly tooltipDirection?: TooltipDirection
 
   readonly height?: number
+
+  /** Whether the icon may receive focus directly. Defaults to true. */
+  readonly focusable?: boolean
 }
 
 /**
@@ -68,7 +71,7 @@ export class Octicon extends React.Component<IOcticonProps, {}> {
   }
 
   private renderIcon(paths: string[], height: number, width: number) {
-    const { title, tooltipDirection } = this.props
+    const { title, tooltipDirection, focusable } = this.props
     const viewBox = `0 0 ${width} ${height}`
     const className = classNames('octicon', this.props.className)
 
@@ -89,7 +92,7 @@ export class Octicon extends React.Component<IOcticonProps, {}> {
         version="1.1"
         viewBox={viewBox}
         ref={this.svgRef}
-        tabIndex={-1}
+        tabIndex={focusable === false ? undefined : -1}
         height={height}
         width={width}
       >

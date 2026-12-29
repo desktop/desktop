@@ -17,6 +17,9 @@ interface ICIStatusProps {
   /** The classname for the underlying element. */
   readonly className?: string
 
+  /** Whether the indicator may receive focus instead of its parent control. */
+  readonly focusable?: boolean
+
   readonly dispatcher: Dispatcher
 
   /** The GitHub repository to use when looking up commit status. */
@@ -124,6 +127,7 @@ export class CIStatus extends React.PureComponent<
         )}
         symbol={getSymbolForCheck(check)}
         title={`Checks: ${getCheckRunConclusionAdjective(check.conclusion)}`}
+        focusable={this.props.focusable}
       />
     )
   }
