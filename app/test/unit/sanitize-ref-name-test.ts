@@ -59,6 +59,19 @@ describe('sanitizedBranchName', () => {
     const result = sanitizedRefName(branchName)
     assert.equal(result, branchName)
   })
+
+  it('sanitizes leading slash, double slashes, and dot/lock components', () => {
+    assert.equal(sanitizedRefName('/hello'), 'hello')
+    assert.equal(sanitizedRefName('hello//world'), 'hello-world')
+    assert.equal(sanitizedRefName('hello/.world'), 'hello/-world')
+    assert.equal(sanitizedRefName('hello.lock/world'), 'hello-/world')
+  })
+
+  it('does not leave a leading slash or dot behind other stripped characters', () => {
+    assert.equal(sanitizedRefName('/./hello'), 'hello')
+    assert.equal(sanitizedRefName('-/hello'), 'hello')
+    assert.equal(sanitizedRefName('-.hello'), 'hello')
+  })
 })
 
 describe('testForInvalidChars', () => {
@@ -80,6 +93,19 @@ describe('testForInvalidChars', () => {
     for (const name of ['main', 'feature/test', 'release-3.6.7']) {
       for (let i = 0; i < 3; i++) {
         assert.equal(testForInvalidChars(name), false)
+      }
+    }
+  })
+
+  it('rejects names git rejects for slash and dot components', () => {
+    for (const name of [
+      '/hello',
+      'hello//world',
+      'hello/.world',
+      'hello.lock/world',
+    ]) {
+      for (let i = 0; i < 4; i++) {
+        assert.equal(testForInvalidChars(name), true)
       }
     }
   })
