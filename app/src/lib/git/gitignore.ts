@@ -134,6 +134,10 @@ export async function saveGitIgnore(
   }
 }
 
+const getLineEnding = (text: string, autocrlf: string | null) =>
+  /\r?\n/.exec(text)?.[0] ??
+  (/^(true|yes|on|1)$/i.test(autocrlf ?? '') ? '\r\n' : '\n')
+
 /** Add the given pattern or patterns to the root gitignore file */
 export async function appendIgnoreRule(
   repository: Repository,
@@ -143,8 +147,10 @@ export async function appendIgnoreRule(
 
   const currentContents = await formatGitIgnoreContents(text, repository)
 
+  const autocrlf = await getConfigValue(repository, 'core.autocrlf')
+  const eol = getLineEnding(currentContents, autocrlf)
   const newPatternText =
-    patterns instanceof Array ? patterns.join('\n') : patterns
+    patterns instanceof Array ? patterns.join(eol) : patterns
   const newText = await formatGitIgnoreContents(
     `${currentContents}${newPatternText}`,
     repository
@@ -217,16 +223,6 @@ async function formatGitIgnoreContents(
       return
     }
 
-    if (autocrlf == null) {
-      // fallback to Git default behaviour
-      resolve(`${text}\n`)
-    } else {
-      const linesEndInCRLF = autocrlf === 'true'
-      if (linesEndInCRLF) {
-        resolve(`${text}\n`)
-      } else {
-        resolve(`${text}\r\n`)
-      }
-    }
+    resolve(text + getLineEnding(text, autocrlf))
   })
 }

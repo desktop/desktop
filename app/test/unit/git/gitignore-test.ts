@@ -253,5 +253,22 @@ describe('gitignore', () => {
         'node_modules\n' + '\\[never\\]\\!gonna\\*give\\#you\\?_.up\n'
       assert.equal(gitignore.toString('utf8'), expected)
     })
+
+    it('keeps existing line endings, else follows core.autocrlf', async t => {
+      const repo = await setupEmptyRepository(t)
+      const file = Path.join(repo.path, '.gitignore')
+      await setupLocalConfig(repo, [['core.safecrlf', 'false']])
+      for (const v of ['true', 'TRUE', 'yes', 'on', '1', 'false', 'input']) {
+        await setupLocalConfig(repo, [['core.autocrlf', v]])
+        for (const old of ['', 'a', 'a\n', 'a\r\n']) {
+          const fallback = v === 'false' || v === 'input' ? '\n' : '\r\n'
+          const eol = /\r?\n/.exec(old)?.[0] ?? fallback
+          await writeFile(file, old)
+          await appendIgnoreRule(repo, ['b', 'c'])
+          const expected = `${old && `a${eol}`}b${eol}c${eol}`
+          assert.equal(await readFile(file, 'utf8'), expected)
+        }
+      }
+    })
   })
 })
