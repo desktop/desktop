@@ -1380,9 +1380,9 @@ export class App extends React.Component<IAppProps, IAppState> {
    * `undefined` if the user has selected a custom editor.
    */
   private get externalEditorLabel() {
-    return this.state.useCustomEditor
+    return this.state.externalEditor.kind === 'custom'
       ? undefined
-      : this.state.selectedExternalEditor ?? undefined
+      : this.state.externalEditor.editor ?? undefined
   }
 
   private openCurrentRepositoryInExternalEditor() {
@@ -1756,7 +1756,7 @@ export class App extends React.Component<IAppProps, IAppState> {
               this.state.askForConfirmationOnWorktreeRemoval
             }
             uncommittedChangesStrategy={this.state.uncommittedChangesStrategy}
-            selectedExternalEditor={this.state.selectedExternalEditor}
+            externalEditor={this.state.externalEditor}
             useWindowsOpenSSH={this.state.useWindowsOpenSSH}
             showCommitLengthWarning={this.state.showCommitLengthWarning}
             notificationsEnabled={this.state.notificationsEnabled}
@@ -1764,13 +1764,9 @@ export class App extends React.Component<IAppProps, IAppState> {
             useExternalCredentialHelper={this.state.useExternalCredentialHelper}
             repository={repository}
             onDismissed={onPopupDismissedFn}
-            selectedShell={this.state.selectedShell}
+            shell={this.state.shell}
             selectedTheme={this.state.selectedTheme}
             selectedTabSize={this.state.selectedTabSize}
-            useCustomEditor={this.state.useCustomEditor}
-            customEditor={this.state.customEditor}
-            useCustomShell={this.state.useCustomShell}
-            customShell={this.state.customShell}
             copilotAppPath={this.state.copilotAppPath}
             repositoryIndicatorsEnabled={this.state.repositoryIndicatorsEnabled}
             onEditGlobalGitConfig={this.editGlobalGitConfig}
@@ -3428,7 +3424,7 @@ export class App extends React.Component<IAppProps, IAppState> {
       ? this.state.selectedState.repository
       : null
 
-    const { useCustomShell, selectedShell } = this.state
+    const { shell } = this.state
     const filterText = this.state.repositoryFilterText
     const repositories = this.state.repositories
     return (
@@ -3449,7 +3445,7 @@ export class App extends React.Component<IAppProps, IAppState> {
         onShowRepository={this.showRepository}
         onOpenInExternalEditor={this.openInExternalEditor}
         externalEditorLabel={this.externalEditorLabel}
-        shellLabel={useCustomShell ? undefined : selectedShell}
+        shellLabel={shell.kind === 'custom' ? undefined : shell.shell}
         accounts={this.state.accounts}
         onChangeRepositoryAccount={this.changeRepositoryAccount}
         onShowRepositorySettings={this.showRepositorySettingsFor}
@@ -3688,9 +3684,8 @@ export class App extends React.Component<IAppProps, IAppState> {
       onCreateWorktree,
       onShowWorktrees,
       repository: repository,
-      shellLabel: this.state.useCustomShell
-        ? undefined
-        : this.state.selectedShell,
+      shellLabel:
+        this.state.shell.kind === 'custom' ? undefined : this.state.shell.shell,
     })
 
     showContextualMenu(items)
@@ -4098,7 +4093,8 @@ export class App extends React.Component<IAppProps, IAppState> {
           }
           accounts={state.accounts}
           isExternalEditorAvailable={
-            state.useCustomEditor || state.selectedExternalEditor !== null
+            state.externalEditor.kind === 'custom' ||
+            state.externalEditor.editor !== null
           }
           externalEditorLabel={this.externalEditorLabel}
           resolvedExternalEditor={state.resolvedExternalEditor}
