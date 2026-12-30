@@ -463,7 +463,6 @@ function getInitialRepositoryState(commitMode: CommitMode): IRepositoryState {
         kind: HistoryTabMode.History,
       },
       tip: null,
-      mergeStatus: null,
       showBranchList: false,
       filterText: '',
       commitSHAs: [],
