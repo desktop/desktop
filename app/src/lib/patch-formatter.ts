@@ -111,6 +111,34 @@ function formatHunkHeader(
 }
 
 /**
+ * Get the line number where a hunk starts after applying the patch.
+ *
+ * This is not the line number from the original diff if lines before the hunk
+ * were left out of the patch. It has to be right because it's where git apply
+ * starts to look for the lines of the hunk. If it's wrong, and the file has
+ * similar lines elsewhere, git can apply the hunk in the wrong place.
+ *
+ * @param startLine     The line where the hunk starts before applying the patch
+ *
+ * @param lineCount     The number of lines in the hunk before applying the patch
+ *
+ * @param newLineCount  The number of lines in the hunk after applying the patch
+ *
+ * @param offset        The number of lines that the previous hunks in the patch
+ *                      add, negative if they remove lines
+ */
+function getNewStartLine(
+  startLine: number,
+  lineCount: number,
+  newLineCount: number,
+  offset: number
+) {
+  // The start line of an empty range is the line before it
+  const firstLine = lineCount === 0 ? startLine + 1 : startLine
+  return firstLine + offset - (newLineCount === 0 ? 1 : 0)
+}
+
+/**
  * Creates a GNU unified diff based on the original diff and a number
  * of selected or unselected lines (from file.selection). The patch is
  * formatted with the intention of being used for applying against an index
@@ -131,6 +159,7 @@ export function formatPatch(
   diff: ITextDiff | ILargeTextDiff
 ): string {
   let patch = ''
+  let offset = 0
 
   diff.hunks.forEach((hunk, hunkIndex) => {
     let hunkBuf = ''
@@ -213,10 +242,11 @@ export function formatPatch(
     patch += formatHunkHeader(
       hunk.header.oldStartLine,
       oldCount,
-      hunk.header.newStartLine,
+      getNewStartLine(hunk.header.oldStartLine, oldCount, newCount, offset),
       newCount
     )
     patch += hunkBuf
+    offset += newCount - oldCount
   })
 
   // If we get into this state we should never have been called in the first
@@ -254,6 +284,7 @@ export function formatPatchToDiscardChanges(
   selection: DiffSelection
 ): string | null {
   let patch = ''
+  let offset = 0
 
   diff.hunks.forEach((hunk, hunkIndex) => {
     let hunkBuf = ''
@@ -320,10 +351,11 @@ export function formatPatchToDiscardChanges(
     patch += formatHunkHeader(
       hunk.header.newStartLine,
       newCount,
-      hunk.header.oldStartLine,
+      getNewStartLine(hunk.header.newStartLine, newCount, oldCount, offset),
       oldCount
     )
     patch += hunkBuf
+    offset += oldCount - newCount
   })
 
   if (patch.length === 0) {
