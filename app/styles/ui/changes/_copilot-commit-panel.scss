@@ -2,13 +2,15 @@
 .copilot-commit-panel {
   position: relative;
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   row-gap: var(--spacing);
   padding: var(--spacing) var(--spacing-double);
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 
   border: var(--contrast-border);
   border-radius: var(--border-radius);

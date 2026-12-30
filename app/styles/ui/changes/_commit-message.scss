@@ -348,6 +348,7 @@
 
   .copilot-commit-panel-container {
     display: flex;
+    min-width: 0;
   }
 
   .assisted-commit-options {
