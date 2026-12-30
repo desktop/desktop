@@ -22,6 +22,7 @@ import { OkCancelButtonGroup } from '../dialog/ok-cancel-button-group'
 import { Dispatcher } from '../dispatcher'
 import { Button } from '../lib/button'
 import { Checkbox, CheckboxValue } from '../lib/checkbox'
+import { matchFilterItems } from '../lib/filter-query'
 import { TextBox } from '../lib/text-box'
 import { Octicon } from '../octicons'
 import * as octicons from '../octicons/octicons.generated'
@@ -70,16 +71,15 @@ export function describeRepositoryAccount(
     : `@${identity.login} (signed out)`
 }
 
-function matchesFilter(
-  repository: RepositoryWithGitHubRepository,
-  filter: string
-) {
+/**
+ * The strings a repository is filtered by: the label and full name shown in
+ * its row, matching the repository list.
+ */
+function getFilterText(repository: RepositoryWithGitHubRepository) {
   return [
-    repository.name,
+    repository.alias ?? repository.name,
     repository.gitHubRepository.fullName,
-    repository.alias ?? '',
-    repository.path,
-  ].some(value => value.toLowerCase().includes(filter))
+  ]
 }
 
 /** How a repository is currently assigned relative to the managed account. */
@@ -180,16 +180,20 @@ export class ManageAccountRepositoriesDialog extends React.Component<
       getRepositoriesForAccountHost(repositories, account)
   )
 
+  /**
+   * Filter repositories the same way as other filter lists: fuzzy matches are
+   * ranked by score, while regex matches keep the alphabetical order.
+   */
   private getFilteredRepositories = memoizeOne(
     (
       repositories: ReadonlyArray<RepositoryWithGitHubRepository>,
       filterText: string
-    ) => {
-      const filter = filterText.trim().toLowerCase()
-      return filter.length === 0
+    ) =>
+      filterText.trim().length === 0
         ? repositories
-        : repositories.filter(r => matchesFilter(r, filter))
-    }
+        : matchFilterItems(filterText, repositories, getFilterText).map(
+            m => m.item
+          )
   )
 
   public constructor(props: IManageAccountRepositoriesDialogProps) {
