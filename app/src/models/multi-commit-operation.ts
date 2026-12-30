@@ -16,6 +16,7 @@ export const enum MultiCommitOperationKind {
   Squash = 'Squash',
   Merge = 'Merge',
   Reorder = 'Reorder',
+  Reword = 'Reword',
 }
 
 /** Type guard which narrows a string to a MultiCommitOperationKind */
@@ -26,13 +27,15 @@ export function isIdMultiCommitOperation(
   | MultiCommitOperationKind.CherryPick
   | MultiCommitOperationKind.Squash
   | MultiCommitOperationKind.Merge
-  | MultiCommitOperationKind.Reorder {
+  | MultiCommitOperationKind.Reorder
+  | MultiCommitOperationKind.Reword {
   return (
     id === MultiCommitOperationKind.Rebase ||
     id === MultiCommitOperationKind.CherryPick ||
     id === MultiCommitOperationKind.Squash ||
     id === MultiCommitOperationKind.Merge ||
-    id === MultiCommitOperationKind.Reorder
+    id === MultiCommitOperationKind.Reorder ||
+    id === MultiCommitOperationKind.Reword
   )
 }
 
@@ -240,6 +243,16 @@ interface IReorderDetails extends IInteractiveRebaseDetails {
   readonly beforeCommit: Commit | null
 }
 
+interface IRewordDetails extends IInteractiveRebaseDetails {
+  readonly kind: MultiCommitOperationKind.Reword
+
+  /** The commit whose message is being edited. */
+  readonly targetCommit: Commit
+
+  /** The new commit context submitted by the user. */
+  readonly commitContext: ICommitContext
+}
+
 interface ICherryPickDetails extends ISourceBranchDetails {
   readonly kind: MultiCommitOperationKind.CherryPick
   /**
@@ -273,6 +286,7 @@ interface IMergeDetails extends ISourceBranchDetails {
 export type MultiCommitOperationDetail =
   | ISquashDetails
   | IReorderDetails
+  | IRewordDetails
   | ICherryPickDetails
   | IRebaseDetails
   | IMergeDetails

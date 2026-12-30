@@ -1414,7 +1414,8 @@ export class StatsStore implements IStatsStore {
       case MultiCommitOperationKind.Reorder:
         return this.increment('reorderConflictsEncounteredCount')
       case MultiCommitOperationKind.Rebase:
-        // ignored because rebase records different stats
+      case MultiCommitOperationKind.Reword:
+        // ignored because rebase/reword do not record these stats
         return
       case MultiCommitOperationKind.CherryPick:
       case MultiCommitOperationKind.Merge:
@@ -1438,7 +1439,8 @@ export class StatsStore implements IStatsStore {
       case MultiCommitOperationKind.CherryPick:
         return this.increment('cherryPickSuccessfulCount')
       case MultiCommitOperationKind.Rebase:
-        // ignored because rebase records different stats
+      case MultiCommitOperationKind.Reword:
+        // ignored because rebase/reword do not record these stats
         return
       case MultiCommitOperationKind.Merge:
         log.error(
@@ -1460,6 +1462,8 @@ export class StatsStore implements IStatsStore {
         return this.increment('reorderSuccessfulWithConflictsCount')
       case MultiCommitOperationKind.Rebase:
         return this.increment('rebaseSuccessAfterConflictsCount')
+      case MultiCommitOperationKind.Reword:
+        return
       case MultiCommitOperationKind.CherryPick:
       case MultiCommitOperationKind.Merge:
         log.error(
@@ -1481,6 +1485,8 @@ export class StatsStore implements IStatsStore {
         return this.increment('reorderUndoneCount')
       case MultiCommitOperationKind.CherryPick:
         return this.increment('cherryPickUndoneCount')
+      case MultiCommitOperationKind.Reword:
+        return
       case MultiCommitOperationKind.Rebase:
       case MultiCommitOperationKind.Merge:
         log.error(`[recordOperationUndone] - Operation not supported: ${kind}`)

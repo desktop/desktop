@@ -1039,6 +1039,9 @@ export interface IMultiCommitOperationUndoState {
 
   /** The name of the branch the operation applied to */
   readonly branchName: string
+
+  /** Optional post-operation tip sha used to verify HEAD has not moved before undoing. */
+  readonly expectedTipSha?: string
 }
 
 /**

@@ -221,7 +221,10 @@ export class CommitMessageDialog extends React.Component<
     this.setState({ coAuthors })
 
   private onShowCoAuthorsChanged = (showCoAuthoredBy: boolean) =>
-    this.setState({ showCoAuthoredBy })
+    this.setState(prev => ({
+      showCoAuthoredBy,
+      coAuthors: showCoAuthoredBy ? prev.coAuthors : [],
+    }))
 
   private onConfirmCommitWithUnknownCoAuthors = (
     coAuthors: ReadonlyArray<UnknownAuthor>,
