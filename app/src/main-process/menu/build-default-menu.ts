@@ -402,6 +402,11 @@ export function buildDefaultMenuTemplate({
       },
       separator,
       {
+        label: __DARWIN__ ? 'Graph…' : '&Graph…',
+        id: 'show-repository-graph',
+        click: emit('show-repository-graph'),
+      },
+      {
         label: __DARWIN__ ? 'Repository Settings…' : 'Repository &settings…',
         id: 'show-repository-settings',
         click: emit('show-repository-settings'),

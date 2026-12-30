@@ -1,0 +1,303 @@
+#repository-graph {
+  width: min(92vw, 960px);
+  max-width: min(92vw, 960px) !important;
+  overflow: hidden;
+  box-sizing: border-box;
+
+  .dialog-content {
+    padding: 0;
+    min-height: 360px;
+    overflow: hidden;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .repository-graph-dialog {
+    min-height: 360px;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 100%;
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+
+  .repository-graph-view {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 100%;
+    min-height: 320px;
+    max-height: min(70vh, 640px);
+    box-sizing: border-box;
+  }
+
+  .repository-graph-scroll {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    background: var(--background-color);
+  }
+
+  .repository-graph-canvas {
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow: hidden;
+    isolation: isolate;
+  }
+
+  .repository-graph-lanes-panel {
+    flex: 0 0 38%;
+    width: 38%;
+    max-width: 38%;
+    min-width: 0;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    overflow: hidden;
+    border-right: none;
+    position: relative;
+    z-index: 2;
+    background: var(--background-color);
+    box-sizing: border-box;
+  }
+
+  .repository-graph-date-scale {
+    flex: 0 0 auto;
+    position: relative;
+    z-index: 3;
+    background: var(--background-color);
+    border-right: var(--base-border);
+  }
+
+  .repository-graph-date-svg,
+  .repository-graph-lanes {
+    display: block;
+    vertical-align: top;
+  }
+
+  .repository-graph-lanes-viewport {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .repository-graph-lanes-inner {
+    display: block;
+    min-height: 100%;
+    will-change: transform;
+  }
+
+  .repository-graph-lanes-hscroll {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    width: 38%;
+    max-width: 38%;
+    border-right: var(--base-border);
+    border-top: var(--base-border);
+    background: var(--background-color);
+    box-sizing: border-box;
+  }
+
+  .repository-graph-lanes-hscroll-date-spacer {
+    flex: 0 0 auto;
+    border-right: var(--base-border);
+    pointer-events: none;
+  }
+
+  .repository-graph-lanes-hscroll-track {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .repository-graph-lanes-hscroll-content {
+    height: 1px;
+    pointer-events: none;
+  }
+
+  .repository-graph-commit-list {
+    flex: 1 1 0;
+    min-width: 0;
+    width: 62%;
+    max-width: 62%;
+    overflow: hidden;
+    position: relative;
+    z-index: 1;
+    background: var(--background-color);
+    box-sizing: border-box;
+  }
+
+  .repository-graph-commit-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--spacing-half);
+    padding-right: var(--spacing);
+    box-sizing: border-box;
+    overflow: hidden;
+    max-width: 100%;
+  }
+
+  .repository-graph-commit-avatar-frame {
+    flex-shrink: 0;
+    width: 22px;
+    height: 22px;
+    border: 2px solid;
+    border-radius: 2px;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: var(--spacing-half);
+
+    .avatar {
+      width: 20px;
+      height: 20px;
+    }
+  }
+
+  .repository-graph-svg-ref-bg {
+    fill: transparent;
+    stroke-width: 1;
+  }
+
+  .repository-graph-svg-ref-connector {
+    fill: none;
+    stroke-width: 1;
+  }
+
+  .repository-graph-svg-ref-text {
+    font-size: 10px;
+    font-family: var(--font-family-monospace);
+  }
+
+  .repository-graph-svg-ref:not(.repository-graph-svg-tag) {
+    .repository-graph-svg-ref-bg,
+    .repository-graph-svg-ref-connector {
+      stroke: inherit;
+    }
+  }
+
+  .repository-graph-svg-tag {
+    .repository-graph-svg-ref-bg {
+      stroke: var(--text-secondary-color);
+    }
+
+    .repository-graph-svg-ref-connector {
+      stroke: var(--text-secondary-color);
+    }
+
+    .repository-graph-svg-ref-text {
+      fill: var(--text-secondary-color);
+    }
+  }
+
+  .repository-graph-commit-summary {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    font-family: var(--font-family-monospace);
+    color: var(--text-color);
+  }
+
+  .repository-graph-month-column {
+    fill: var(--box-skeleton-background-color);
+  }
+
+  .repository-graph-day-column {
+    fill: var(--box-alt-background-color);
+  }
+
+  .repository-graph-date-month {
+    fill: var(--text-color);
+    font-size: 11px;
+    font-family: var(--font-family-monospace);
+    font-weight: 600;
+  }
+
+  .repository-graph-date-day {
+    fill: var(--text-secondary-color);
+    font-size: 11px;
+    font-family: var(--font-family-monospace);
+  }
+
+  .repository-graph-node-hit {
+    cursor: pointer;
+  }
+
+  .repository-graph-tooltip {
+    position: absolute;
+    z-index: 20;
+    max-width: min(360px, calc(100% - 16px));
+    padding: var(--spacing);
+    border: var(--base-border);
+    border-radius: var(--border-radius);
+    background: var(--background-color);
+    box-shadow: var(--base-box-shadow);
+    pointer-events: none;
+  }
+
+  .repository-graph-tooltip-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--spacing-half);
+    margin-bottom: var(--spacing-half);
+
+    .avatar {
+      width: 24px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+  }
+
+  .repository-graph-tooltip-author {
+    font-weight: 600;
+    color: var(--text-color);
+    font-size: var(--font-size);
+  }
+
+  .repository-graph-tooltip-date,
+  .repository-graph-tooltip-sha {
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary-color);
+    font-family: var(--font-family-monospace);
+    margin-bottom: 2px;
+  }
+
+  .repository-graph-tooltip-sha {
+    word-break: break-all;
+  }
+
+  .repository-graph-tooltip-summary {
+    margin-top: var(--spacing-half);
+    font-size: var(--font-size-sm);
+    color: var(--text-color);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .repository-graph-error,
+  .repository-graph-empty {
+    padding: var(--spacing-double);
+    color: var(--text-secondary-color);
+    text-align: center;
+  }
+}

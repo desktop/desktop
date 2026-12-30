@@ -81,6 +81,7 @@ import type { IBYOKProvider } from '../lib/copilot/byok'
 import { getConflictResolutionModelDisplay } from '../lib/copilot/conflict-resolution-model'
 import { OpenWithExternalEditor } from './open-with-external-editor/open-with-external-editor'
 import { RepositorySettings } from './repository-settings'
+import { RepositoryGraphDialog } from './repository-graph'
 import { RepositoryAccountDialog } from './repository-account/repository-account-dialog'
 import { ConfirmAccountSignOut } from './repository-account/confirm-account-sign-out'
 import { ManageAccountRepositoriesDialog } from './repository-account/manage-account-repositories-dialog'
@@ -519,6 +520,8 @@ export class App extends React.Component<IAppProps, IAppState> {
         return this.showRebaseDialog()
       case 'show-repository-settings':
         return this.showRepositorySettings()
+      case 'show-repository-graph':
+        return this.showRepositoryGraph()
       case 'view-repository-on-github':
         return this.viewRepositoryOnGitHub()
       case 'compare-on-github':
@@ -1332,6 +1335,18 @@ export class App extends React.Component<IAppProps, IAppState> {
     })
   }
 
+  private showRepositoryGraph() {
+    const repository = this.getRepository()
+
+    if (!repository || repository instanceof CloningRepository) {
+      return
+    }
+    this.props.dispatcher.showPopup({
+      type: PopupType.RepositoryGraph,
+      repository,
+    })
+  }
+
   /**
    * Opens a browser to the issue creation page
    * of the current GitHub repository.
@@ -1875,6 +1890,17 @@ export class App extends React.Component<IAppProps, IAppState> {
             dispatcher={this.props.dispatcher}
             repository={repository}
             repositoryAccount={repositoryAccount}
+            accounts={this.state.accounts}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      }
+      case PopupType.RepositoryGraph: {
+        const repository = popup.repository
+        return (
+          <RepositoryGraphDialog
+            key={`repository-graph-${repository.hash}`}
+            repository={repository}
             accounts={this.state.accounts}
             onDismissed={onPopupDismissedFn}
           />

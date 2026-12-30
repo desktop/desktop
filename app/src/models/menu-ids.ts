@@ -26,6 +26,7 @@ export type MenuIDs =
   | 'show-branches-list'
   | 'open-working-directory'
   | 'show-repository-settings'
+  | 'show-repository-graph'
   | 'open-external-editor'
   | 'open-in-copilot-app'
   | 'open-with-external-editor'

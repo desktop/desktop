@@ -36,6 +36,7 @@ export enum PopupType {
   ConfirmDiscardChanges = 'ConfirmDiscardChanges',
   Preferences = 'Preferences',
   RepositorySettings = 'RepositorySettings',
+  RepositoryGraph = 'RepositoryGraph',
   RepositoryAccount = 'RepositoryAccount',
   ConfirmAccountSignOut = 'ConfirmAccountSignOut',
   ManageAccountRepositories = 'ManageAccountRepositories',
@@ -202,6 +203,7 @@ export type PopupDetail =
       repository: Repository
       initialSelectedTab?: RepositorySettingsTab
     }
+  | { type: PopupType.RepositoryGraph; repository: Repository }
   | { type: PopupType.AddRepository; path?: string }
   | { type: PopupType.CreateRepository; path?: string }
   | {

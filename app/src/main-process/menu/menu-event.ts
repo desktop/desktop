@@ -25,6 +25,7 @@ export type MenuEvent =
   | 'squash-and-merge-branch'
   | 'rebase-branch'
   | 'show-repository-settings'
+  | 'show-repository-graph'
   | 'open-in-shell'
   | 'compare-on-github'
   | 'branch-on-github'
