@@ -4166,19 +4166,14 @@ export class Dispatcher {
   }
 
   /**
-   * Atomically transition the multi commit operation step and set the
-   * useCopilotConflictResolution flag in a single store update.
+   * Atomically transition the multi-commit operation back to manual conflict
+   * resolution and reset Copilot conflict resolution state to idle.
    */
-  public setMultiCommitOperationStepWithCopilotResolution(
+  public switchToManualConflictResolution(
     repository: Repository,
-    step: MultiCommitOperationStep,
-    useCopilotConflictResolution: boolean
+    conflictState: MultiCommitOperationConflictState
   ): void {
-    this.appStore._setMultiCommitOperationStepWithCopilotResolution(
-      repository,
-      step,
-      useCopilotConflictResolution
-    )
+    this.appStore._switchToManualConflictResolution(repository, conflictState)
   }
 
   /** Method to clear multi commit operation state. */

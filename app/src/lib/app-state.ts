@@ -1111,6 +1111,31 @@ export function isCherryPickConflictState(
  * Tracks the state of the app during a multi commit operation such as rebase,
  * cherry-picking, and interactive rebase (squashing, reordering).
  */
+/**
+ * State of Copilot-powered conflict resolution during a multi-commit operation.
+ *
+ * - `idle`: Copilot conflict resolution is not active for this operation.
+ * - `running`: A Copilot conflict resolution request is in flight.
+ * - `completed`: Copilot finished resolving the current conflict round. Staying
+ *   in a non-`idle` state also signals that the user opted into Copilot for
+ *   this operation, so subsequent conflict rounds auto-route through Copilot.
+ */
+export type CopilotConflictResolutionState =
+  | { readonly kind: 'idle' }
+  | {
+      readonly kind: 'running'
+      readonly abortController: AbortController
+      readonly progress: IConflictResolutionProgress | null
+      readonly model: IConflictResolutionModelDisplay
+    }
+  | {
+      readonly kind: 'completed'
+      readonly resolutions: ReadonlyArray<IFileResolution>
+      readonly summary: ICopilotResolutionSummary
+      readonly skippedFiles: ReadonlyArray<ICopilotSkippedFile>
+      readonly model: IConflictResolutionModelDisplay
+    }
+
 export interface IMultiCommitOperationState {
   /**
    * The current step of the operation the user is at.
@@ -1138,55 +1163,9 @@ export interface IMultiCommitOperationState {
   readonly userHasResolvedConflicts: boolean
 
   /**
-   * Whether the user has opted into Copilot-powered conflict resolution for
-   * this operation. When true, subsequent conflict rounds will automatically
-   * route through ShowCopilotConflictsLoading instead of ShowConflicts.
+   * State of Copilot-powered conflict resolution for this operation.
    */
-  readonly useCopilotConflictResolution: boolean
-
-  /**
-   * Resolutions returned by Copilot for the current conflict round. Null when
-   * Copilot hasn't been invoked or has not yet completed. Set after a
-   * successful resolution so the result dialog can display per-file reasoning.
-   */
-  readonly copilotResolutions: ReadonlyArray<IFileResolution> | null
-
-  /**
-   * Conflicted files Copilot did not resolve, with the reason each was skipped
-   * (too large, unreadable, no parseable markers, etc.). Null when Copilot
-   * hasn't been invoked or hasn't yet completed. Surfaced in the result dialog
-   * so the user can resolve these manually before continuing.
-   */
-  readonly copilotSkippedFiles: ReadonlyArray<ICopilotSkippedFile> | null
-
-  /**
-   * Progress of the in-flight Copilot conflict resolution request. Null when
-   * no resolution is in progress.
-   */
-  readonly copilotResolutionProgress: IConflictResolutionProgress | null
-
-  /**
-   * Bundled context for rendering the Copilot resolution summary card —
-   * the markdown produced by the model plus the real metadata Desktop uses
-   * to render the branch-flow header and the "For more context" links.
-   * Null when Copilot hasn't been invoked or has not yet completed.
-   */
-  readonly copilotResolutionSummary: ICopilotResolutionSummary | null
-
-  /**
-   * Controller used to cancel the in-flight Copilot conflict resolution. Set
-   * while a resolution is running so the loading dialog's "Stop" button can
-   * actually tear down the underlying SDK turn (rather than just navigating the
-   * UI away). Null when no resolution is in progress.
-   */
-  readonly copilotResolutionAbortController: AbortController | null
-
-  /**
-   * The model display captured at the time Copilot conflict resolution was
-   * started. Shown in the result dialog header so that changing the model
-   * setting mid-operation doesn't confuse the user.
-   */
-  readonly copilotResolutionModel: IConflictResolutionModelDisplay | null
+  readonly copilotConflictResolution: CopilotConflictResolutionState
 
   /**
    * The commit id of the tip of the branch user is modifying in the operation.

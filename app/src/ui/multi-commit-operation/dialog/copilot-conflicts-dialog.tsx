@@ -5,7 +5,6 @@ import { DialogHeader } from '../../dialog/header'
 import { Dispatcher } from '../../dispatcher'
 import { Emoji } from '../../../lib/emoji'
 import { Repository } from '../../../models/repository'
-import { MultiCommitOperationStepKind } from '../../../models/multi-commit-operation'
 import { MultiCommitOperationConflictState } from '../../../lib/app-state'
 import {
   WorkingDirectoryStatus,
@@ -109,14 +108,7 @@ export class CopilotConflictsDialog extends React.Component<
   private onBackToManual = () => {
     const { dispatcher, repository, conflictState } = this.props
 
-    dispatcher.setMultiCommitOperationStepWithCopilotResolution(
-      repository,
-      {
-        kind: MultiCommitOperationStepKind.ShowConflicts,
-        conflictState,
-      },
-      false
-    )
+    dispatcher.switchToManualConflictResolution(repository, conflictState)
   }
 
   private onOpenCopilotSettings = () => {

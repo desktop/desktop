@@ -160,13 +160,24 @@ describe('AppStore explicitly adding repositories', () => {
       stores.repositoryStateCache.updateMultiCommitOperationState(
         repository,
         () => ({
-          copilotResolutions: [
-            {
-              path: PathspecMagicFileName,
-              resolvedContent: 'resolved\n',
-              reasoning: 'Combine both versions',
+          copilotConflictResolution: {
+            kind: 'completed',
+            resolutions: [
+              {
+                path: PathspecMagicFileName,
+                resolvedContent: 'resolved\n',
+                reasoning: 'Combine both versions',
+              },
+            ],
+            summary: {
+              markdown: null,
+              ourLabel: 'main',
+              theirLabel: 'feature',
+              references: [],
             },
-          ],
+            skippedFiles: [],
+            model: { modelName: 'test-model', reasoningEffort: undefined },
+          },
         })
       )
 

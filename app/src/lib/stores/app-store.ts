@@ -201,6 +201,7 @@ import {
   IFileListFilterState,
   isMergeConflictState,
   IMultiCommitOperationState,
+  MultiCommitOperationConflictState,
   ConflictState,
   IConstrainedValue,
   ICompareState,
@@ -3631,28 +3632,15 @@ export class AppStore extends TypedBaseStore<IAppState> {
       theirBranch,
     }
 
-    const useCopilot = multiCommitOperationState.useCopilotConflictResolution
+    const useCopilot =
+      multiCommitOperationState.copilotConflictResolution.kind !== 'idle'
     const autoRoute =
       !useCopilot && this.shouldAutoRouteToCopilotConflictResolution(repository)
 
-    if (autoRoute && this.isCopilotConflictDisclaimerFresh()) {
-      // Global pref is on and disclaimer is fresh — go straight to Copilot.
-      this._setMultiCommitOperationStepWithCopilotResolution(
-        repository,
-        {
-          kind: MultiCommitOperationStepKind.ShowCopilotConflictsLoading,
-          conflictState: mcoConflictState,
-        },
-        true
-      )
-
-      this._showPopup({
-        type: PopupType.MultiCommitOperation,
-        repository,
-      })
-
-      await this._startCopilotConflictResolution(repository)
-    } else if (useCopilot) {
+    if ((autoRoute && this.isCopilotConflictDisclaimerFresh()) || useCopilot) {
+      // Either the global pref is on with a fresh disclaimer, or the user
+      // previously opted into Copilot resolution during this operation —
+      // skip the manual dialog and go straight to Copilot.
       this._setMultiCommitOperationStep(repository, {
         kind: MultiCommitOperationStepKind.ShowCopilotConflictsLoading,
         conflictState: mcoConflictState,
@@ -3663,8 +3651,6 @@ export class AppStore extends TypedBaseStore<IAppState> {
         repository,
       })
 
-      // Auto-route to Copilot: the user previously opted into Copilot
-      // resolution during this operation, so skip the manual dialog.
       await this._startCopilotConflictResolution(repository)
     } else {
       this._setMultiCommitOperationStep(repository, {
@@ -8465,10 +8451,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
           kind: MultiCommitOperationStepKind.ShowCopilotConflictsLoading,
           conflictState,
         },
-        useCopilotConflictResolution: true,
       })
     )
-    this.emitUpdate()
 
     return this._startCopilotConflictResolution(repository)
   }
@@ -8499,7 +8483,25 @@ export class AppStore extends TypedBaseStore<IAppState> {
     const { conflictState } = step
     const account = getAccountForCopilot(this.accounts, repository)
     if (!account) {
+      this.repositoryStateCache.updateMultiCommitOperationState(
+        repository,
+        () => ({
+          step: {
+            kind: MultiCommitOperationStepKind.ShowConflicts,
+            conflictState,
+          },
+          copilotConflictResolution: { kind: 'idle' },
+        })
+      )
+      this.emitUpdate()
       return
+    }
+
+    // Tear down any superseded in-flight run before starting a new one.
+    if (
+      multiCommitOperationState.copilotConflictResolution.kind === 'running'
+    ) {
+      multiCommitOperationState.copilotConflictResolution.abortController.abort()
     }
 
     // Controller used to actually cancel the in-flight SDK turn when the user
@@ -8516,18 +8518,29 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.repositoryStateCache.updateMultiCommitOperationState(
       repository,
       () => ({
-        copilotResolutionAbortController: abortController,
-        copilotResolutionModel,
+        copilotConflictResolution: {
+          kind: 'running',
+          abortController,
+          progress: null,
+          model: copilotResolutionModel,
+        },
       })
     )
+    this.emitUpdate()
 
     // Only the run that owns this controller may mutate Copilot resolution
     // state. Guards against a stale run (still unwinding after the user
     // cancelled and restarted) clobbering the controller, progress, or result
     // of the newer run.
-    const ownsCurrentRun = () =>
-      this.repositoryStateCache.get(repository).multiCommitOperationState
-        ?.copilotResolutionAbortController === abortController
+    const ownsCurrentRun = () => {
+      const resolution =
+        this.repositoryStateCache.get(repository).multiCommitOperationState
+          ?.copilotConflictResolution
+      return (
+        resolution?.kind === 'running' &&
+        resolution.abortController === abortController
+      )
+    }
 
     this.statsStore.increment('initiateResolveConflictsWithCopilotCount')
     const resolveStartTime = performance.now()
@@ -8555,7 +8568,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
           }
           this.repositoryStateCache.updateMultiCommitOperationState(
             repository,
-            () => ({ copilotResolutionProgress: progress })
+            () => ({
+              copilotConflictResolution: {
+                kind: 'running',
+                abortController,
+                progress,
+                model: copilotResolutionModel,
+              },
+            })
           )
           this.emitUpdate()
         },
@@ -8570,8 +8590,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
           this.repositoryStateCache.updateMultiCommitOperationState(
             repository,
             () => ({
-              copilotResolutionProgress: null,
-              copilotResolutionAbortController: null,
+              copilotConflictResolution: { kind: 'idle' },
             })
           )
           this.emitUpdate()
@@ -8618,9 +8637,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
               kind: MultiCommitOperationStepKind.ShowConflicts,
               conflictState,
             },
-            useCopilotConflictResolution: false,
-            copilotResolutionProgress: null,
-            copilotResolutionAbortController: null,
+            copilotConflictResolution: { kind: 'idle' },
           })
         )
         this.emitUpdate()
@@ -8639,11 +8656,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
               returnToStepKind:
                 MultiCommitOperationStepKind.ShowCopilotConflicts,
             },
-            copilotResolutions: result.resolutions,
-            copilotResolutionSummary: result.summary,
-            copilotSkippedFiles: result.skippedFiles,
-            copilotResolutionProgress: null,
-            copilotResolutionAbortController: null,
+            copilotConflictResolution: {
+              kind: 'completed',
+              resolutions: result.resolutions,
+              summary: result.summary,
+              skippedFiles: result.skippedFiles,
+              model: copilotResolutionModel,
+            },
           })
         )
 
@@ -8661,11 +8680,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
             kind: MultiCommitOperationStepKind.ShowCopilotConflicts,
             conflictState,
           },
-          copilotResolutions: result.resolutions,
-          copilotResolutionSummary: result.summary,
-          copilotSkippedFiles: result.skippedFiles,
-          copilotResolutionProgress: null,
-          copilotResolutionAbortController: null,
+          copilotConflictResolution: {
+            kind: 'completed',
+            resolutions: result.resolutions,
+            summary: result.summary,
+            skippedFiles: result.skippedFiles,
+            model: copilotResolutionModel,
+          },
         })
       )
 
@@ -8716,12 +8737,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
             kind: MultiCommitOperationStepKind.ShowConflicts,
             conflictState,
           },
-          useCopilotConflictResolution: false,
-          copilotResolutions: null,
-          copilotResolutionSummary: null,
-          copilotSkippedFiles: null,
-          copilotResolutionProgress: null,
-          copilotResolutionAbortController: null,
+          copilotConflictResolution: { kind: 'idle' },
         })
       )
 
@@ -8739,11 +8755,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
    */
   public _abortCopilotConflictResolution(repository: Repository): void {
     const state = this.repositoryStateCache.get(repository)
-    const controller =
-      state.multiCommitOperationState?.copilotResolutionAbortController ?? null
+    const resolution =
+      state.multiCommitOperationState?.copilotConflictResolution
 
-    if (controller !== null) {
-      controller.abort()
+    if (resolution?.kind === 'running') {
+      resolution.abortController.abort()
       this.statsStore.increment('copilotConflictResolutionStoppedCount')
     }
   }
@@ -8775,10 +8791,14 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return
     }
 
-    const { copilotResolutions, step } = multiCommitOperationState
-    if (copilotResolutions === null || copilotResolutions.length === 0) {
+    const { copilotConflictResolution, step } = multiCommitOperationState
+    if (
+      copilotConflictResolution.kind !== 'completed' ||
+      copilotConflictResolution.resolutions.length === 0
+    ) {
       return
     }
+    const { resolutions: copilotResolutions } = copilotConflictResolution
 
     // Respect any manual overrides the user chose in the result dialog
     const manualResolutions =
@@ -12168,20 +12188,20 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
-  public _setMultiCommitOperationStepWithCopilotResolution(
+  public _switchToManualConflictResolution(
     repository: Repository,
-    step: MultiCommitOperationStep,
-    useCopilotConflictResolution: boolean
+    conflictState: MultiCommitOperationConflictState
   ): void {
-    if (!useCopilotConflictResolution) {
-      this.statsStore.increment('copilotConflictResolutionSwitchToManualCount')
-    }
+    this.statsStore.increment('copilotConflictResolutionSwitchToManualCount')
 
     this.repositoryStateCache.updateMultiCommitOperationState(
       repository,
       () => ({
-        step,
-        useCopilotConflictResolution,
+        step: {
+          kind: MultiCommitOperationStepKind.ShowConflicts,
+          conflictState,
+        },
+        copilotConflictResolution: { kind: 'idle' },
       })
     )
 
@@ -12228,13 +12248,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         value: 0,
       },
       userHasResolvedConflicts: false,
-      useCopilotConflictResolution: false,
-      copilotResolutions: null,
-      copilotResolutionSummary: null,
-      copilotSkippedFiles: null,
-      copilotResolutionProgress: null,
-      copilotResolutionAbortController: null,
-      copilotResolutionModel: null,
+      copilotConflictResolution: { kind: 'idle' },
       originalBranchTip,
       targetBranch,
     })
