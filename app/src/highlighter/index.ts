@@ -442,6 +442,14 @@ const extensionModes: ReadonlyArray<IModeDefinition> = [
     },
   },
   {
+    install: () => import('codemirror-mode-terraform'),
+    mappings: {
+      '.tf': 'text/x-terraform',
+      '.tfvars': 'text/x-terraform',
+      '.hcl': 'text/x-hcl',
+    },
+  },
+  {
     install: () => import('codemirror/mode/cmake/cmake'),
     mappings: {
       '.cmake': 'text/x-cmake',
