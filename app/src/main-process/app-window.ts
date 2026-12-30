@@ -51,6 +51,11 @@ export class AppWindow {
       maximize: false,
     })
 
+    const isHeadlessE2E =
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_HEADLESS === '1'
+
     const windowOptions: Electron.BrowserWindowConstructorOptions = {
       x: savedWindowState.x,
       y: savedWindowState.y,
@@ -59,6 +64,7 @@ export class AppWindow {
       minWidth: this.minWidth,
       minHeight: this.minHeight,
       show: false,
+      ...(isHeadlessE2E ? { paintWhenInitiallyHidden: true } : {}),
       // This fixes subpixel aliasing on Windows
       // See https://github.com/atom/atom/commit/683bef5b9d133cb194b476938c77cc07fd05b972
       backgroundColor: '#fff',
@@ -69,6 +75,7 @@ export class AppWindow {
         nodeIntegration: true,
         spellcheck: true,
         contextIsolation: false,
+        ...(isHeadlessE2E ? { backgroundThrottling: false } : {}),
       },
       acceptFirstMouse: true,
     }
@@ -188,6 +195,13 @@ export class AppWindow {
     })
 
     this.window.webContents.on('did-fail-load', () => {
+      if (
+        __E2E__ &&
+        process.env.DESKTOP_E2E === '1' &&
+        process.env.DESKTOP_E2E_HEADLESS === '1'
+      ) {
+        return
+      }
       this.window.webContents.openDevTools()
       this.window.show()
     })
@@ -274,7 +288,18 @@ export class AppWindow {
     return this.window.isFocused()
   }
 
+  private isHeadlessE2E() {
+    return (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_HEADLESS === '1'
+    )
+  }
+
   public focus() {
+    if (this.isHeadlessE2E()) {
+      return
+    }
     this.window.focus()
   }
 
@@ -285,6 +310,9 @@ export class AppWindow {
 
   /** Show the window. */
   public show() {
+    if (this.isHeadlessE2E()) {
+      return
+    }
     this.window.show()
     if (this.shouldMaximizeOnShow) {
       // Only maximize the window the first time it's shown, not every time.
@@ -331,7 +359,7 @@ export class AppWindow {
 
   /** Handle when a modal dialog is opened. */
   public dialogDidOpen() {
-    if (this.window.isFocused()) {
+    if (this.isHeadlessE2E() || this.window.isFocused()) {
       // No additional notifications are needed.
       return
     }

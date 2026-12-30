@@ -407,6 +407,13 @@ export class AccountsStore extends TypedBaseStore<ReadonlyArray<Account>> {
   /** Refresh all accounts by fetching their latest info from the API. */
   public async refresh(): Promise<void> {
     await this.loadingPromise
+    if (
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_SKIP_ACCOUNT_REFRESH === '1'
+    ) {
+      return
+    }
     await Promise.all(this.accounts.map(acc => this.tryUpdateAccount(acc)))
   }
 
