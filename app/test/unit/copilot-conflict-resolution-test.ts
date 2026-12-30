@@ -329,17 +329,21 @@ describe('parseCopilotConflictResolution', () => {
   })
 
   it('parses valid references and strips a leading # from PR ids', () => {
+    const sha256 = 'a'.repeat(64)
     const json = JSON.stringify({
       resolutions: [makeResolution('a.ts', 'c', 'r')],
       references: [
         { type: 'pullRequest', id: '#42' },
         { type: 'commit', id: 'abc1234' },
+        { type: 'commit', id: sha256 },
+        { type: 'commit', id: 'a'.repeat(65) },
       ],
     })
     const result = parseCopilotConflictResolution(json)
     assert.deepEqual(result.references, [
       { type: 'pullRequest', id: '42' },
       { type: 'commit', id: 'abc1234' },
+      { type: 'commit', id: sha256 },
     ])
   })
 

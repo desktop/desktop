@@ -1,4 +1,5 @@
 import { git } from './core'
+import { getRepositoryObjectFormat } from './rev-parse'
 import { Repository } from '../../models/repository'
 
 /**
@@ -67,8 +68,18 @@ function getNoRenameIndexStatus(status: string): NoRenameIndexStatus {
   return parsed
 }
 
-/** The SHA for the null tree. */
-export const NullTreeSHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+/** The SHA-1 object ID for the empty tree. */
+export const NullTreeSHA1 = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
+/** The SHA-256 object ID for the empty tree. */
+export const NullTreeSHA256 =
+  '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321'
+
+/** Get the empty tree's object ID in the repository's object format. */
+export async function getEmptyTreeSHA(repository: Repository): Promise<string> {
+  const objectFormat = await getRepositoryObjectFormat(repository.path)
+  return objectFormat === 'sha256' ? NullTreeSHA256 : NullTreeSHA1
+}
 
 /**
  * Get a list of files which have recorded changes in the index as compared to
@@ -94,8 +105,9 @@ export async function getIndexChanges(
   // likely) that the repository HEAD is unborn. If HEAD is unborn we'll diff
   // the index against the null tree instead.
   if (result.exitCode === 128) {
+    const emptyTreeSHA = await getEmptyTreeSHA(repository)
     result = await git(
-      [...args, NullTreeSHA],
+      [...args, emptyTreeSHA, '--'],
       repository.path,
       'getIndexChanges'
     )

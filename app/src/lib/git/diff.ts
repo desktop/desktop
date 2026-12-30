@@ -27,7 +27,7 @@ import { readFile, writeFile, unlink } from 'fs/promises'
 import { getTempFilePath } from '../file-system'
 import { forceUnwrap } from '../fatal-error'
 import { git } from './core'
-import { NullTreeSHA } from './diff-index'
+import { getEmptyTreeSHA } from './diff-index'
 import { GitError } from 'dugite'
 import { IChangesetData, parseRawLogWithNumstat } from './log'
 import { getConfigValue } from './config'
@@ -203,8 +203,11 @@ export async function getCommitRangeDiff(
     throw new Error('No commits to diff...')
   }
 
-  const oldestCommit = useNullTreeSHA ? NullTreeSHA : commits[0]
-  const oldestCommitRef = useNullTreeSHA ? NullTreeSHA : `${commits[0]}^`
+  const emptyTreeSHA = useNullTreeSHA
+    ? await getEmptyTreeSHA(repository)
+    : undefined
+  const oldestCommit = emptyTreeSHA ?? commits[0]
+  const oldestCommitRef = emptyTreeSHA ?? `${commits[0]}^`
   const latestCommit = commits.at(-1) ?? '' // can't be undefined since commits.length > 0
   const args = [
     'diff',
@@ -304,7 +307,9 @@ export async function getCommitRangeChangedFiles(
     throw new Error('No commits to diff...')
   }
 
-  const oldestCommitRef = useNullTreeSHA ? NullTreeSHA : `${shas[0]}^`
+  const oldestCommitRef = useNullTreeSHA
+    ? await getEmptyTreeSHA(repository)
+    : `${shas[0]}^`
   const latestCommitRef = shas.at(-1) ?? '' // can't be undefined since shas.length > 0
   const baseArgs = [
     'diff',
