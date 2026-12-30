@@ -661,7 +661,11 @@ export class App extends React.Component<IAppProps, IAppState> {
     inBackground: boolean,
     skipGuidCheck: boolean = false
   ) {
-    if (__LINUX__ || __RELEASE_CHANNEL__ === 'development') {
+    if (
+      __LINUX__ ||
+      (__RELEASE_CHANNEL__ === 'development' &&
+        !(__E2E__ && process.env.DESKTOP_E2E === '1'))
+    ) {
       return
     }
 

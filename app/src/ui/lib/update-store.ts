@@ -120,14 +120,14 @@ class UpdateStore {
 
   private onUpdateNotAvailable = async () => {
     // This is so we can check for pretext changelog for showcasing a recent update
-    this.newReleases = await generateReleaseSummary()
+    this.newReleases = await generateReleaseSummary().catch(() => null)
     this.touchLastChecked()
     this.status = UpdateStatus.UpdateNotAvailable
     this.emitDidChange()
   }
 
   private onUpdateDownloaded = async () => {
-    this.newReleases = await generateReleaseSummary()
+    this.newReleases = await generateReleaseSummary().catch(() => null)
     // We know it's an "immediate" auto-update from x64 to arm64 if the app is
     // running on arm64 under x64 emulation and there is only one new release
     // and it's the same version we have right now (which means we spoofed
@@ -224,13 +224,20 @@ class UpdateStore {
   }
 
   private async getUpdatesUrl(skipGuidCheck: boolean) {
+    const rawUpdatesUrl =
+      __E2E__ &&
+      process.env.DESKTOP_E2E === '1' &&
+      process.env.DESKTOP_E2E_UPDATES_URL
+        ? process.env.DESKTOP_E2E_UPDATES_URL
+        : __UPDATES_URL__
+
     let url = null
 
     try {
-      url = new URL(__UPDATES_URL__)
+      url = new URL(rawUpdatesUrl)
     } catch (e) {
       log.error('Error parsing updates url', e)
-      return __UPDATES_URL__
+      return rawUpdatesUrl
     }
 
     if (skipGuidCheck) {
@@ -311,7 +318,7 @@ class UpdateStore {
     ) {
       // On prod or with test manual check for updates, we are doing this during
       // the automatic check for updates
-      this.newReleases = await generateReleaseSummary()
+      this.newReleases = await generateReleaseSummary().catch(() => null)
     }
 
     if (this.newReleases === null || this.newReleases.length === 0) {
@@ -334,43 +341,58 @@ class UpdateStore {
       .some(r => r.pretext.length > 0)
   }
 
+  private isTestingEnvironment(): boolean {
+    return (
+      __RELEASE_CHANNEL__ === 'development' ||
+      __RELEASE_CHANNEL__ === 'test' ||
+      (__E2E__ && process.env.DESKTOP_E2E === '1')
+    )
+  }
+
   /** This method has only been added for ease of testing the update banner in
-   * this state and as such is limite to dev and test environments */
+   * this state and as such is limited to dev, test, and E2E environments */
   public setIsx64ToARM64ImmediateAutoUpdate(value: boolean) {
-    if (
-      __RELEASE_CHANNEL__ !== 'development' &&
-      __RELEASE_CHANNEL__ !== 'test'
-    ) {
+    if (!this.isTestingEnvironment()) {
       return
     }
 
     this.isX64ToARM64ImmediateAutoUpdate = value
+    this.emitDidChange()
   }
 
   /** This method has only been added for ease of testing the update banner in
-   * this state and as such is limite to dev and test environments */
+   * this state and as such is limited to dev, test, and E2E environments */
   public setPrioritizeUpdate(value: boolean) {
-    if (
-      __RELEASE_CHANNEL__ !== 'development' &&
-      __RELEASE_CHANNEL__ !== 'test'
-    ) {
+    if (!this.isTestingEnvironment()) {
       return
     }
 
     this._prioritizeUpdate = value
+    this.emitDidChange()
   }
 
   /** This method has only been added for ease of testing the update banner in
-   * this state and as such is limite to dev and test environments */
+   * this state and as such is limited to dev, test, and E2E environments */
   public setPrioritizeUpdateInfoUrl(value: string | undefined) {
-    if (
-      __RELEASE_CHANNEL__ !== 'development' &&
-      __RELEASE_CHANNEL__ !== 'test'
-    ) {
+    if (!this.isTestingEnvironment()) {
       return
     }
 
     this._prioritizeUpdateInfoUrl = value
+    this.emitDidChange()
+  }
+
+  /** This method has only been added for ease of testing the update banner in
+   * this state and as such is limited to dev, test, and E2E environments */
+  public setNewReleasesForTesting(
+    releases: ReadonlyArray<ReleaseSummary> | null
+  ) {
+    if (!this.isTestingEnvironment()) {
+      return
+    }
+
+    this.newReleases = releases
+    this.emitDidChange()
   }
 }
 

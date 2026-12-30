@@ -208,6 +208,25 @@ export function showTestUI(
       updateStore.setPrioritizeUpdate(options.isPriority)
     }
 
+    if (
+      updateStore.state.newReleases === null ||
+      updateStore.state.newReleases.length === 0
+    ) {
+      updateStore.setNewReleasesForTesting([
+        {
+          latestVersion: getVersion(),
+          datePublished: new Date().toISOString(),
+          pretext: [],
+          enhancements: [
+            { kind: 'new', message: 'Simulated release note for QA testing' },
+          ],
+          bugfixes: [],
+          other: [],
+          thankYous: [],
+        },
+      ])
+    }
+
     updateStore.setPrioritizeUpdateInfoUrl(options.priorityInfoUrl)
 
     dispatcher.setUpdateBannerVisibility(true)
