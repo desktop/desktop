@@ -1446,9 +1446,15 @@ export class Dispatcher {
   public async showAccountSignInDialog(
     endpoint: string,
     login: string,
-    resultCallback?: (result: SignInResult) => void
+    resultCallback?: (result: SignInResult) => void,
+    expectedAccountId?: number
   ): Promise<void> {
-    this.appStore._beginSignInForAccount(endpoint, login, resultCallback)
+    this.appStore._beginSignInForAccount(
+      endpoint,
+      login,
+      resultCallback,
+      expectedAccountId
+    )
     await this.appStore._showPopup({ type: PopupType.SignIn })
   }
 

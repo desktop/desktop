@@ -54,8 +54,13 @@ describe('Session recovery dialog', () => {
     it(`offers sign-in after signing out (${endpoint})`, () => {
       const actions: string[] = []
       const dispatcher = {
-        showAccountSignInDialog: async (endpoint: string, login: string) => {
-          actions.push(`${endpoint} ${login}`)
+        showAccountSignInDialog: async (
+          endpoint: string,
+          login: string,
+          _resultCallback?: unknown,
+          expectedAccountId?: number
+        ) => {
+          actions.push(`${endpoint} ${login} ${expectedAccountId}`)
         },
       }
       view = render(
@@ -68,7 +73,7 @@ describe('Session recovery dialog', () => {
       assert.ok(screen.getByText(/you have been signed out/))
       assert.ok(screen.getByText('octocat'))
       fireEvent.click(screen.getByRole('button', { name: 'Yes', hidden: true }))
-      assert.deepEqual(actions, ['dismiss', `${endpoint} octocat`])
+      assert.deepEqual(actions, ['dismiss', `${endpoint} octocat 1`])
     })
   }
 

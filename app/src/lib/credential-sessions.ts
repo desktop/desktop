@@ -293,6 +293,7 @@ export class CredentialSessions {
     if (
       session === undefined ||
       !accountEquals(original, updated) ||
+      getAccountKey(original) !== getAccountKey(updated) ||
       (previous !== undefined && previous !== session)
     ) {
       throw new AccountRequiresSignInError()
@@ -620,7 +621,16 @@ export class CredentialSessions {
     if (this.sessionsByKey.get(getAccountKey(session.account)) !== session) {
       return Promise.resolve(null)
     }
-    return this.delegate.requireSignIn(session.account)
+    try {
+      return this.delegate.requireSignIn(session.account)
+    } finally {
+      if (
+        !session.retired &&
+        this.sessionsByKey.get(getAccountKey(session.account)) === session
+      ) {
+        this.retireSession(session.account)
+      }
+    }
   }
 
   private async validToken(

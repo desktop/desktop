@@ -370,6 +370,107 @@ describe('SignInStore', () => {
       assert.deepStrictEqual(results, [{ kind: 'success', account }])
     })
 
+    it('accepts a renamed login when expectedAccountId matches the OAuth account', async () => {
+      const renamedAccount = new Account(
+        'renamed-octocat',
+        getDotComAPIEndpoint(),
+        'fresh-token',
+        [],
+        'https://avatars.githubusercontent.com/u/1',
+        42,
+        'Renamed Octocat',
+        'free'
+      )
+      const store = new SignInStore(
+        accountsStore,
+        async () => ({ accessToken: 'fresh-token' }),
+        async () => renamedAccount
+      )
+      const results: SignInResult[] = []
+      store.beginSignInForAccount(
+        getDotComAPIEndpoint(),
+        'old-octocat',
+        result => results.push(result),
+        42
+      )
+      await store.authenticateWithBrowser()
+      const state = store.getState()
+      assert.ok(state?.kind === SignInStep.Authentication)
+      assert.ok(state.oauthState)
+
+      await store.resolveOAuthRequest({
+        name: 'oauth',
+        state: state.oauthState.state,
+        code: 'oauth-code',
+      })
+      await new Promise<void>(resolve => setImmediate(resolve))
+
+      assert.strictEqual(store.getState()?.kind, SignInStep.Success)
+      assert.strictEqual(results.length, 1)
+      assert.strictEqual(results[0].kind, 'success')
+      assert.strictEqual(results[0].account.login, 'renamed-octocat')
+      assert.strictEqual(results[0].account.id, 42)
+      assert.deepStrictEqual(
+        (await accountsStore.getAll()).map(a => a.login),
+        ['renamed-octocat']
+      )
+    })
+
+    it('rejects a different user ID even if the login matches expectedLogin', async t => {
+      const revoked: Array<{ endpoint: string; token: string }> = []
+      t.mock.method(
+        accountsStore,
+        'revokeUnusedToken',
+        async (account: Pick<Account, 'endpoint' | 'token'>) => {
+          revoked.push({ endpoint: account.endpoint, token: account.token })
+        }
+      )
+      const differentUserWithOldLogin = new Account(
+        'old-octocat',
+        getDotComAPIEndpoint(),
+        'wrong-user-token',
+        [],
+        '',
+        999,
+        'Different User',
+        'free'
+      )
+      const store = new SignInStore(
+        accountsStore,
+        async () => ({ accessToken: 'wrong-user-token' }),
+        async () => differentUserWithOldLogin
+      )
+      store.beginSignInForAccount(
+        getDotComAPIEndpoint(),
+        'old-octocat',
+        undefined,
+        42
+      )
+      await store.authenticateWithBrowser()
+      const state = store.getState()
+      assert.ok(state?.kind === SignInStep.Authentication)
+      assert.ok(state.oauthState)
+
+      await store.resolveOAuthRequest({
+        name: 'oauth',
+        state: state.oauthState.state,
+        code: 'oauth-code',
+      })
+      await new Promise<void>(resolve => setImmediate(resolve))
+
+      const updatedState = store.getState()
+      assert.ok(updatedState?.kind === SignInStep.Authentication)
+      assert.match(
+        updatedState.error?.message ?? '',
+        /signed in to a different account/
+      )
+      assert.deepStrictEqual(await accountsStore.getAll(), [])
+      assert.deepStrictEqual(revoked, [
+        { endpoint: getDotComAPIEndpoint(), token: 'wrong-user-token' },
+      ])
+      store.reset()
+    })
+
     it('ignores an OAuth callback with an invalid state', async () => {
       signInStore.beginSignInForAccount(getDotComAPIEndpoint(), 'octocat')
       await signInStore.authenticateWithBrowser()

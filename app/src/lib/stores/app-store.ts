@@ -9727,9 +9727,15 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public _beginSignInForAccount(
     endpoint: string,
     login: string,
-    resultCallback?: (result: SignInResult) => void
+    resultCallback?: (result: SignInResult) => void,
+    expectedAccountId?: number
   ) {
-    this.signInStore.beginSignInForAccount(endpoint, login, resultCallback)
+    this.signInStore.beginSignInForAccount(
+      endpoint,
+      login,
+      resultCallback,
+      expectedAccountId
+    )
   }
 
   /**

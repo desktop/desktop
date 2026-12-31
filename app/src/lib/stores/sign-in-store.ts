@@ -104,6 +104,14 @@ export interface IAuthenticationState extends ISignInState {
   /** The account login required when reauthenticating a specific account. */
   readonly expectedLogin?: string
 
+  /**
+   * The immutable account ID required when reauthenticating a specific
+   * account. When set, OAuth callback matching uses this ID so a user who
+   * renamed their login can still reauthenticate while a different user who
+   * claimed the old login is rejected.
+   */
+  readonly expectedAccountId?: number
+
   /** Whether Git supplied this unfamiliar Enterprise Server endpoint. */
   readonly isUnrecognizedEnterpriseServer?: boolean
 
@@ -146,7 +154,11 @@ export class SignInStore extends TypedBaseStore<SignInState | null> {
 
   private accounts: ReadonlyArray<Account> = []
 
-  public constructor(private readonly accountStore: AccountsStore) {
+  public constructor(
+    private readonly accountStore: AccountsStore,
+    private readonly exchangeToken = exchangeOAuthToken,
+    private readonly fetchAccount = fetchUser
+  ) {
     super()
 
     this.accountStore.getAll().then(accounts => {
@@ -232,7 +244,8 @@ export class SignInStore extends TypedBaseStore<SignInState | null> {
   public beginSignInForAccount(
     endpoint: string,
     login: string,
-    resultCallback?: (result: SignInResult) => void
+    resultCallback?: (result: SignInResult) => void,
+    expectedAccountId?: number
   ) {
     if (this.state !== null) {
       this.reset()
@@ -242,6 +255,7 @@ export class SignInStore extends TypedBaseStore<SignInState | null> {
       kind: SignInStep.Authentication,
       endpoint,
       expectedLogin: login,
+      expectedAccountId,
       error: null,
       loading: false,
       resultCallback: resultCallback ?? noop,
@@ -284,6 +298,10 @@ export class SignInStore extends TypedBaseStore<SignInState | null> {
         expectedLogin:
           currentState.kind === SignInStep.Authentication
             ? currentState.expectedLogin
+            : undefined,
+        expectedAccountId:
+          currentState.kind === SignInStep.Authentication
+            ? currentState.expectedAccountId
             : undefined,
         isUnrecognizedEnterpriseServer:
           currentState.kind === SignInStep.Authentication
@@ -363,7 +381,8 @@ export class SignInStore extends TypedBaseStore<SignInState | null> {
       return
     }
 
-    const { endpoint, expectedLogin, oauthState } = this.state
+    const { endpoint, expectedLogin, expectedAccountId, oauthState } =
+      this.state
     if ('error' in action) {
       oauthState.onAuthError(new Error(action.errorDescription ?? action.error))
       return
@@ -379,7 +398,7 @@ export class SignInStore extends TypedBaseStore<SignInState | null> {
       this.state.oauthState === oauthState
     let unpublishedToken: string | undefined
     try {
-      const credential = await exchangeOAuthToken(
+      const credential = await this.exchangeToken(
         getHTMLURL(endpoint),
         action.code
       )
@@ -387,15 +406,23 @@ export class SignInStore extends TypedBaseStore<SignInState | null> {
       if (!isSignInAttemptActive()) {
         return
       }
-      const account = await fetchUser(endpoint, credential.accessToken, true)
+      const account = await this.fetchAccount(
+        endpoint,
+        credential.accessToken,
+        true
+      )
       if (!isSignInAttemptActive()) {
         return
       }
       // Check before saving so a different browser account isn't signed in.
-      if (
-        expectedLogin !== undefined &&
-        account.login.toLowerCase() !== expectedLogin.toLowerCase()
-      ) {
+      // When an immutable account ID is known, match by ID so renamed users
+      // can still reauthenticate while rejecting another user with the old login.
+      const matchesExpectedAccount =
+        expectedAccountId !== undefined
+          ? account.id === expectedAccountId
+          : expectedLogin === undefined ||
+            account.login.toLowerCase() === expectedLogin.toLowerCase()
+      if (!matchesExpectedAccount) {
         throw new Error(
           `Please sign in as ${expectedLogin} on ${
             new URL(getHTMLURL(endpoint)).host

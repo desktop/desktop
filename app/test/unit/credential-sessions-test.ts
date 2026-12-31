@@ -790,6 +790,53 @@ describe('CredentialSessions', () => {
     )
   })
 
+  it('rejects inheriting a session onto an account with a different key', () => {
+    const { sessions } = setup()
+    const original = sessions.restore(account, expiring)
+
+    assert.throws(
+      () =>
+        sessions.inheritSession(original, original.withLogin('renamed-user')),
+      AccountRequiresSignInError
+    )
+  })
+
+  it('retires the session defensively if requireSignIn delegate returns null without retiring', async () => {
+    let renewCalls = 0
+    const refreshEvents: TokenRefreshEvent[] = []
+    const sessions = new CredentialSessions(
+      new AsyncInMemoryStore(),
+      {
+        requireSignIn: async () => null,
+        onTokenRenewed: () => {},
+        onSignedIn: () => {},
+        onTokenRefreshEvent: event => refreshEvents.push(event),
+      },
+      async () => {
+        renewCalls++
+        throw new OAuthRefreshRejectedError()
+      },
+      () => now,
+      async () => true
+    )
+    sessions.restore(account, expiring)
+
+    await assert.rejects(
+      sessions.resolveToken(account.endpoint, account.token),
+      OAuthRefreshRejectedError
+    )
+    await assert.rejects(
+      sessions.resolveToken(account.endpoint, account.token),
+      AccountRequiresSignInError
+    )
+    assert.equal(renewCalls, 1)
+    assert.deepEqual(refreshEvents, [
+      { kind: 'attempt' },
+      { kind: 'non-transient-failure' },
+      { kind: 'required-sign-in' },
+    ])
+  })
+
   it('revokes and signs out when the current token is rejected', async () => {
     const { sessions, signedOut, revoked } = setup()
     sessions.restore(account, { accessToken: account.token })

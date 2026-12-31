@@ -104,6 +104,23 @@ export class Account {
     )
   }
 
+  public withLogin(login: string): Account {
+    return new Account(
+      login,
+      this.endpoint,
+      this.token,
+      this.emails,
+      this.avatarURL,
+      this.id,
+      this.name,
+      this.plan,
+      this.copilotEndpoint,
+      this.isCopilotDesktopEnabled,
+      this.features,
+      this.copilotLicenseType
+    )
+  }
+
   /**
    * Get a name to display
    *
