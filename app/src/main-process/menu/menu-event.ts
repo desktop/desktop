@@ -1,5 +1,6 @@
 export type MenuEvent =
   | 'push'
+  | 'push-with-ci-skip'
   | 'force-push'
   | 'pull'
   | 'fetch'

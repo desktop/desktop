@@ -1,6 +1,6 @@
 import React from 'react'
 import { Button } from '../lib/button'
-import { Octicon, syncClockwise } from '../octicons'
+import { Octicon, skip, syncClockwise } from '../octicons'
 import {
   DropdownItem,
   DropdownItemClassName,
@@ -17,6 +17,7 @@ interface IPushPullButtonDropDownProps {
   readonly askForConfirmationOnForcePush: boolean
 
   readonly fetch: () => void
+  readonly pushWithCISkip: () => void
   readonly forcePushWithLease: () => void
 }
 
@@ -75,6 +76,13 @@ export class PushPullButtonDropDown extends React.Component<IPushPullButtonDropD
           description: `Fetch the latest changes from ${remoteName}`,
           action: this.props.fetch,
           icon: syncClockwise,
+        }
+      case DropdownItemType.PushWithCISkip:
+        return {
+          title: 'Push with CI skip',
+          description: 'Push and skip CI for this push',
+          action: this.props.pushWithCISkip,
+          icon: skip,
         }
       case DropdownItemType.ForcePush: {
         const forcePushWarning = this.props

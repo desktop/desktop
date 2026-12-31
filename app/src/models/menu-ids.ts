@@ -14,6 +14,7 @@ export type MenuIDs =
   | 'branch-on-github'
   | 'open-in-shell'
   | 'push'
+  | 'push-with-ci-skip'
   | 'pull'
   | 'fetch'
   | 'branch'
