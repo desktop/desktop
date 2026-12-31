@@ -11,6 +11,15 @@ import { TokenRefreshEvent } from '../../src/lib/credential-sessions'
 import { TokenRefreshFailureKind } from '../../src/lib/oauth-token'
 import { IDailyMeasures } from '../../src/lib/stats/stats-database'
 import { buildStatsPayload } from '../../src/lib/stats/stats-store'
+import { markWelcomeFlowComplete } from '../../src/lib/welcome'
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(r => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
 
 const transientFailureMeasures = {
   timeout: 'tokenRefreshTransientFailureTimeoutCount',
@@ -101,7 +110,9 @@ describe('StatsStore', () => {
     mock.restoreAll()
     statsDb.close()
     localStorage.removeItem('has-sent-stats-opt-in-ping')
+    localStorage.removeItem('has-shown-welcome-flow')
     localStorage.removeItem('last-daily-stats-report')
+    localStorage.removeItem('repositories-committed-in-without-write-access')
   })
 
   it("unsubscribes from the activity monitor when it's no longer needed", async () => {
@@ -635,6 +646,354 @@ describe('StatsStore', () => {
         optIn: 'true',
         previousOptInValue: 'null',
       },
+    })
+  })
+
+  describe('reportStats concurrency', () => {
+    let originalTestEnv: string | undefined
+
+    beforeEach(() => {
+      originalTestEnv = process.env.TEST_ENV
+      delete process.env.TEST_ENV
+      markWelcomeFlowComplete()
+      localStorage.setItem('has-sent-stats-opt-in-ping', '1')
+    })
+
+    afterEach(() => {
+      if (originalTestEnv === undefined) {
+        delete process.env.TEST_ENV
+      } else {
+        process.env.TEST_ENV = originalTestEnv
+      }
+    })
+
+    it('preserves token refresh outcomes recorded while reportStats post is in flight', async () => {
+      statsDb = await createStatsDb()
+      const payloads: Array<Record<string, any>> = []
+      const postStarted = createDeferred<void>()
+      const releasePost = createDeferred<Response>()
+
+      const store = new StatsStore(
+        statsDb,
+        new TestActivityMonitor(),
+        async body => {
+          payloads.push(body)
+          if (payloads.length === 1) {
+            postStarted.resolve()
+            return releasePost.promise
+          }
+          return new Response(null, { status: 200 })
+        }
+      )
+
+      await store.recordTokenRefreshEvent({ kind: 'attempt' })
+
+      const reportPromise = store.reportStats([], [])
+      await postStarted.promise
+
+      await store.recordTokenRefreshEvent({ kind: 'success' })
+      await store.recordTokenRefreshEvent({
+        kind: 'transient-failure',
+        failureKind: 'timeout',
+      })
+
+      releasePost.resolve(new Response(null, { status: 200 }))
+      await reportPromise
+
+      localStorage.removeItem('last-daily-stats-report')
+      await store.reportStats([], [])
+
+      assert.strictEqual(payloads.length, 2)
+      assert.strictEqual(payloads[0].tokenRefreshAttemptCount, 1)
+      assert.strictEqual(payloads[0].tokenRefreshSuccessCount, 0)
+      assert.strictEqual(payloads[0].tokenRefreshTransientFailureCount, 0)
+      assert.strictEqual(payloads[1].tokenRefreshAttemptCount, 0)
+      assert.strictEqual(payloads[1].tokenRefreshSuccessCount, 1)
+      assert.strictEqual(payloads[1].tokenRefreshTransientFailureCount, 1)
+      assert.strictEqual(
+        payloads[1].tokenRefreshTransientFailureTimeoutCount,
+        1
+      )
+    })
+
+    it('preserves concurrent counters, booleans, high-water marks, launches, and repo IDs during post', async () => {
+      statsDb = await createStatsDb()
+      const payloads: Array<Record<string, any>> = []
+      const postStarted = createDeferred<void>()
+      const releasePost = createDeferred<Response>()
+      const activityMonitor = new TestActivityMonitor()
+
+      const store = new StatsStore(statsDb, activityMonitor, async body => {
+        payloads.push(body)
+        if (payloads.length === 1) {
+          postStarted.resolve()
+          return releasePost.promise
+        }
+        return new Response(null, { status: 200 })
+      })
+
+      await store.increment('commits', 2)
+      await store.recordWorktreeCount(3)
+      await store.recordHighestTutorialStepCompleted(0)
+      await store.recordLaunchStats({
+        mainReadyTime: 100,
+        loadTime: 200,
+        rendererReadyTime: 300,
+      })
+      store.recordRepositoryCommitedInWithoutWriteAccess(10)
+
+      const reportPromise = store.reportStats([], [])
+      await postStarted.promise
+
+      await store.increment('commits', 1)
+      activityMonitor.fakeMouseActivity()
+      await store.recordTutorialStarted()
+      await store.recordWorktreeCount(5)
+      await store.recordHighestTutorialStepCompleted(2)
+      await store.recordLaunchStats({
+        mainReadyTime: 400,
+        loadTime: 500,
+        rendererReadyTime: 600,
+      })
+      store.recordRepositoryCommitedInWithoutWriteAccess(20)
+
+      releasePost.resolve(new Response(null, { status: 200 }))
+      await reportPromise
+
+      // Activity happened while post was in flight, so monitoring stays disabled
+      // until that new active flag is reported.
+      assert.strictEqual(activityMonitor.subscriptionCount, 0)
+
+      localStorage.removeItem('last-daily-stats-report')
+      await store.reportStats([], [])
+
+      assert.strictEqual(payloads.length, 2)
+      assert.strictEqual(payloads[0].commits, 2)
+      assert.strictEqual(payloads[0].active, false)
+      assert.strictEqual(payloads[0].tutorialStarted, false)
+      assert.strictEqual(payloads[0].worktreeMaxCount, 3)
+      assert.strictEqual(payloads[0].highestTutorialStepCompleted, 0)
+      assert.strictEqual(payloads[0].mainReadyTime, 100)
+      assert.strictEqual(
+        payloads[0].repositoriesCommittedInWithoutWriteAccess,
+        1
+      )
+
+      assert.strictEqual(payloads[1].commits, 1)
+      assert.strictEqual(payloads[1].active, true)
+      assert.strictEqual(payloads[1].tutorialStarted, true)
+      assert.strictEqual(payloads[1].worktreeMaxCount, 5)
+      assert.strictEqual(payloads[1].highestTutorialStepCompleted, 2)
+      assert.strictEqual(payloads[1].mainReadyTime, 400)
+      assert.strictEqual(
+        payloads[1].repositoriesCommittedInWithoutWriteAccess,
+        1
+      )
+
+      // Day 2 reported active=true with no concurrent writes, so monitor is
+      // re-enabled and tables are empty.
+      assert.strictEqual(activityMonitor.subscriptionCount, 1)
+      assert.strictEqual(await statsDb.dailyMeasures.count(), 0)
+      assert.strictEqual(await statsDb.launches.count(), 0)
+      assert.strictEqual(
+        localStorage.getItem('repositories-committed-in-without-write-access'),
+        null
+      )
+    })
+
+    it('preserves tutorial step 0 recorded during post and resets unchanged high-water marks to defaults', async () => {
+      statsDb = await createStatsDb()
+      const payloads: Array<Record<string, any>> = []
+      const postStarted = createDeferred<void>()
+      const releasePost = createDeferred<Response>()
+
+      const store = new StatsStore(
+        statsDb,
+        new TestActivityMonitor(),
+        async body => {
+          payloads.push(body)
+          if (payloads.length === 1) {
+            postStarted.resolve()
+            return releasePost.promise
+          }
+          return new Response(null, { status: 200 })
+        }
+      )
+
+      await store.recordWorktreeCount(3)
+
+      const reportPromise = store.reportStats([], [])
+      await postStarted.promise
+
+      // Step 0 means "tutorial created" and exceeds default -1.
+      await store.recordHighestTutorialStepCompleted(0)
+
+      releasePost.resolve(new Response(null, { status: 200 }))
+      await reportPromise
+
+      localStorage.removeItem('last-daily-stats-report')
+      await store.reportStats([], [])
+
+      assert.strictEqual(payloads[0].worktreeMaxCount, 3)
+      assert.strictEqual(payloads[0].highestTutorialStepCompleted, -1)
+      assert.strictEqual(payloads[1].worktreeMaxCount, 0)
+      assert.strictEqual(payloads[1].highestTutorialStepCompleted, 0)
+
+      localStorage.removeItem('last-daily-stats-report')
+      await store.reportStats([], [])
+      assert.strictEqual(payloads[2].highestTutorialStepCompleted, -1)
+    })
+
+    it('preserves pre-existing and concurrent writes when post fails', async () => {
+      statsDb = await createStatsDb()
+      const payloads: Array<Record<string, any>> = []
+      const postStarted = createDeferred<void>()
+      const releasePost = createDeferred<Response>()
+
+      const store = new StatsStore(
+        statsDb,
+        new TestActivityMonitor(),
+        async body => {
+          payloads.push(body)
+          if (payloads.length === 1) {
+            postStarted.resolve()
+            return releasePost.promise
+          }
+          return new Response(null, { status: 200 })
+        }
+      )
+
+      await store.recordTokenRefreshEvent({ kind: 'attempt' })
+      await store.recordLaunchStats({
+        mainReadyTime: 100,
+        loadTime: 200,
+        rendererReadyTime: 300,
+      })
+
+      const reportPromise = store.reportStats([], [])
+      await postStarted.promise
+
+      await store.recordTokenRefreshEvent({ kind: 'success' })
+
+      releasePost.resolve(new Response(null, { status: 500 }))
+      await reportPromise
+
+      assert.strictEqual(localStorage.getItem('last-daily-stats-report'), null)
+
+      await store.reportStats([], [])
+
+      assert.strictEqual(payloads.length, 2)
+      assert.strictEqual(payloads[1].tokenRefreshAttemptCount, 1)
+      assert.strictEqual(payloads[1].tokenRefreshSuccessCount, 1)
+      assert.strictEqual(payloads[1].mainReadyTime, 100)
+    })
+
+    it('ignores overlapping reportStats calls while a report is in flight', async () => {
+      statsDb = await createStatsDb()
+      let posts = 0
+      const postStarted = createDeferred<void>()
+      const releasePost = createDeferred<Response>()
+
+      const store = new StatsStore(
+        statsDb,
+        new TestActivityMonitor(),
+        async () => {
+          posts++
+          if (posts === 1) {
+            postStarted.resolve()
+            return releasePost.promise
+          }
+          return new Response(null, { status: 200 })
+        }
+      )
+
+      await store.increment('commits', 2)
+
+      const first = store.reportStats([], [])
+      await postStarted.promise
+      const second = store.reportStats([], [])
+
+      await store.increment('commits', 1)
+
+      releasePost.resolve(new Response(null, { status: 200 }))
+      await Promise.all([first, second])
+
+      assert.strictEqual(posts, 1)
+      const remaining = await statsDb.dailyMeasures.limit(1).first()
+      assert.strictEqual(remaining?.commits, 1)
+    })
+
+    it('preserves repeated commits in the same write-access repo during post', async () => {
+      statsDb = await createStatsDb()
+      const payloads: Array<Record<string, any>> = []
+      const postStarted = createDeferred<void>()
+      const releasePost = createDeferred<Response>()
+
+      const store = new StatsStore(
+        statsDb,
+        new TestActivityMonitor(),
+        async body => {
+          payloads.push(body)
+          if (payloads.length === 1) {
+            postStarted.resolve()
+            return releasePost.promise
+          }
+          return new Response(null, { status: 200 })
+        }
+      )
+
+      await store.increment('commitsToRepositoryWithoutWriteAccess', 1)
+      store.recordRepositoryCommitedInWithoutWriteAccess(10)
+
+      const reportPromise = store.reportStats([], [])
+      await postStarted.promise
+
+      await store.increment('commitsToRepositoryWithoutWriteAccess', 1)
+      store.recordRepositoryCommitedInWithoutWriteAccess(10)
+
+      releasePost.resolve(new Response(null, { status: 200 }))
+      await reportPromise
+
+      localStorage.removeItem('last-daily-stats-report')
+      await store.reportStats([], [])
+
+      assert.strictEqual(payloads.length, 2)
+      assert.strictEqual(payloads[0].commitsToRepositoryWithoutWriteAccess, 1)
+      assert.strictEqual(
+        payloads[0].repositoriesCommittedInWithoutWriteAccess,
+        1
+      )
+      assert.strictEqual(payloads[1].commitsToRepositoryWithoutWriteAccess, 1)
+      assert.strictEqual(
+        payloads[1].repositoriesCommittedInWithoutWriteAccess,
+        1
+      )
+    })
+
+    it('clears dailyMeasures completely when no concurrent writes occur', async () => {
+      statsDb = await createStatsDb()
+      const activityMonitor = new TestActivityMonitor()
+      const store = new StatsStore(
+        statsDb,
+        activityMonitor,
+        async () => new Response(null, { status: 200 })
+      )
+
+      await store.increment('commits', 3)
+      activityMonitor.fakeMouseActivity()
+      await statsDb.transaction('rw!', statsDb.dailyMeasures, async () => {
+        const entry = await statsDb.dailyMeasures.limit(1).first()
+        assert.strictEqual(entry?.active, true)
+      })
+
+      await store.reportStats([], [])
+
+      assert.strictEqual(await statsDb.dailyMeasures.count(), 0)
+      assert.strictEqual(activityMonitor.subscriptionCount, 1)
+      assert.notStrictEqual(
+        localStorage.getItem('last-daily-stats-report'),
+        null
+      )
     })
   })
 })
