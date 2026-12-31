@@ -228,6 +228,25 @@ describe('Publish repository', () => {
     assert.strictEqual(publishRepository.mock.calls[0].arguments[4], zebraCarol)
   })
 
+  it('warns about and publishes the sanitized name of the repository folder', async t => {
+    await setup(t)
+    const publishRepository = t.mock.fn<Dispatcher['publishRepository']>(
+      async repository => repository
+    )
+    const repository = new Repository('/my repo', 1, null, false)
+    const view = renderPublish(t, [alice], { publishRepository }, repository)
+
+    assert.ok(screen.getByText('Will be created as my-repo'))
+
+    const form = view.container.querySelector('form')
+    assert.ok(form)
+    fireEvent.submit(form)
+    await waitFor(() =>
+      assert.strictEqual(publishRepository.mock.callCount(), 1)
+    )
+    assert.strictEqual(publishRepository.mock.calls[0].arguments[1], 'my-repo')
+  })
+
   it('refreshes organizations and clears the chosen one when the account changes', async t => {
     const fromAccount = await setup(t, {
       alice: [org(1, 'alice-org')],
