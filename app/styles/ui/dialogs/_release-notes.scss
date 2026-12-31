@@ -1,7 +1,9 @@
 @import '../../../styles/variables';
 
 #release-notes {
-  max-height: 500px;
+  // Keep the established width so changelog content (including Markdown
+  // images) has a predictable layout. Height scales with the viewport.
+  max-height: min(max(500px, 80vh), calc(100vh - 32px));
   max-width: 800px;
   min-width: 550px;
 
@@ -9,8 +11,16 @@
     // we'll own the layout inside here
     overflow-x: hidden;
     overflow-y: auto;
-    max-height: 335px;
+    // Leave room for the header (100px) and footer within the dialog.
+    max-height: min(max(335px, calc(80vh - 165px)), calc(100vh - 230px));
     padding: var(--spacing) var(--spacing-triple);
+
+    // Markdown images in the sandboxed pretext already constrain to 100%
+    // inside the iframe; keep the same safeguard for any in-dialog images.
+    img {
+      max-width: 100%;
+      height: auto;
+    }
   }
 
   .dialog-header {
