@@ -3,6 +3,27 @@
 This is the [GitHub Desktop](https://github.com/desktop/desktop) development
 documentation.
 
+## Opening repositories in an editor
+
+Desktop detects project files in the repository root and two nested directory
+levels, excluding dependency and build folders. iOS projects prefer an installed
+Xcode, and Android projects prefer an installed Android Studio. React Native and
+Expo projects, mixed iOS/Android projects, and unrecognized projects retain the
+editor configured in Settings > Integrations. A configured custom editor is also
+preserved unless the repository has an explicit override.
+
+Use Repository > Open With to select an editor and check **Remember for this
+repository** to save the choice locally for that checkout. Select **Automatic
+(project detection)** and check the same box to clear the override. Other
+repositories and the global editor preference are unchanged.
+
+Opening an iOS repository uses its Xcode workspace when available, otherwise its
+Xcode project. Android Studio opens the directory containing the Gradle settings
+file. File-opening actions retain the requested file path. Multiple equally
+shallow native projects produce an error rather than opening an arbitrary project.
+Missing automatic recommendations fall back to the default editor; a missing
+explicit override reports an error and can be changed through Open With.
+
 ## Contributing
 
 If you are interested in contributing to the project, you should read these
