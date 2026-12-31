@@ -468,7 +468,8 @@ export class ChangesSidebar extends React.Component<IChangesSidebarProps, {}> {
         ? selection.selectedFileIDs
         : []
 
-    const isShowingStashEntry = selection.kind === ChangesSelectionKind.Stash
+    const selectedStashSha =
+      selection.kind === ChangesSelectionKind.Stash ? selection.stashSha : null
     const repositoryAccount = getAccountForRepository(
       this.props.accounts,
       this.props.repository
@@ -542,8 +543,8 @@ export class ChangesSidebar extends React.Component<IChangesSidebarProps, {}> {
           onOpenItemInExternalEditor={this.onOpenItemInExternalEditor}
           onChangesListScrolled={this.props.onChangesListScrolled}
           changesListScrollTop={this.props.changesListScrollTop}
-          stashEntry={this.props.changes.stashEntry}
-          isShowingStashEntry={isShowingStashEntry}
+          stashEntries={this.props.changes.stashEntries}
+          selectedStashSha={selectedStashSha}
           currentBranchProtected={currentBranchProtected}
           shouldNudgeToCommit={this.props.shouldNudgeToCommit}
           commitSpellcheckEnabled={this.props.commitSpellcheckEnabled}

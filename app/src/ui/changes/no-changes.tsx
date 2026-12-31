@@ -403,20 +403,23 @@ export class NoChanges extends React.Component<
       return null
     }
 
-    const { stashEntry } = changesState
-    if (stashEntry === null) {
-      return null
-    }
+    const { stashEntries } = changesState
+    const stashEntry = stashEntries.length > 0 ? stashEntries[0] : null
 
-    if (stashEntry.files.kind !== StashedChangesLoadStates.Loaded) {
+    if (
+      stashEntry === null ||
+      stashEntry.files.kind !== StashedChangesLoadStates.Loaded
+    ) {
       return null
     }
 
     const numChanges = stashEntry.files.files.length
+    const stashCount = stashEntries.length
     const description = (
       <>
-        You have {numChanges} {numChanges === 1 ? 'change' : 'changes'} in
-        progress that you have not yet committed.
+        You have {numChanges} {numChanges === 1 ? 'change' : 'changes'} in your
+        latest stash
+        {stashCount > 1 ? ` (and ${stashCount - 1} more)` : ''}.
       </>
     )
     const discoverabilityContent = (

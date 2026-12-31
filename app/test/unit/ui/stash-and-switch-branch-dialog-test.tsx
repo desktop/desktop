@@ -42,7 +42,6 @@ it('disables the switch button after clicking it', async t => {
       dispatcher={dispatcher}
       currentBranch={currentBranch}
       branchToCheckout={branchToCheckout}
-      hasAssociatedStash={false}
       onDismissed={() => {}}
     />
   )
