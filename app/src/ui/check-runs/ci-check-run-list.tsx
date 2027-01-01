@@ -5,7 +5,12 @@ import {
   getCheckRunsGroupedByActionWorkflowNameAndEvent,
   IRefCheck,
   isFailure,
+  FailingCheckConclusions,
 } from '../../lib/ci-checks/ci-checks'
+import { Button } from '../lib/button'
+import { Octicon } from '../octicons'
+import * as octicons from '../octicons/octicons.generated'
+import { getFailingCheckIds } from './ci-checks-unit'
 import { CICheckRunListItem } from './ci-check-run-list-item'
 import { FocusContainer } from '../lib/focus-container'
 import classNames from 'classnames'
@@ -40,6 +45,32 @@ interface ICICheckRunListProps {
 
   /** Callback to rerun a job*/
   readonly onRerunJob?: (checkRun: IRefCheck) => void
+
+  /**
+   * Group checks by result, remembering open groups under this key, with
+   * `groupActions` beside the first group's heading.
+   */
+  readonly resultGroupsKey?: string
+  readonly groupActions?: JSX.Element | null
+}
+
+const resultGroups = ['failed', 'in progress', 'skipped', 'successful']
+const defaultOpenGroups = new Set(['failed', 'in progress'])
+
+/** Open result groups per pull request; a new failure resets the choice. */
+const resultGroupChoices = new Map<
+  string,
+  { readonly open: ReadonlySet<string>; readonly failures: ReadonlySet<number> }
+>()
+
+function getResultGroup(check: IRefCheck) {
+  return check.conclusion === null
+    ? 'in progress'
+    : FailingCheckConclusions.includes(check.conclusion)
+    ? 'failed'
+    : check.conclusion === 'success'
+    ? 'successful'
+    : 'skipped'
 }
 
 interface ICICheckRunListState {
@@ -143,6 +174,63 @@ export class CICheckRunList extends React.PureComponent<
     this.props.onCheckRunClick?.(checkRun)
   }
 
+  private getOpenResultGroups(key: string) {
+    const failures = getFailingCheckIds(this.props.checkRuns)
+    const choice = resultGroupChoices.get(key)
+    return choice !== undefined &&
+      [...failures].every(id => choice.failures.has(id))
+      ? choice.open
+      : defaultOpenGroups
+  }
+
+  private toggleResultGroup = (key: string, group: string) => () => {
+    const open = new Set(this.getOpenResultGroups(key))
+    if (!open.delete(group)) {
+      open.add(group)
+    }
+    const failures = getFailingCheckIds(this.props.checkRuns)
+    resultGroupChoices.set(key, { open, failures })
+    this.forceUpdate()
+  }
+
+  private renderResultGroups(key: string) {
+    const open = this.getOpenResultGroups(key)
+    const groups = resultGroups
+      .map(group => ({
+        group,
+        checks: this.props.checkRuns.filter(c => getResultGroup(c) === group),
+      }))
+      .filter(({ checks }) => checks.length > 0)
+
+    return groups.map(({ group, checks }, i) => {
+      const isOpen = open.has(group)
+      const id = `ci-check-result-group-${group.replace(' ', '-')}`
+      return (
+        <div className="ci-check-run-result-group" key={group}>
+          <div className="ci-check-run-result-group-heading">
+            <Button
+              className="ci-check-run-result-group-toggle"
+              ariaExpanded={isOpen}
+              ariaControls={isOpen ? id : undefined}
+              onClick={this.toggleResultGroup(key, group)}
+            >
+              {checks.length} {group} {checks.length === 1 ? 'check' : 'checks'}
+              <Octicon
+                symbol={isOpen ? octicons.chevronDown : octicons.chevronRight}
+              />
+            </Button>
+            {i === 0 && this.props.groupActions}
+          </div>
+          {isOpen && (
+            <div id={id} className="ci-check-run-result-group-checks">
+              {this.renderListItems(checks)}
+            </div>
+          )}
+        </div>
+      )
+    })
+  }
+
   private renderListItems = (
     checkRuns: ReadonlyArray<IRefCheck> | undefined
   ) => {
@@ -181,6 +269,10 @@ export class CICheckRunList extends React.PureComponent<
   }
 
   private renderList = (): JSX.Element | null => {
+    if (this.props.resultGroupsKey !== undefined) {
+      return <>{this.renderResultGroups(this.props.resultGroupsKey)}</>
+    }
+
     const { checkRunGroups } = this.state
     const checkRunGroupNames = getCheckRunGroupNames(checkRunGroups)
     if (

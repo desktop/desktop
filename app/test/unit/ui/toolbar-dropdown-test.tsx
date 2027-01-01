@@ -15,9 +15,13 @@ import { Branch, BranchType } from '../../../src/models/branch'
 import { BranchesTab } from '../../../src/models/branches-tab'
 import { IRepositoryState } from '../../../src/lib/app-state'
 import { Dispatcher } from '../../../src/ui/dispatcher'
-import { fireEvent, render, waitFor } from '../../helpers/ui/render'
+import { fireEvent, render, waitFor, within } from '../../helpers/ui/render'
 import { APICheckConclusion, APICheckStatus } from '../../../src/lib/api'
-import { ICombinedRefCheck } from '../../../src/lib/ci-checks/ci-checks'
+import {
+  ICombinedRefCheck,
+  IRefCheck,
+} from '../../../src/lib/ci-checks/ci-checks'
+import { CIChecksUnit } from '../../../src/ui/check-runs/ci-checks-unit'
 
 function createTestBranch(name = 'main'): Branch {
   return new Branch(
@@ -95,7 +99,9 @@ describe('Current branch pull request button', () => {
   const remote = new GitHubRepository(
     'repo',
     new Owner('owner', 'https://api.github.com', 1),
-    1
+    1,
+    false,
+    'https://github.com/owner/repo'
   )
   const pr = new PullRequest(
     new Date(),
@@ -107,15 +113,34 @@ describe('Current branch pull request button', () => {
     false,
     ''
   )
+  const status = APICheckStatus.Completed
+  const conclusion = APICheckConclusion.Success
+  const successfulChecks = {
+    status,
+    conclusion,
+    checks: [
+      {
+        id: 1,
+        name: 'CI',
+        description: '',
+        status,
+        conclusion,
+        appName: '',
+        htmlUrl: null,
+        checkSuiteId: null,
+      },
+    ],
+  }
 
   function toolbar(
     currentPullRequest: PullRequest | null,
-    checks: ICombinedRefCheck | null = null
+    checks: ICombinedRefCheck | null = null,
+    initiallyOpen = false
   ) {
     const repository = new Repository('/tmp/test-repo', 1, remote, false)
     const repositoryState = createMinimalRepositoryState({ kind: 'idle' })
     function Toolbar() {
-      const [open, setOpen] = React.useState(false)
+      const [open, setOpen] = React.useState(initiallyOpen)
       return (
         <BranchDropdown
           dispatcher={createMockDispatcher({
@@ -145,6 +170,8 @@ describe('Current branch pull request button', () => {
   }
 
   const name = 'Show checks for pull request #42 Update docs'
+  // jsdom 31 omits the space between the number and the status icon's label.
+  const badgeName = /^#42 ?Checks: Successful$/
 
   const development = __DEV__
   beforeEach(() => {
@@ -158,32 +185,181 @@ describe('Current branch pull request button', () => {
     const view = toolbar(pr)
     const button = view.getByRole('button', { name })
     fireEvent.click(button)
-    assert.ok(view.getByText('Checks Summary'))
-    assert.ok(view.getByText('Checks will appear here when available'))
+    const dialog = within(
+      view.getByRole('dialog', {
+        name: 'Checks for pull request #42 Update docs',
+      })
+    )
+    assert.strictEqual(dialog.queryByText('feature'), null)
+    assert.strictEqual(
+      dialog.queryByRole('link', { name: 'View on GitHub' }),
+      null
+    )
+    assert.ok(dialog.getByText('Checks Summary'))
+    assert.ok(dialog.getByText('Checks will appear here when available'))
     fireEvent.click(button)
     assert.strictEqual(view.queryByText('Checks Summary'), null)
   })
 
-  it('keeps the number, title and check status in one focusable PR button', () => {
-    const status = APICheckStatus.Completed
-    const conclusion = APICheckConclusion.Success
-    const view = toolbar(pr, {
-      status,
-      conclusion,
+  it('anchors externally opened checks to the standalone button', async () => {
+    const view = toolbar(pr, successfulChecks, true)
+    assert.ok(!view.queryByRole('button', { name: badgeName }))
+    const button = view.getByRole('button', { name })
+    assert.strictEqual(button.getAttribute('aria-expanded'), 'true')
+    const dialog = within(view.getByRole('dialog'))
+    assert.strictEqual(dialog.queryByText('#42 Update docs'), null)
+    await waitFor(() =>
+      assert.ok(view.getByRole('dialog').style.getPropertyValue('left'))
+    )
+    assert.ok(dialog.getByText('CI'))
+  })
+
+  it('initially focuses the Checks summary', async () => {
+    const view = toolbar(pr, successfulChecks)
+    const button = view.getByRole('button', { name })
+    button.focus()
+    fireEvent.click(button)
+    const summary = view.getByRole('button', { name: /checks have passed/ })
+    await waitFor(() => assert.ok(document.activeElement === summary))
+    fireEvent.keyDown(summary, { key: 'Escape' })
+    await waitFor(() => {
+      assert.ok(view.queryByRole('dialog') === null)
+      assert.ok(document.activeElement === button)
+    })
+  })
+
+  const prNumbered = (prNumber: number) =>
+    new PullRequest(
+      pr.created,
+      pr.title,
+      prNumber,
+      pr.head,
+      pr.base,
+      pr.author,
+      pr.draft,
+      pr.body
+    )
+
+  it('keeps Re-run and collapsed successful checks inside the summary', () => {
+    const view = toolbar(prNumbered(50), successfulChecks)
+    fireEvent.click(
+      view.getByRole('button', {
+        name: 'Show checks for pull request #50 Update docs',
+      })
+    )
+    const dialog = within(view.getByRole('dialog'))
+    const summary = dialog.getByRole('button', { name: /checks have passed/ })
+    assert.strictEqual(summary.getAttribute('aria-expanded'), 'false')
+    assert.strictEqual(dialog.queryByRole('button', { name: /Re-run/ }), null)
+    fireEvent.click(summary)
+    assert.strictEqual(summary.getAttribute('aria-expanded'), 'true')
+    assert.ok(dialog.getByRole('button', { name: 'Re-run Checks' }))
+    const group = dialog.getByRole('button', { name: '1 successful check' })
+    assert.strictEqual(group.getAttribute('aria-expanded'), 'false')
+    assert.strictEqual(dialog.queryByText('CI'), null)
+    fireEvent.click(group)
+    assert.strictEqual(group.getAttribute('aria-expanded'), 'true')
+    assert.ok(dialog.getByText('CI'))
+  })
+
+  it('opens failed checks first and remembers group choices', () => {
+    const checks = {
+      ...successfulChecks,
+      conclusion: APICheckConclusion.Failure,
       checks: [
+        ...successfulChecks.checks,
         {
-          id: 1,
-          name: 'CI',
-          description: '',
-          status,
-          conclusion,
-          appName: '',
-          htmlUrl: null,
-          checkSuiteId: null,
+          ...successfulChecks.checks[0],
+          id: 2,
+          name: 'Lint',
+          conclusion: APICheckConclusion.Failure,
         },
       ],
+    }
+    const name51 = 'Show checks for pull request #51 Update docs'
+    let view = toolbar(prNumbered(51), checks)
+    fireEvent.click(view.getByRole('button', { name: name51 }))
+    const groups = view
+      .getAllByRole('button', { name: /^1 (failed|successful) check$/ })
+      .map(b => [b.textContent, b.getAttribute('aria-expanded')])
+    assert.deepStrictEqual(groups, [
+      ['1 failed check', 'true'],
+      ['1 successful check', 'false'],
+    ])
+    assert.ok(view.getByText('Lint'))
+    assert.strictEqual(view.queryByText('CI'), null)
+    fireEvent.click(view.getByRole('button', { name: '1 successful check' }))
+    view.unmount()
+
+    view = toolbar(prNumbered(51), checks)
+    fireEvent.click(view.getByRole('button', { name: name51 }))
+    assert.ok(view.getByText('CI'))
+  })
+
+  it('announces when a new failure opens the summary', () => {
+    const unit = (checkRuns: ReadonlyArray<IRefCheck>) => (
+      <CIChecksUnit memoryKey="announce" checkRuns={checkRuns} summary={<></>}>
+        list
+      </CIChecksUnit>
+    )
+    const passing = { ...successfulChecks.checks[0] }
+    const view = render(unit([passing]))
+    assert.strictEqual(view.queryByText('list'), null)
+    view.rerender(
+      unit([
+        passing,
+        { ...passing, id: 2, conclusion: APICheckConclusion.Failure },
+      ])
+    )
+    assert.ok(view.getByText('list'))
+    assert.ok(view.getByText('Checks expanded to show failed checks.'))
+  })
+
+  it('opens on failures and keeps a choice for the PR until a new failure', () => {
+    const failed = (ids: ReadonlyArray<number>) => ({
+      ...successfulChecks,
+      conclusion: APICheckConclusion.Failure,
+      checks: ids.map(id => ({
+        ...successfulChecks.checks[0],
+        id,
+        name: `Check ${id}`,
+        conclusion: APICheckConclusion.Failure,
+      })),
     })
+    const pr43 = new PullRequest(
+      pr.created,
+      pr.title,
+      43,
+      pr.head,
+      pr.base,
+      pr.author,
+      pr.draft,
+      pr.body
+    )
+    const name43 = 'Show checks for pull request #43 Update docs'
+    const summary = (view: ReturnType<typeof toolbar>) =>
+      view.getByRole('button', { name: /not successful|have failed/ })
+
+    let view = toolbar(pr43, failed([1]))
+    fireEvent.click(view.getByRole('button', { name: name43 }))
+    assert.strictEqual(summary(view).getAttribute('aria-expanded'), 'true')
+    fireEvent.click(summary(view))
+    view.unmount()
+
+    view = toolbar(pr43, failed([1]))
+    fireEvent.click(view.getByRole('button', { name: name43 }))
+    assert.strictEqual(summary(view).getAttribute('aria-expanded'), 'false')
+    view.unmount()
+
+    view = toolbar(pr43, failed([1, 2]))
+    fireEvent.click(view.getByRole('button', { name: name43 }))
+    assert.strictEqual(summary(view).getAttribute('aria-expanded'), 'true')
+  })
+
+  it('keeps the number, title and check status in one focusable PR button', () => {
+    const view = toolbar(pr, successfulChecks)
     const button = view.getByRole('button', { name })
+    assert.ok(!view.queryByRole('button', { name: badgeName }))
     assert.ok(button.textContent?.includes('#42 Update docs'))
     const check = button.querySelector('[aria-label="Checks: Successful"]')
     assert.ok(check)
@@ -193,7 +369,9 @@ describe('Current branch pull request button', () => {
   })
 
   it('does not show a button for a PR on another branch', () => {
-    assert.strictEqual(toolbar(null).queryByRole('button', { name }), null)
+    const view = toolbar(null, successfulChecks)
+    assert.strictEqual(view.queryByRole('button', { name }), null)
+    assert.strictEqual(view.queryByRole('button', { name: badgeName }), null)
   })
 
   it('keeps only the branch badge outside development and preview builds', t => {
@@ -203,9 +381,19 @@ describe('Current branch pull request button', () => {
     })
     process.env = { ...env, GITHUB_DESKTOP_PREVIEW_FEATURES: '0' }
     Object.assign(globalThis, { __DEV__: false })
-    const view = toolbar(pr)
+    const view = toolbar(pr, successfulChecks)
     assert.strictEqual(view.queryByRole('button', { name }), null)
-    assert.ok(view.getByText('#42'))
+    const badge = view.getByRole('button', { name: badgeName })
+    fireEvent.click(badge)
+    const dialog = within(view.getByRole('dialog'))
+    assert.strictEqual(dialog.queryByText('#42 Update docs'), null)
+    assert.strictEqual(
+      dialog.queryByRole('link', { name: 'View on GitHub' }),
+      null
+    )
+    assert.ok(dialog.getByText('CI'))
+    fireEvent.click(badge)
+    assert.strictEqual(view.queryByRole('dialog'), null)
   })
 })
 

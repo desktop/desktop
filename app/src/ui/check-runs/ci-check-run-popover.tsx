@@ -31,9 +31,10 @@ import {
   supportsRerunningChecks,
   supportsRerunningIndividualOrFailedChecks,
 } from '../../lib/endpoint-capabilities'
-import { getPullRequestCommitRef } from '../../models/pull-request'
+import { getPullRequestCommitRef, PullRequest } from '../../models/pull-request'
 import { enablePullRequestActions } from '../../lib/feature-flag'
 import { CICheckReRunButton } from './ci-check-re-run-button'
+import { CIChecksUnit } from './ci-checks-unit'
 import groupBy from 'lodash/groupBy'
 import { toSentence } from '../../lib/to_sentence'
 
@@ -71,6 +72,9 @@ interface ICICheckRunPopoverProps {
 
   /** The pull request's number. */
   readonly prNumber: number
+
+  /** Pull request identity to show when opened from the toolbar PR item. */
+  readonly pullRequest?: PullRequest
 
   readonly anchor: HTMLElement | null
 
@@ -233,6 +237,14 @@ export class CICheckRunPopover extends React.PureComponent<
     })
   }
 
+  /** Identifies the toolbar pull request whose open/closed choices are kept. */
+  private getPullRequestKey() {
+    const { pullRequest, repository } = this.props
+    return pullRequest === undefined
+      ? undefined
+      : `${repository.endpoint}/${repository.fullName}#${pullRequest.pullRequestNumber}`
+  }
+
   private renderRerunButton = () => {
     const { checkRuns } = this.state
     if (!supportsRerunningChecks(this.props.repository.endpoint)) {
@@ -370,24 +382,52 @@ export class CICheckRunPopover extends React.PureComponent<
           !FailingCheckConclusions.includes(v.conclusion)
       )
 
+    const indicator = (
+      <div className="completeness-indicator">
+        {this.renderCompletenessIndicator(
+          allSuccessIsh,
+          allFailure,
+          loading,
+          checkRuns
+        )}
+      </div>
+    )
+    const title = this.getTitle(
+      allSuccessIsh,
+      allFailure,
+      somePendingNoFailures,
+      loading
+    )
+    if (this.props.pullRequest !== undefined) {
+      return (
+        <CIChecksUnit
+          memoryKey={this.getPullRequestKey() ?? ''}
+          checkRuns={checkRuns}
+          summary={
+            <>
+              {indicator}
+              <span className="ci-check-run-list-title-container">
+                <span id="ci-check-run-header" className="title">
+                  {title}
+                </span>
+                <span className="check-run-list-summary">
+                  {checkRunSummary}
+                </span>
+              </span>
+            </>
+          }
+        >
+          {this.renderList()}
+        </CIChecksUnit>
+      )
+    }
+
     return (
       <div className="ci-check-run-list-header">
-        <div className="completeness-indicator">
-          {this.renderCompletenessIndicator(
-            allSuccessIsh,
-            allFailure,
-            loading,
-            checkRuns
-          )}
-        </div>
+        {indicator}
         <div className="ci-check-run-list-title-container">
           <h1 id="ci-check-run-header" className="title">
-            {this.getTitle(
-              allSuccessIsh,
-              allFailure,
-              somePendingNoFailures,
-              loading
-            )}
+            {title}
           </h1>
           <div className="check-run-list-summary">{checkRunSummary}</div>
         </div>
@@ -410,6 +450,12 @@ export class CICheckRunPopover extends React.PureComponent<
       <div className="ci-check-run-list-container">
         <CICheckRunList
           checkRuns={checkRuns}
+          resultGroupsKey={this.getPullRequestKey()}
+          groupActions={
+            this.props.pullRequest === undefined
+              ? undefined
+              : this.renderRerunButton()
+          }
           onViewCheckDetails={this.onViewCheckDetails}
           onViewJobStep={this.onViewJobStep}
           onRerunJob={
@@ -424,19 +470,40 @@ export class CICheckRunPopover extends React.PureComponent<
     )
   }
 
+  private renderPullRequestHeader(pr: PullRequest) {
+    return (
+      <h2 id="ci-check-run-pr-title" className="sr-only">
+        Checks for pull request #{pr.pullRequestNumber} {pr.title}
+      </h2>
+    )
+  }
+
   public render() {
+    const { pullRequest } = this.props
+
     return (
       <div className="ci-check-list-popover">
         <Popover
           anchor={this.props.anchor}
           anchorPosition={PopoverAnchorPosition.Bottom}
           decoration={PopoverDecoration.Balloon}
-          ariaLabelledby="ci-check-run-header"
+          ariaLabelledby={
+            pullRequest === undefined
+              ? 'ci-check-run-header'
+              : 'ci-check-run-pr-title'
+          }
+          initialFocusSelector={
+            pullRequest !== undefined
+              ? '.ci-check-run-list-header button:enabled, .ci-check-list-item'
+              : undefined
+          }
           onClickOutside={this.props.closePopover}
         >
           <div className="ci-check-run-list-wrapper">
+            {pullRequest !== undefined &&
+              this.renderPullRequestHeader(pullRequest)}
             {this.renderHeader()}
-            {this.renderList()}
+            {pullRequest === undefined && this.renderList()}
           </div>
         </Popover>
       </div>

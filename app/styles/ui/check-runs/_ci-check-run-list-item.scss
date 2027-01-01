@@ -59,13 +59,12 @@
     color: var(--text-secondary-color);
     font-weight: var(--text-secondary-color);
     font-size: var(--font-size-sm);
-    line-height: 9px;
+    margin-top: var(--spacing-third);
     text-overflow: ellipsis;
     white-space: nowrap;
     overflow: hidden;
 
     width: 250px;
-    height: 12px;
   }
 
   &.button-component {
