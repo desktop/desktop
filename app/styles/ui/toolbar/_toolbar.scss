@@ -34,6 +34,9 @@
     .foldout {
       overflow: auto;
       border-top: 1px solid var(--box-border-color);
+      // The foldout ends mid-window, so give it an edge like other popovers.
+      border-bottom: 1px solid var(--box-border-color);
+      box-shadow: var(--base-box-shadow);
 
       .ci-check-list-popover .popover-component {
         width: 100%;

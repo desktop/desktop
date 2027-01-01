@@ -508,6 +508,9 @@ export class BranchDropdown extends React.Component<
   }: ClientRect): React.CSSProperties => ({
     width: 'min(440px, 100%)',
     marginLeft: `min(${left}px, max(0px, 100% - 440px))`,
+    // Only as tall as the content; longer content scrolls inside.
+    height: 'auto',
+    maxHeight: '100%',
   })
 
   private onPullRequestDropdownChanged = () => this.toggleChecks(true)
