@@ -389,7 +389,10 @@ describe('API', () => {
         assert.equal(path, '/graphql')
         assert.ok(body && 'query' in body && typeof body.query === 'string')
         assert.match(body.query, /pullRequest\(number: \$number\)/)
-        assert.match(body.query, /agentMerge\s*{\s*availableActions\s*}/)
+        assert.match(
+          body.query,
+          /agentMerge\s*{\s*availableActions\s*availableActionOptions\s*{\s*action\s*label\s*description\s*}\s*}/
+        )
         assert.doesNotMatch(body.query, /\b(enrollment|status|mutation)\b/)
         assert.ok('variables' in body)
         assert.deepStrictEqual(body.variables, {
@@ -397,6 +400,36 @@ describe('API', () => {
           name: 'repo',
           number: 42,
         })
+      })
+
+      it('keeps valid action options and drops malformed ones', async () => {
+        const option = {
+          action: 'ADDRESS_GHAS_COMMENTS',
+          label: 'Address code scanning alerts',
+          description: 'Fix issues detected by GitHub Advanced Security',
+        }
+        for (const [availableActionOptions, expected] of [
+          [[option], [option]],
+          [[option, { action: 'FIX_CI', label: '' }, null], [option]],
+          ['not a list', null],
+        ] as const) {
+          const agentMerge = { availableActions: ['FIX_CI'] }
+          const { api } = createAPI(
+            Response.json(
+              capabilitiesResponse({
+                ...pullRequest,
+                agentMerge: { ...agentMerge, availableActionOptions },
+              })
+            )
+          )
+          assert.deepStrictEqual(
+            await api.fetchAgentMergeCapabilities('octo', 'repo', 42),
+            {
+              ...pullRequest,
+              agentMerge: { ...agentMerge, availableActionOptions: expected },
+            }
+          )
+        }
       })
 
       it('preserves explicit denials and null rather than inferring permission', async () => {

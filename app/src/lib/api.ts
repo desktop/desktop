@@ -180,7 +180,33 @@ export interface IAPIAgentMergeCapabilities {
   readonly agentMerge: {
     /** GraphQL action names. Null means unknown, not an empty action list. */
     readonly availableActions: ReadonlyArray<string> | null
+    /** GitHub's labels and descriptions for actions, in display order. */
+    readonly availableActionOptions?: ReadonlyArray<IAPIAgentMergeActionOption> | null
   } | null
+}
+
+/** GitHub's label and description for an Agent Merge action. */
+export interface IAPIAgentMergeActionOption {
+  /** The GraphQL action name, such as `FIX_CI`. */
+  readonly action: string
+  readonly label: string
+  readonly description: string | null
+}
+
+function isAgentMergeActionOption(
+  option: unknown
+): option is IAPIAgentMergeActionOption {
+  return (
+    typeof option === 'object' &&
+    option !== null &&
+    'action' in option &&
+    typeof option.action === 'string' &&
+    'label' in option &&
+    typeof option.label === 'string' &&
+    option.label !== '' &&
+    'description' in option &&
+    (option.description === null || typeof option.description === 'string')
+  )
 }
 
 interface IAPIAgentMergeCapabilitiesResponse {
@@ -1397,6 +1423,11 @@ export class API {
             viewerCanDisableAgentMerge
             agentMerge {
               availableActions
+              availableActionOptions {
+                action
+                label
+                description
+              }
             }
           }
         }
@@ -1453,7 +1484,25 @@ export class API {
       })
     }
 
-    return capabilities
+    const agentMerge = capabilities.agentMerge
+    const options = agentMerge?.availableActionOptions
+    if (
+      agentMerge === null ||
+      options == null ||
+      (Array.isArray(options) && options.every(isAgentMergeActionOption))
+    ) {
+      return capabilities
+    }
+    // Labels are optional, so drop malformed options and use Desktop's labels.
+    return {
+      ...capabilities,
+      agentMerge: {
+        ...agentMerge,
+        availableActionOptions: Array.isArray(options)
+          ? options.filter(isAgentMergeActionOption)
+          : null,
+      },
+    }
   }
 
   /**
