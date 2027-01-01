@@ -665,7 +665,7 @@ describe('Current branch pull request button', () => {
       }
       assert.strictEqual(
         group.queryByText(
-          "Some available actions aren't shown in GitHub Desktop."
+          "Some available actions aren't shown in GitHub Desktop: future_action."
         ) !== null,
         !readOnly.some(action => action === 'future_action')
       )
@@ -1426,7 +1426,7 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(updates.length, 0)
     fetchEnrollment = async () => null
     fireEvent.click(view.getByRole('button', { name: 'Unassign Copilot' }))
-    await view.findByText('Copilot unassigned from this pull request.')
+    await view.findByText('Copilot unassigned')
     assert.ok(view.getByText(cannotWatch))
     assert.strictEqual(disables.length, 1)
 
@@ -1611,6 +1611,110 @@ describe('Current branch pull request button', () => {
     await waitFor(() => assert.strictEqual(requests.length, 2))
     assert.strictEqual(capabilityRequests.length, 2)
     assert.strictEqual(updates.length, 1)
+  })
+
+  it("shows GitHub's labels with descriptions in a focus tooltip", async () => {
+    fetchCapabilities = async () => ({
+      ...canEnroll,
+      agentMerge: {
+        availableActions: ['FIX_CI', 'ADDRESS_GHAS_COMMENTS', 'NEW_ACTION'],
+        availableActionOptions: [
+          {
+            action: 'FIX_CI',
+            label: 'Fix failed Actions workflows',
+            description: 'Identify the root cause and apply a fix.',
+          },
+          {
+            action: 'ADDRESS_GHAS_COMMENTS',
+            label: 'Address code scanning alerts',
+            description: null,
+          },
+          { action: 'NEW_ACTION', label: 'Do something new', description: '' },
+        ],
+      },
+    })
+    const view = render(
+      <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
+    )
+    await view.findByText(canWatch)
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.deepStrictEqual(
+      view.getAllByRole('checkbox').map(c => c.closest('div')?.textContent),
+      [
+        'Fix failed Actions workflows',
+        'Address code scanning alerts',
+        'Do something new',
+      ]
+    )
+    assert.ok(
+      view.getByRole('checkbox', {
+        name: 'Address code scanning alerts',
+        checked: false,
+      })
+    )
+    assert.strictEqual(view.queryByText(/aren't shown/), null)
+
+    const fix = view.getByRole('checkbox', {
+      name: 'Fix failed Actions workflows',
+    })
+    fireEvent.focusIn(fix)
+    const tooltip = await waitFor(
+      () => {
+        const shown = document.querySelector('[role="tooltip"]')
+        assert.ok(shown?.textContent?.includes('Identify the root cause'))
+        return shown
+      },
+      { timeout: 3000 }
+    )
+    assert.ok(
+      (fix.getAttribute('aria-describedby') ?? '')
+        .split(' ')
+        .includes(tooltip?.id ?? '')
+    )
+    fireEvent.click(view.getByRole('checkbox', { name: 'Do something new' }))
+    assert.ok(
+      view.getByText(
+        'Copilot can remotely fix failed Actions workflows and do something new.'
+      )
+    )
+  })
+
+  it('mentions review feedback once and never preselects newer actions', async () => {
+    fetchCapabilities = async () => ({
+      ...canEnroll,
+      agentMerge: {
+        availableActions: [
+          'RESPOND_TO_COPILOT_CODE_REVIEWS',
+          'RESPOND_TO_REVIEWERS',
+        ],
+      },
+    })
+    const view = render(
+      <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
+    )
+    await view.findByText(canWatch)
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.ok(
+      view.getByRole('checkbox', {
+        name: 'Address Copilot code review feedback',
+        checked: false,
+      })
+    )
+    assert.ok(view.getByText('Copilot can remotely address review feedback.'))
+    fireEvent.click(
+      view.getByRole('checkbox', {
+        name: 'Address Copilot code review feedback',
+      })
+    )
+    assert.ok(view.getByText('Copilot can remotely address review feedback.'))
+    fireEvent.click(
+      view.getByRole('checkbox', { name: 'Address review feedback' })
+    )
+    assert.ok(
+      view.getByText(
+        'Copilot can remotely address Copilot code review feedback.'
+      )
+    )
   })
 
   it('describes the selected actions and updates while editing', async () => {
@@ -2378,7 +2482,32 @@ describe('Current branch pull request button', () => {
 
   const unassign = { name: 'Unassign Copilot' }
   const canDisable = { ...capabilities, viewerCanDisableAgentMerge: true }
-  const unassigned = 'Copilot unassigned from this pull request.'
+  const unassigned = 'Copilot unassigned'
+
+  it('returns to the pre-enrollment row after unassigning', async () => {
+    const view = await openEnrolledRow(['fix_ci'], {
+      ...canEnroll,
+      viewerCanDisableAgentMerge: true,
+    })
+    fetchEnrollment = async () => null
+    const button = view.getByRole('button', unassign)
+    button.focus()
+    fireEvent.click(button)
+    const watch = await view.findByRole('button', watchAndFix)
+    await waitFor(() => assert.ok(watch === document.activeElement))
+    assert.ok(view.getByText(canWatch))
+    assert.ok(view.getByText(unassigned).matches('.sr-only'))
+    assert.ok(
+      view.getByText('Copilot can remotely fix failed Actions workflows.')
+    )
+    assert.ok(
+      view.getByRole('checkbox', {
+        name: 'Fix failed Actions workflows',
+        checked: true,
+      })
+    )
+    assert.strictEqual(view.queryByText(/starts with these actions/), null)
+  })
 
   it('unassigns without edit permission and refreshes both reads once', async () => {
     const view = await openEnrolledRow(['future_action'], {
