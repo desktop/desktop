@@ -98,6 +98,12 @@ interface ICICheckRunPopoverProps {
 
   /** Callback for when popover closes */
   readonly closePopover: (event?: MouseEvent) => void
+
+  /** Whether a dialog in front of Checks owns focus and Escape. */
+  readonly isBehindDialog?: boolean
+
+  /** Whether something in front of Checks owns focus. */
+  readonly pauseFocusTrap?: boolean
 }
 
 interface ICICheckRunPopoverState {
@@ -111,6 +117,16 @@ interface IAgentMergeRowProps {
   readonly localRepository: Repository
   readonly account: Account
   readonly pullRequest: PullRequest
+  /** Completes a dismissal after the user confirms discarding the draft. */
+  readonly onDiscard: () => void
+  /** Whether a dialog in front of Checks owns Escape. */
+  readonly isBehindDialog?: boolean
+}
+
+interface IAgentMergeDraftBasis {
+  readonly identity: string
+  readonly savedActions: ReadonlyArray<string> | null
+  readonly offeredActions: ReadonlyArray<string> | null
 }
 
 interface IAgentMergeRowState {
@@ -119,11 +135,14 @@ interface IAgentMergeRowState {
   readonly visibilityDenied: boolean
   readonly expanded: boolean
   readonly selectedActions: ReadonlyArray<string> | null
+  /** The saved and offered actions the local draft was staged against. */
+  readonly draftBasis: IAgentMergeDraftBasis | null
   readonly submitting: false | 'update' | 'disable'
   readonly unassigned: boolean
   readonly writeError: string | null
   /** Whether the saved actions may be stale until a refresh reads them. */
   readonly enrollmentPending: boolean
+  readonly confirmingDiscard: boolean
 }
 
 type AgentMergeIdentity = Pick<IAgentMergeRowProps, 'account' | 'pullRequest'>
@@ -146,13 +165,16 @@ export class AgentMergeRow extends React.PureComponent<
     visibilityDenied: false,
     expanded: false,
     selectedActions: null,
+    draftBasis: null,
     submitting: false,
     unassigned: false,
     writeError: null,
     enrollmentPending: false,
+    confirmingDiscard: false,
   }
 
   public componentDidMount() {
+    window.addEventListener('keydown', this.onKeyDown, true)
     window.addEventListener('focus', this.refresh)
     window.addEventListener('blur', this.invalidateRead)
     document.addEventListener('visibilitychange', this.refresh)
@@ -174,12 +196,23 @@ export class AgentMergeRow extends React.PureComponent<
         writeError: null,
       })
       this.refresh()
-    } else if (this.state.selectedActions !== null && !this.canEditActions()) {
+    } else if (
+      this.state.selectedActions !== null &&
+      (this.state.visibilityDenied ||
+        (!this.isReading() &&
+          (!this.canEditActions() ||
+            JSON.stringify(this.getDraftBasis()) !==
+              JSON.stringify(this.state.draftBasis))))
+    ) {
+      // Keep a draft only while fresh reads confirm what it was staged against.
       this.setState({ selectedActions: null })
+    } else if (this.state.confirmingDiscard && !this.hasUnsavedChanges()) {
+      this.setState({ confirmingDiscard: false })
     }
   }
 
   public componentWillUnmount() {
+    window.removeEventListener('keydown', this.onKeyDown, true)
     window.removeEventListener('focus', this.refresh)
     window.removeEventListener('blur', this.invalidateRead)
     document.removeEventListener('visibilitychange', this.refresh)
@@ -189,6 +222,70 @@ export class AgentMergeRow extends React.PureComponent<
 
   private invalidateRead = () => {
     this.activeRead = null
+  }
+
+  private hasUnsavedChanges() {
+    const { selectedActions, draftBasis } = this.state
+    return (
+      selectedActions !== null &&
+      draftBasis?.identity === agentMergeIdentity(this.props) &&
+      this.getSelectionChange(
+        draftBasis.savedActions ?? [],
+        selectedActions
+      ) !== 'unchanged'
+    )
+  }
+
+  /** Whether the popover may close now; otherwise asks to discard the draft. */
+  public requestDismiss() {
+    const confirmingDiscard = this.hasUnsavedChanges()
+    this.setState({ confirmingDiscard })
+    return !confirmingDiscard
+  }
+
+  private onKeyDown = (event: KeyboardEvent) => {
+    const { target } = event
+    if (
+      event.key !== 'Escape' ||
+      this.props.isBehindDialog === true ||
+      !this.hasUnsavedChanges()
+    ) {
+      return
+    }
+    // A dialog still closing in front of Checks keeps Escape.
+    const inDialog =
+      target instanceof Element && target.closest('dialog') !== null
+    if (
+      inDialog ||
+      target === document.body ||
+      (target instanceof Element &&
+        target.closest('.ci-check-list-popover') !== null)
+    ) {
+      event.preventDefault()
+      event.stopPropagation()
+      if (inDialog) {
+        return
+      }
+      return this.state.confirmingDiscard
+        ? this.onKeepEditing()
+        : this.requestDismiss()
+    }
+  }
+
+  private onKeepEditing = () => {
+    this.setState({ confirmingDiscard: false, expanded: true }, () => {
+      const row = document.querySelector('.ci-check-run-agent-merge')
+      const target =
+        row?.querySelector<HTMLElement>('fieldset:enabled input:enabled') ??
+        row?.querySelector<HTMLElement>('button')
+      target?.focus()
+    })
+  }
+
+  private onDiscard = () => {
+    this.setState({ selectedActions: null, confirmingDiscard: false }, () =>
+      this.props.onDiscard()
+    )
   }
 
   private refresh = () => {
@@ -207,7 +304,6 @@ export class AgentMergeRow extends React.PureComponent<
     // Recovering from a denial must not reveal saved scope until REST confirms it.
     this.setState(s => ({
       capabilities: 'loading',
-      selectedActions: null,
       enrollmentPending: true,
       // Enrolling requires this read to reconfirm that the PR isn't enrolled.
       enrollment:
@@ -233,7 +329,6 @@ export class AgentMergeRow extends React.PureComponent<
               Array.isArray(enrollment.allowed_actions)
                 ? enrollment
                 : 'error',
-            selectedActions: null,
             unassigned:
               this.state.unassigned &&
               (enrollment === null || enrollment === 'error'),
@@ -264,6 +359,26 @@ export class AgentMergeRow extends React.PureComponent<
 
   private toggle = () => this.setState(s => ({ expanded: !s.expanded }))
 
+  private isReading() {
+    const { capabilities, enrollment, enrollmentPending } = this.state
+    return (
+      enrollmentPending ||
+      capabilities === 'loading' ||
+      enrollment === 'loading'
+    )
+  }
+
+  private getDraftBasis(): IAgentMergeDraftBasis | null {
+    const { capabilities, enrollment } = this.state
+    return typeof enrollment === 'string' || typeof capabilities === 'string'
+      ? null
+      : {
+          identity: agentMergeIdentity(this.props),
+          savedActions: enrollment?.allowed_actions ?? null,
+          offeredActions: capabilities.agentMerge?.availableActions ?? null,
+        }
+  }
+
   private canEditActions() {
     const { account, pullRequest } = this.props
     const { capabilities, enrollment, visibilityDenied } = this.state
@@ -271,6 +386,7 @@ export class AgentMergeRow extends React.PureComponent<
       account.isCopilotDesktopEnabled === true &&
       account.endpoint === pullRequest.base.gitHubRepository.endpoint &&
       !visibilityDenied &&
+      !this.isReading() &&
       typeof enrollment !== 'string' &&
       (enrollment === null ||
         canReplaceAgentMergeActions(enrollment.allowed_actions)) &&
@@ -297,21 +413,28 @@ export class AgentMergeRow extends React.PureComponent<
         selectedActions: selected.includes(action)
           ? selected.filter(saved => saved !== action)
           : [...selected, action],
+        draftBasis: this.getDraftBasis(),
       }
     })
   }
 
-  /**
-   * The complete action list to save: saved actions that remain selected,
-   * including unknown and unavailable ones, then newly selected actions.
-   */
   private getSubmission() {
     const { enrollment, selectedActions } = this.state
     if (typeof enrollment === 'string' || this.state.enrollmentPending) {
       return 'pending'
     }
     const saved = enrollment?.allowed_actions ?? []
-    const selected = selectedActions ?? saved
+    return this.getSelectionChange(saved, selectedActions ?? saved)
+  }
+
+  /**
+   * The complete action list to save: saved actions that remain selected,
+   * including unknown and unavailable ones, then newly selected actions.
+   */
+  private getSelectionChange(
+    saved: ReadonlyArray<string>,
+    selected: ReadonlyArray<string>
+  ) {
     const actions = [
       ...saved.filter(a => selected.includes(a)),
       ...agentMergeActions.filter(
@@ -330,6 +453,7 @@ export class AgentMergeRow extends React.PureComponent<
     const actions = this.getSubmission()
     if (
       this.activeWrite !== null ||
+      this.activeRead === null ||
       typeof actions === 'string' ||
       !this.canEditActions()
     ) {
@@ -423,7 +547,13 @@ export class AgentMergeRow extends React.PureComponent<
   }
 
   public render() {
-    const { enrollment, capabilities, visibilityDenied, expanded } = this.state
+    const {
+      enrollment,
+      capabilities,
+      visibilityDenied,
+      expanded,
+      selectedActions,
+    } = this.state
     if (visibilityDenied) {
       return null
     }
@@ -447,15 +577,25 @@ export class AgentMergeRow extends React.PureComponent<
             <div>{status}</div>
           )}
           <div>{getAgentMergePermissionSummary(capabilities)}</div>
+          {!expanded && this.hasUnsavedChanges() && <div>Unsaved changes</div>}
         </div>
         {saved !== null && this.renderSavedActions(saved)}
+        {this.state.confirmingDiscard && this.hasUnsavedChanges() && (
+          <div role="alertdialog" aria-labelledby="agent-merge-discard">
+            <p id="agent-merge-discard">Discard unsaved agent merge changes?</p>
+            <Button onClick={this.onKeepEditing} autoFocus={true}>
+              Keep editing
+            </Button>
+            <Button onClick={this.onDiscard}>Discard</Button>
+          </div>
+        )}
       </div>,
       expanded,
       this.toggle,
       saved,
       capabilities,
       this.canEditActions(),
-      this.state.selectedActions,
+      selectedActions,
       this.onActionChange,
       this.state.submitting,
       this.state.writeError,
@@ -528,12 +668,12 @@ function renderAgentMergeRow(
     capabilities.viewerCanSeeAgentMerge === true
       ? capabilities.agentMerge?.availableActions ?? null
       : null
+  const selected = selectedActions ?? saved?.allowed_actions ?? []
   const actions = agentMergeActions.filter(action =>
     available === null
-      ? saved?.allowed_actions.includes(action)
+      ? saved?.allowed_actions.includes(action) || selected.includes(action)
       : available.includes(action.toUpperCase())
   )
-  const selected = selectedActions ?? saved?.allowed_actions ?? []
 
   return (
     <div className="ci-check-run-agent-merge">
@@ -558,14 +698,15 @@ function renderAgentMergeRow(
             With agent merge, Copilot can help fix failing checks and address
             review feedback as it comes in.
           </p>
-          {(saved !== null || editable) && (
+          {(saved !== null || editable || selectedActions !== null) && (
             <fieldset disabled={!editable || submitting}>
               <legend>
                 {editable ? 'Actions (local draft)' : 'Actions (read-only)'}
               </legend>
               {editable && (
                 <p>
-                  Changes are local only and reset when permissions refresh.
+                  Changes are local only. A refresh may discard them if GitHub
+                  Desktop can't confirm the same actions and permissions.
                 </p>
               )}
               {available === null ? (
@@ -633,6 +774,7 @@ export class CICheckRunPopover extends React.PureComponent<
   ICICheckRunPopoverState
 > {
   private statusSubscription: Disposable | null = null
+  private agentMergeRow = React.createRef<AgentMergeRow>()
 
   public constructor(props: ICICheckRunPopoverProps) {
     super(props)
@@ -648,6 +790,11 @@ export class CICheckRunPopover extends React.PureComponent<
       checkRunSummary: this.getCombinedCheckSummary(cachedStatus),
       loadingActionWorkflows: true,
     }
+  }
+
+  /** Whether the popover may close now; otherwise asks to discard drafts. */
+  public requestDismiss() {
+    return this.agentMergeRow.current?.requestDismiss() ?? true
   }
 
   public componentDidMount() {
@@ -1042,6 +1189,7 @@ export class CICheckRunPopover extends React.PureComponent<
               : undefined
           }
           onClickOutside={this.props.closePopover}
+          pauseFocusTrap={this.props.pauseFocusTrap}
         >
           <div className="ci-check-run-list-wrapper">
             {pullRequest !== undefined &&
@@ -1050,6 +1198,9 @@ export class CICheckRunPopover extends React.PureComponent<
             {showAgentMerge && (
               <AgentMergeRow
                 key={agentMergeIdentity({ account, pullRequest })}
+                ref={this.agentMergeRow}
+                onDiscard={this.props.closePopover}
+                isBehindDialog={this.props.isBehindDialog}
                 dispatcher={this.props.dispatcher}
                 localRepository={this.props.localRepository}
                 account={account}

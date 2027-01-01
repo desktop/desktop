@@ -5,6 +5,7 @@ import { TransitionGroup, CSSTransition } from 'react-transition-group'
 import {
   IAppState,
   RepositorySectionTab,
+  Foldout,
   FoldoutType,
   SelectionType,
   HistoryTabMode,
@@ -280,6 +281,10 @@ export class App extends React.Component<IAppProps, IAppState> {
   private updateIntervalHandle?: number
 
   private repositoryViewRef = React.createRef<RepositoryView>()
+  private branchDropdown = React.createRef<BranchDropdown>()
+
+  /** Whether a dialog asked for Branches, opened once it has closed. */
+  private showBranchesAfterPopup = false
 
   /**
    * Gets a value indicating whether or not we're currently showing a
@@ -975,7 +980,48 @@ export class App extends React.Component<IAppProps, IAppState> {
       return this.props.dispatcher.closeFoldout(FoldoutType.Branch)
     }
 
-    return this.props.dispatcher.showFoldout({ type: FoldoutType.Branch })
+    return this.showFoldout({ type: FoldoutType.Branch })
+  }
+
+  private onShowFoldout = (foldout: Foldout) => this.showFoldout(foldout)
+
+  private onShowFoldoutAfterPopup = (foldout: Foldout) =>
+    this.showFoldoutAfterPopup(foldout)
+
+  // The exited dialog is only removed after this callback.
+  private onPopupExited = () =>
+    window.setTimeout(() => this.showBranchesAfterPopupExited(), 0)
+
+  /** Opens Branches a closed dialog asked for, through the Checks guard. */
+  private showBranchesAfterPopupExited() {
+    if (this.showBranchesAfterPopup && !this.isShowingModal) {
+      this.showBranchesAfterPopup = false
+      this.showFoldout({ type: FoldoutType.Branch })
+    }
+  }
+
+  /**
+   * Defers Branches from a dialog until it has closed, so a Checks discard
+   * prompt isn't hidden behind it, even while the dialog animates out.
+   */
+  private showFoldoutAfterPopup(foldout: Foldout) {
+    if (foldout.type === FoldoutType.Branch) {
+      this.showBranchesAfterPopup = true
+      return
+    }
+    return this.showFoldout(foldout)
+  }
+
+  /** Shows a foldout, letting Checks keep unsaved changes before Branches. */
+  private showFoldout(foldout: Foldout) {
+    if (
+      foldout.type === FoldoutType.Branch &&
+      this.branchDropdown.current?.canOpenBranches() === false
+    ) {
+      return
+    }
+
+    return this.props.dispatcher.showFoldout(foldout)
   }
 
   private showWorktrees() {
@@ -2464,6 +2510,7 @@ export class App extends React.Component<IAppProps, IAppState> {
             dialogButtonText={popup.dialogButtonText}
             dialogTitle={popup.dialogTitle}
             dispatcher={this.props.dispatcher}
+            onShowFoldout={this.onShowFoldoutAfterPopup}
             prepopulateCommitSummary={popup.prepopulateCommitSummary}
             repository={popup.repository}
             showBranchProtected={
@@ -3330,7 +3377,11 @@ export class App extends React.Component<IAppProps, IAppState> {
     return (
       <TransitionGroup>
         {popupContent && (
-          <CSSTransition classNames="modal" timeout={dialogTransitionTimeout}>
+          <CSSTransition
+            classNames="modal"
+            timeout={dialogTransitionTimeout}
+            onExited={this.onPopupExited}
+          >
             {popupContent}
           </CSSTransition>
         )}
@@ -3883,6 +3934,7 @@ export class App extends React.Component<IAppProps, IAppState> {
 
     return (
       <BranchDropdown
+        ref={this.branchDropdown}
         dispatcher={this.props.dispatcher}
         account={getAccountForRepository(this.state.accounts, repository)}
         isOpen={isOpen}
@@ -4109,6 +4161,7 @@ export class App extends React.Component<IAppProps, IAppState> {
           onExitTutorial={this.onExitTutorial}
           isShowingModal={this.isShowingModal}
           isShowingFoldout={this.state.currentFoldout !== null}
+          onShowFoldout={this.onShowFoldout}
           aheadBehindStore={this.props.aheadBehindStore}
           commitSpellcheckEnabled={this.state.commitSpellcheckEnabled}
           showCommitLengthWarning={this.state.showCommitLengthWarning}

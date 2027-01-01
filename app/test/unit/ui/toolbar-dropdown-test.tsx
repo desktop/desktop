@@ -1,6 +1,7 @@
 import assert from 'node:assert'
 import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 import * as React from 'react'
+import { act } from 'react-dom/test-utils'
 import { ToolbarDropdown } from '../../../src/ui/toolbar/dropdown'
 import { AgentMergeRow } from '../../../src/ui/check-runs/ci-check-run-popover'
 import { BranchDropdown } from '../../../src/ui/toolbar/branch-dropdown'
@@ -14,7 +15,8 @@ import { createMockDispatcher } from '../../helpers/mock-dispatcher'
 import { TipState } from '../../../src/models/tip'
 import { Branch, BranchType } from '../../../src/models/branch'
 import { BranchesTab } from '../../../src/models/branches-tab'
-import { IRepositoryState } from '../../../src/lib/app-state'
+import { IRepositoryState, SelectionType } from '../../../src/lib/app-state'
+import { App } from '../../../src/ui/app'
 import { Dispatcher } from '../../../src/ui/dispatcher'
 import { fireEvent, render, waitFor, within } from '../../helpers/ui/render'
 import {
@@ -33,6 +35,10 @@ import {
   IRefCheck,
 } from '../../../src/lib/ci-checks/ci-checks'
 import { CIChecksUnit } from '../../../src/ui/check-runs/ci-checks-unit'
+import { dragAndDropManager } from '../../../src/lib/drag-and-drop-manager'
+import { DragType } from '../../../src/models/drag-drop'
+import { Foldout, FoldoutType } from '../../../src/lib/app-state'
+import { PopupType } from '../../../src/models/popup'
 
 function createTestBranch(name = 'main'): Branch {
   return new Branch(
@@ -146,30 +152,44 @@ describe('Current branch pull request button', () => {
   function toolbar(
     currentPullRequest: PullRequest | null,
     checks: ICombinedRefCheck | null = null,
-    { initiallyOpen = false, account = disabledAccount } = {}
+    {
+      initiallyOpen = false,
+      account = disabledAccount,
+      branchRef = React.createRef<BranchDropdown>(),
+    } = {}
   ) {
     const repository = new Repository('/tmp/test-repo', 1, remote, false)
     const repositoryState = createMinimalRepositoryState({ kind: 'idle' })
     function Toolbar({
       currentPullRequest,
       account,
+      enableFocusTrap = true,
+      isOpen = false,
     }: {
       readonly currentPullRequest: PullRequest | null
       readonly account: Account
+      readonly enableFocusTrap?: boolean
+      readonly isOpen?: boolean
     }) {
       const [open, setOpen] = React.useState(initiallyOpen)
       return (
         <BranchDropdown
+          ref={branchRef}
           dispatcher={createMockDispatcher({
             closeFoldout: async () => {},
+            showFoldout: async foldout => {
+              foldouts.push(foldout)
+            },
             tryGetCommitStatus: () => checks,
             subscribeToCommitStatus: () => new Disposable(),
             setShowCIStatusPopover: setOpen,
+            updateAgentMergeEnrollment: (...args) =>
+              rowProps.dispatcher.updateAgentMergeEnrollment(...args),
           })}
           repository={repository}
           repositoryState={repositoryState}
           branchDropdownWidth={{ value: 250, min: 150, max: 400 }}
-          isOpen={false}
+          isOpen={isOpen}
           onDropDownStateChanged={() => {}}
           selectedTab={BranchesTab.Branches}
           pullRequests={[pr]}
@@ -179,7 +199,7 @@ describe('Current branch pull request button', () => {
           showCIStatusPopover={open}
           account={account}
           emoji={new Map()}
-          enableFocusTrap={true}
+          enableFocusTrap={enableFocusTrap}
           underlineLinks={false}
         />
       )
@@ -189,9 +209,19 @@ describe('Current branch pull request button', () => {
     )
     return {
       ...view,
+      branchRef,
       update: (nextPR: PullRequest, nextAccount = account) =>
         view.rerender(
           <Toolbar currentPullRequest={nextPR} account={nextAccount} />
+        ),
+      setBehindDialog: (behindDialog: boolean, branchesOpen = false) =>
+        view.rerender(
+          <Toolbar
+            currentPullRequest={currentPullRequest}
+            account={account}
+            enableFocusTrap={!behindDialog}
+            isOpen={branchesOpen}
+          />
         ),
     }
   }
@@ -282,8 +312,10 @@ describe('Current branch pull request button', () => {
       },
     }),
     localRepository: new Repository('/tmp/test-repo', 1, remote, false),
+    onDiscard: () => {},
   }
   let fetchCapabilities: () => Promise<IAPIAgentMergeCapabilities>
+  const foldouts: Array<Foldout> = []
   let focused = true
   let hidden = false
 
@@ -309,6 +341,7 @@ describe('Current branch pull request button', () => {
     fetchEnrollment = async () => null
     updates.length = 0
     disables.length = 0
+    foldouts.length = 0
     disableEnrollment = async () => true
     updateEnrollment = async () => {
       throw new Error('Unexpected agent merge write')
@@ -592,9 +625,11 @@ describe('Current branch pull request button', () => {
       setFocus(false)
       setFocus(true)
       assert.ok(view.getByRole('group', checklist).matches(':disabled'))
-      assert.strictEqual(
-        view.queryByRole('checkbox', { name: 'Address review feedback' }),
-        null
+      assert.ok(
+        view.getByRole('checkbox', {
+          name: 'Address review feedback',
+          checked: true,
+        })
       )
       pending.resolve({
         ...capabilities,
@@ -652,6 +687,10 @@ describe('Current branch pull request button', () => {
         checked: true,
       })
     )
+    const applyButton = view.getByRole('button', { name: 'Apply' })
+    assert.strictEqual(applyButton.getAttribute('aria-disabled'), 'true')
+    fireEvent.click(applyButton)
+    assert.strictEqual(updates.length, 0)
     fireEvent.click(
       view.getByRole('checkbox', { name: 'Fix failed Actions workflows' })
     )
@@ -689,6 +728,11 @@ describe('Current branch pull request button', () => {
       fireEvent.click(
         await view.findByRole('checkbox', { name: 'Address review feedback' })
       )
+      fireEvent.click(view.getByRole('button', disclosure))
+      assert.match(
+        view.getByRole('status').textContent ?? '',
+        /Unsaved changes/
+      )
       const nextPR = new PullRequest(
         pr.created,
         pr.title,
@@ -707,6 +751,7 @@ describe('Current branch pull request button', () => {
         />
       )
       await view.findByText(watching)
+      assert.strictEqual(view.queryByText('Unsaved changes'), null)
       fireEvent.click(view.getByRole('button', disclosure))
       assert.ok(
         await view.findByRole('group', { name: 'Actions (local draft)' })
@@ -755,7 +800,7 @@ describe('Current branch pull request button', () => {
     )
   })
 
-  it('reinitializes from fresh REST scope arriving after permissions', async () => {
+  it('discards a draft when a refresh returns changed saved actions', async () => {
     fetchEnrollment = async () => enrollment
     fetchCapabilities = async () => ({
       ...capabilities,
@@ -772,13 +817,22 @@ describe('Current branch pull request button', () => {
     )
     await view.findByText(watching)
     fireEvent.click(view.getByRole('button', disclosure))
+    fireEvent.click(
+      await view.findByRole('checkbox', { name: 'Address review feedback' })
+    )
     const pending = deferred<IAPIAgentMergeEnrollment>()
     fetchEnrollment = () => pending.promise
     setFocus(false)
     setFocus(true)
-    await view.findByRole('group', { name: 'Actions (local draft)' })
-    fireEvent.click(
-      view.getByRole('checkbox', { name: 'Address review feedback' })
+    await waitFor(() =>
+      assert.strictEqual(view.queryByText(permissionsLoading) === null, true)
+    )
+    assert.ok(view.getByRole('group', checklist).matches(':disabled'))
+    assert.ok(
+      view.getByRole('checkbox', {
+        name: 'Address review feedback',
+        checked: true,
+      })
     )
     pending.resolve({
       ...enrollment,
@@ -853,6 +907,41 @@ describe('Current branch pull request button', () => {
     )
     fetchCapabilities = async () => granted
     setFocus(false)
+    setFocus(true)
+    await view.findByRole('group', { name: 'Actions (local draft)' })
+    assert.ok(
+      view.getByRole('checkbox', {
+        name: 'Address review feedback',
+        checked: false,
+      })
+    )
+  })
+
+  it('discards a draft on a denial that arrives before enrollment, even if that read is dropped', async () => {
+    fetchEnrollment = async () => enrollment
+    const granted = { ...capabilities, viewerCanEnableAgentMerge: true }
+    fetchCapabilities = async () => granted
+    const view = render(
+      <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
+    )
+    await view.findByText(watching)
+    fireEvent.click(view.getByRole('button', disclosure))
+    fireEvent.click(
+      await view.findByRole('checkbox', { name: 'Address review feedback' })
+    )
+    fetchEnrollment = () => deferred<IAPIAgentMergeEnrollment>().promise
+    fetchCapabilities = async () => ({
+      ...granted,
+      viewerCanSeeAgentMerge: false,
+    })
+    setFocus(false)
+    setFocus(true)
+    await waitFor(() =>
+      assert.strictEqual(view.queryByRole('button', disclosure) === null, true)
+    )
+    setFocus(false)
+    fetchEnrollment = async () => enrollment
+    fetchCapabilities = async () => granted
     setFocus(true)
     await view.findByRole('group', { name: 'Actions (local draft)' })
     assert.ok(
@@ -1267,6 +1356,333 @@ describe('Current branch pull request button', () => {
   const apply = { name: 'Apply' }
   const noChanges = 'No changes to apply.'
 
+  it('only shows unsaved changes while collapsed and clears them after a revert or save', async () => {
+    const view = await openEnrolledRow(['fix_ci'])
+    const details = view.getByRole('button', disclosure)
+    const unsaved = 'Unsaved changes'
+    const fix = { name: 'Fix failed Actions workflows' }
+    const review = { name: 'Address review feedback' }
+
+    // Removing the final action is dirty even though it cannot be applied.
+    fireEvent.click(view.getByRole('checkbox', fix))
+    assert.strictEqual(view.queryByText(unsaved), null)
+    fireEvent.click(details)
+    assert.match(view.getByRole('status').textContent ?? '', /Unsaved changes/)
+    fireEvent.click(details)
+    fireEvent.click(view.getByRole('checkbox', fix))
+    fireEvent.click(details)
+    assert.strictEqual(view.queryByText(unsaved), null)
+
+    fireEvent.click(details)
+    fireEvent.click(view.getByRole('checkbox', review))
+    const pending = deferred<IAPIAgentMergeEnrollment>()
+    updateEnrollment = () => pending.promise
+    fireEvent.click(view.getByRole('button', apply))
+    fireEvent.click(details)
+    assert.ok(view.getByText(unsaved))
+
+    const saved = {
+      ...enrollment,
+      allowed_actions: ['fix_ci', 'respond_to_reviewers'],
+    }
+    fetchEnrollment = async () => saved
+    pending.resolve(saved)
+    await view.findByText(/Saved actions: .*Address review feedback/)
+    assert.strictEqual(view.queryByText(unsaved), null)
+  })
+
+  it('keeps unsaved unenrolled changes while refreshing, then clears them when enrollment changes', async () => {
+    const view = await openUnenrolledRow()
+    fireEvent.click(
+      view.getByRole('checkbox', { name: 'Address review feedback' })
+    )
+    fireEvent.click(view.getByRole('button', disclosure))
+    const unsaved = 'Unsaved changes'
+    assert.ok(view.getByText(unsaved))
+
+    const pending = deferred<IAPIAgentMergeEnrollment>()
+    fetchEnrollment = () => pending.promise
+    setFocus(false)
+    setFocus(true)
+    assert.ok(view.getByText(loading))
+    assert.ok(view.getByText(unsaved))
+
+    pending.resolve(enrollment)
+    await view.findByText(watching)
+    assert.strictEqual(view.queryByText(unsaved), null)
+  })
+
+  async function openDraftInChecks() {
+    fetchEnrollment = async () => ({
+      ...enrollment,
+      allowed_actions: ['fix_ci'],
+    })
+    fetchCapabilities = async () => canEnroll
+    const view = toolbar(pr, successfulChecks, { account: enabledAccount })
+    const trigger = view.getByRole('button', { name })
+    fireEvent.click(trigger)
+    await view.findByText(watching)
+    await waitFor(() => assert.strictEqual(view.queryByText(loading), null))
+    fireEvent.click(view.getByRole('button', disclosure))
+    const review = view.getByRole('checkbox', {
+      name: 'Address review feedback',
+    })
+    await waitFor(() => assert.strictEqual(review.matches(':disabled'), false))
+    return { view, trigger, review }
+  }
+
+  const checks = { name: 'Checks for pull request #42 Update docs' }
+  const discardPrompt = { name: 'Discard unsaved agent merge changes?' }
+
+  it('closes Checks without asking when the draft is clean or reverted', async () => {
+    const { view, trigger, review } = await openDraftInChecks()
+    fireEvent.click(review)
+    fireEvent.click(review)
+    fireEvent.click(trigger)
+    assert.ok(view.queryByRole('alertdialog') === null)
+    assert.ok(view.queryByRole('dialog', checks) === null)
+  })
+
+  it('asks before an explicit dismissal discards unsaved actions', async () => {
+    const { view, trigger, review } = await openDraftInChecks()
+    fireEvent.click(review)
+
+    // Toolbar trigger: Keep editing retains the draft and refocuses it.
+    fireEvent.click(trigger)
+    const keep = { name: 'Keep editing' }
+    const prompt = within(view.getByRole('alertdialog', discardPrompt))
+    assert.ok(view.getByRole('dialog', checks))
+    assert.ok(document.activeElement === prompt.getByRole('button', keep))
+    fireEvent.click(prompt.getByRole('button', keep))
+    assert.ok(view.queryByRole('alertdialog') === null)
+    assert.ok(
+      view.getByRole('checkbox', {
+        name: 'Address review feedback',
+        checked: true,
+      })
+    )
+    assert.strictEqual(document.activeElement?.tagName, 'INPUT')
+
+    // Escape asks instead of closing; a second Escape keeps editing.
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: 'Escape',
+    })
+    assert.ok(view.getByRole('alertdialog', discardPrompt))
+    assert.ok(view.getByRole('dialog', checks))
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      key: 'Escape',
+    })
+    assert.ok(view.queryByRole('alertdialog') === null)
+    assert.ok(view.getByRole('dialog', checks))
+
+    // Escape after focus falls to the body still asks without closing.
+    view.getByRole('checkbox', { name: 'Address review feedback' }).blur()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    const fromBody = within(view.getByRole('alertdialog', discardPrompt))
+    assert.ok(view.getByRole('dialog', checks))
+    fireEvent.click(fromBody.getByRole('button', keep))
+
+    // Opening the branch dropdown asks before closing Checks.
+    const branch = view.container.querySelector('.branch-button button')
+    assert.ok(branch !== null)
+    fireEvent.click(branch)
+    assert.ok(view.getByRole('alertdialog', discardPrompt))
+    assert.ok(view.getByRole('dialog', checks))
+    fireEvent.click(view.getByRole('button', keep))
+
+    // An outside click asks; Discard closes and does not write.
+    fireEvent.click(document.body)
+    const discard = within(view.getByRole('alertdialog', discardPrompt))
+    fireEvent.click(discard.getByRole('button', { name: 'Discard' }))
+    assert.ok(view.queryByRole('dialog', checks) === null)
+    assert.deepStrictEqual(updates, [])
+
+    fireEvent.click(trigger)
+    await view.findByText(watching)
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.ok(
+      view.getByRole('checkbox', {
+        name: 'Address review feedback',
+        checked: false,
+      })
+    )
+  })
+
+  it('clears a discard prompt once the draft is clean and keeps focus while saving', async () => {
+    const { view, trigger, review } = await openDraftInChecks()
+    fireEvent.click(review)
+    fireEvent.click(trigger)
+    assert.ok(view.getByRole('alertdialog', discardPrompt))
+    fireEvent.click(review)
+    assert.ok(view.queryByRole('alertdialog') === null)
+    fireEvent.click(review)
+    assert.ok(view.queryByRole('alertdialog') === null)
+    assert.strictEqual(document.activeElement?.tagName === 'BUTTON', false)
+
+    updateEnrollment = () => deferred<IAPIAgentMergeEnrollment>().promise
+    fireEvent.click(view.getByRole('button', apply))
+    fireEvent.click(trigger)
+    const prompt = within(view.getByRole('alertdialog', discardPrompt))
+    fireEvent.click(prompt.getByRole('button', { name: 'Keep editing' }))
+    assert.ok(document.activeElement === view.getByRole('button', disclosure))
+  })
+
+  it('asks before Branches opens from the menu and leaves clean Checks alone', async () => {
+    const { view, review } = await openDraftInChecks()
+    const showFoldout = mock.fn(async () => {})
+    // The App's own menu handler, which Cmd/Ctrl+B reaches through
+    // the native menu accelerator.
+    const app = Object.assign(Object.create(App.prototype), {
+      props: { dispatcher: createMockDispatcher({ showFoldout }) },
+      state: {
+        errorCount: 0,
+        currentFoldout: null,
+        selectedState: { type: SelectionType.Repository },
+      },
+      branchDropdown: view.branchRef,
+    })
+    const showBranchesFromMenu = () =>
+      act(() => {
+        App.prototype['onMenuEvent'].call(app, 'show-branches')
+      })
+
+    showBranchesFromMenu()
+    assert.strictEqual(showFoldout.mock.callCount(), 1)
+    assert.ok(view.queryByRole('alertdialog') === null)
+    assert.ok(view.getByRole('dialog', checks))
+
+    fireEvent.click(review)
+    showBranchesFromMenu()
+    assert.strictEqual(showFoldout.mock.callCount(), 1)
+    const prompt = within(view.getByRole('alertdialog', discardPrompt))
+    fireEvent.click(prompt.getByRole('button', { name: 'Keep editing' }))
+    assert.ok(view.getByRole('dialog', checks))
+    assert.ok(
+      view.getByRole('checkbox', {
+        name: 'Address review feedback',
+        checked: true,
+      })
+    )
+  })
+
+  it('asks before a dragged commit opens Branches over unsaved Checks', async () => {
+    const { view, review } = await openDraftInChecks()
+    const branchButton = view.container.querySelector(
+      '.branch-toolbar-button button'
+    )
+    assert.ok(branchButton !== null)
+    dragAndDropManager.setDragData({ type: DragType.Commit, commits: [] })
+    dragAndDropManager.dragStarted()
+    try {
+      fireEvent.click(review)
+      fireEvent.mouseEnter(branchButton)
+      assert.deepStrictEqual(foldouts, [])
+      assert.ok(view.getByRole('alertdialog', discardPrompt))
+
+      const prompt = within(view.getByRole('alertdialog', discardPrompt))
+      fireEvent.click(prompt.getByRole('button', { name: 'Keep editing' }))
+      fireEvent.click(review)
+      fireEvent.mouseEnter(branchButton)
+      assert.strictEqual(foldouts.length, 1)
+      assert.ok(view.getByRole('dialog', checks))
+    } finally {
+      dragAndDropManager.dragEnded(undefined)
+      dragAndDropManager.setDragData(null)
+    }
+  })
+
+  it('asks about unsaved Checks once the dialog that asked for Branches closes', async () => {
+    const { view, review } = await openDraftInChecks()
+    const showFoldout = mock.fn(async () => {})
+    // The commit message dialog's "switch branches" link.
+    const app = Object.assign(Object.create(App.prototype), {
+      props: { dispatcher: createMockDispatcher({ showFoldout }) },
+      state: { currentPopup: { type: PopupType.CommitMessage } },
+      branchDropdown: view.branchRef,
+      showBranchesAfterPopup: false,
+    })
+    const switchBranchesFromDialog = () =>
+      App.prototype['showFoldoutAfterPopup'].call(app, {
+        type: FoldoutType.Branch,
+      })
+    // A dialog closes, then leaves the DOM once its exit transition ends.
+    const closeDialog = () => {
+      app.state = { currentPopup: null }
+    }
+    const dialogExited = () =>
+      act(() => {
+        App.prototype['showBranchesAfterPopupExited'].call(app)
+      })
+
+    fireEvent.click(review)
+    switchBranchesFromDialog()
+    // A dialog that is still showing keeps the request queued.
+    dialogExited()
+    closeDialog()
+    assert.strictEqual(view.queryAllByRole('alertdialog').length, 0)
+
+    dialogExited()
+    assert.strictEqual(showFoldout.mock.callCount(), 0)
+    const prompt = within(view.getByRole('alertdialog', discardPrompt))
+    fireEvent.click(prompt.getByRole('button', { name: 'Keep editing' }))
+
+    // Activating the link while the dialog animates out still waits for it.
+    fireEvent.click(review)
+    switchBranchesFromDialog()
+    assert.strictEqual(showFoldout.mock.callCount(), 0)
+    dialogExited()
+    assert.strictEqual(showFoldout.mock.callCount(), 1)
+    dialogExited()
+    assert.strictEqual(showFoldout.mock.callCount(), 1)
+  })
+
+  it('keeps Branches in front of clean Checks after a dialog closes', async () => {
+    const { view } = await openDraftInChecks()
+    view.setBehindDialog(false, true)
+    view.setBehindDialog(true, true)
+    view.setBehindDialog(false, true)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    assert.ok(view.getByRole('dialog', checks))
+  })
+
+  it('lets a dialog in front of Checks own Escape without discarding', async () => {
+    const { view, review } = await openDraftInChecks()
+    fireEvent.click(review)
+    const dialog = document.body.appendChild(document.createElement('dialog'))
+    const cancel = dialog.appendChild(document.createElement('button'))
+    try {
+      view.setBehindDialog(true)
+      fireEvent.keyDown(cancel, { key: 'Escape' })
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      assert.ok(view.queryByRole('alertdialog') === null)
+      assert.ok(view.getByRole('dialog', checks))
+
+      // Resuming the trap keeps focus where the dialog returned it.
+      review.focus()
+      view.setBehindDialog(false)
+      await new Promise(resolve => setTimeout(resolve, 0))
+      assert.ok(document.activeElement === review)
+
+      // A dialog that is still closing keeps a repeated Escape.
+      fireEvent.keyDown(cancel, { key: 'Escape' })
+      assert.ok(view.queryByRole('alertdialog') === null)
+
+      review.blur()
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      assert.ok(view.getByRole('alertdialog', discardPrompt))
+      assert.ok(view.getByRole('dialog', checks))
+      assert.ok(
+        view.getByRole('checkbox', {
+          name: 'Address review feedback',
+          checked: true,
+        })
+      )
+    } finally {
+      dialog.remove()
+    }
+  })
+
   async function openEnrolledRow(
     allowed_actions: ReadonlyArray<string> = [
       'fix_ci',
@@ -1483,20 +1899,104 @@ describe('Current branch pull request button', () => {
     )
   })
 
-  it('does not apply a draft while saved actions refresh', async () => {
+  for (const order of ['capabilities', 'enrollment'] as const) {
+    it(`keeps a draft across an unchanged refresh with ${order} first, but not while pending`, async () => {
+      const view = await openEnrolledRow()
+      const review = { name: 'Address review feedback' }
+      fireEvent.click(view.getByRole('checkbox', review))
+      const saved = deferred<IAPIAgentMergeEnrollment>()
+      const granted = deferred<IAPIAgentMergeCapabilities>()
+      const allowed_actions = ['fix_ci', 'resolve_merge_conflicts']
+      fetchEnrollment = () => saved.promise
+      fetchCapabilities = () => granted.promise
+      setFocus(false)
+      setFocus(true)
+      const pendingGroup = view.getByRole('group', checklist)
+      assert.ok(pendingGroup.matches(':disabled'))
+      assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
+      assert.strictEqual(view.queryByRole('button', apply), null)
+
+      const first = () =>
+        order === 'capabilities'
+          ? granted.resolve(canEnroll)
+          : saved.resolve({
+              ...enrollment,
+              allowed_actions: [...allowed_actions, 'future_action'],
+            })
+      const second = () =>
+        order === 'capabilities'
+          ? saved.resolve({
+              ...enrollment,
+              allowed_actions: [...allowed_actions, 'future_action'],
+            })
+          : granted.resolve(canEnroll)
+      first()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.ok(view.getByRole('group', checklist).matches(':disabled'))
+      assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
+      assert.strictEqual(view.queryByRole('button', apply), null)
+
+      second()
+      await view.findByRole('group', { name: 'Actions (local draft)' })
+      assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
+      updateEnrollment = async () => enrollment
+      fetchEnrollment = async () => enrollment
+      fetchCapabilities = async () => canEnroll
+      fireEvent.click(view.getByRole('button', apply))
+      assert.deepStrictEqual(updates, [
+        [
+          remote,
+          42,
+          [
+            'fix_ci',
+            'resolve_merge_conflicts',
+            'future_action',
+            'respond_to_reviewers',
+          ],
+        ],
+      ])
+    })
+  }
+
+  it('ignores a stale read when keeping a draft across refocus', async () => {
     const view = await openEnrolledRow()
-    const pending = deferred<IAPIAgentMergeEnrollment>()
-    fetchEnrollment = () => pending.promise
+    const review = { name: 'Address review feedback' }
+    fireEvent.click(view.getByRole('checkbox', review))
+    const stale = deferred<IAPIAgentMergeEnrollment>()
+    fetchEnrollment = () => stale.promise
     setFocus(false)
     setFocus(true)
+    setFocus(false)
+    fetchEnrollment = async () => ({
+      ...enrollment,
+      allowed_actions: ['fix_ci', 'resolve_merge_conflicts', 'future_action'],
+    })
+    setFocus(true)
     await view.findByRole('group', { name: 'Actions (local draft)' })
+    stale.resolve({ ...enrollment, allowed_actions: ['respond_to_reviewers'] })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
+    assert.ok(
+      view.getByText(
+        /Saved actions: Fix failed Actions workflows and Resolve merge conflicts/
+      )
+    )
+  })
+
+  it('does not apply a draft while blurred until a refresh confirms it', async () => {
+    const view = await openEnrolledRow()
     fireEvent.click(
       view.getByRole('checkbox', { name: 'Address review feedback' })
     )
     const button = view.getByRole('button', apply)
-    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
+    setFocus(false)
     fireEvent.click(button)
     assert.strictEqual(updates.length, 0)
+    setFocus(true)
+    await view.findByRole('group', { name: 'Actions (local draft)' })
+    updateEnrollment = async () => enrollment
+    fireEvent.click(view.getByRole('button', apply))
+    assert.strictEqual(updates.length, 1)
   })
 
   it('explains an unchanged empty saved list without writing', async () => {
