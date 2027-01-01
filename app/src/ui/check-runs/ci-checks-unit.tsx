@@ -13,6 +13,19 @@ interface IDisclosureChoice {
   readonly failures: ReadonlySet<number>
 }
 
+/** The IDs of failing checks, whose arrival resets remembered choices. */
+export function getFailingCheckIds(checkRuns: ReadonlyArray<IRefCheck>) {
+  return new Set(
+    checkRuns
+      .filter(
+        c =>
+          c.conclusion !== null &&
+          FailingCheckConclusions.includes(c.conclusion)
+      )
+      .map(c => c.id)
+  )
+}
+
 /** Open/closed choices per pull request for this app session. */
 const choices = new Map<string, IDisclosureChoice>()
 
@@ -22,41 +35,43 @@ interface ICIChecksUnitProps {
   readonly checkRuns: ReadonlyArray<IRefCheck>
   /** The status icon, title and counts shown in the disclosure button. */
   readonly summary: JSX.Element
-  /** Re-run, kept as its own tab stop beside the disclosure. */
-  readonly rerun: JSX.Element | null
   readonly children: React.ReactNode
 }
 
 /** A pull request's checks as one collapsible unit. */
-export class CIChecksUnit extends React.Component<ICIChecksUnitProps> {
-  private getFailures() {
-    return new Set(
-      this.props.checkRuns
-        .filter(
-          c =>
-            c.conclusion !== null &&
-            FailingCheckConclusions.includes(c.conclusion)
-        )
-        .map(c => c.id)
-    )
+export class CIChecksUnit extends React.Component<
+  ICIChecksUnitProps,
+  { readonly announcement: string }
+> {
+  public state = { announcement: '' }
+
+  public componentDidUpdate(prevProps: ICIChecksUnitProps) {
+    // New failures open the unit without moving focus, so say so.
+    if (
+      prevProps.memoryKey === this.props.memoryKey &&
+      !this.isExpanded(prevProps) &&
+      this.isExpanded()
+    ) {
+      this.setState({ announcement: 'Checks expanded to show failed checks.' })
+    }
   }
 
   private toggle = () => {
     const expanded = !this.isExpanded()
     choices.set(this.props.memoryKey, {
       expanded,
-      failures: this.getFailures(),
+      failures: getFailingCheckIds(this.props.checkRuns),
     })
-    this.forceUpdate()
+    this.setState({ announcement: '' })
   }
 
-  private isExpanded() {
-    const failures = this.getFailures()
-    const choice = choices.get(this.props.memoryKey)
+  private isExpanded({ memoryKey, checkRuns } = this.props) {
+    const failures = getFailingCheckIds(checkRuns)
+    const choice = choices.get(memoryKey)
     return choice !== undefined &&
       [...failures].every(id => choice.failures.has(id))
       ? choice.expanded
-      : this.props.checkRuns.length === 0 || failures.size > 0
+      : checkRuns.length === 0 || failures.size > 0
   }
 
   public render() {
@@ -75,7 +90,9 @@ export class CIChecksUnit extends React.Component<ICIChecksUnitProps> {
               symbol={expanded ? octicons.chevronUp : octicons.chevronDown}
             />
           </Button>
-          {this.props.rerun}
+          <span className="sr-only" aria-live="polite">
+            {this.state.announcement}
+          </span>
         </div>
         {expanded && <div id="ci-checks-unit-list">{this.props.children}</div>}
       </>

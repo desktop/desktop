@@ -237,6 +237,14 @@ export class CICheckRunPopover extends React.PureComponent<
     })
   }
 
+  /** Identifies the toolbar pull request whose open/closed choices are kept. */
+  private getPullRequestKey() {
+    const { pullRequest, repository } = this.props
+    return pullRequest === undefined
+      ? undefined
+      : `${repository.endpoint}/${repository.fullName}#${pullRequest.pullRequestNumber}`
+  }
+
   private renderRerunButton = () => {
     const { checkRuns } = this.state
     if (!supportsRerunningChecks(this.props.repository.endpoint)) {
@@ -390,11 +398,10 @@ export class CICheckRunPopover extends React.PureComponent<
       somePendingNoFailures,
       loading
     )
-    const { pullRequest, repository } = this.props
-    if (pullRequest !== undefined) {
+    if (this.props.pullRequest !== undefined) {
       return (
         <CIChecksUnit
-          memoryKey={`${repository.endpoint}/${repository.fullName}#${pullRequest.pullRequestNumber}`}
+          memoryKey={this.getPullRequestKey() ?? ''}
           checkRuns={checkRuns}
           summary={
             <>
@@ -409,7 +416,6 @@ export class CICheckRunPopover extends React.PureComponent<
               </span>
             </>
           }
-          rerun={this.renderRerunButton()}
         >
           {this.renderList()}
         </CIChecksUnit>
@@ -444,6 +450,12 @@ export class CICheckRunPopover extends React.PureComponent<
       <div className="ci-check-run-list-container">
         <CICheckRunList
           checkRuns={checkRuns}
+          resultGroupsKey={this.getPullRequestKey()}
+          groupActions={
+            this.props.pullRequest === undefined
+              ? undefined
+              : this.renderRerunButton()
+          }
           onViewCheckDetails={this.onViewCheckDetails}
           onViewJobStep={this.onViewJobStep}
           onRerunJob={

@@ -122,7 +122,7 @@
       gap: var(--spacing);
       min-width: 0;
       height: auto;
-      margin: calc(-1 * var(--spacing)) 0 calc(-1 * var(--spacing)) calc(-1 * var(--spacing));
+      margin: calc(-1 * var(--spacing));
       padding: var(--spacing);
       border: 0;
       border-radius: 0;
@@ -162,6 +162,31 @@
     .title,
     .check-run-list-summary {
       display: block;
+    }
+  }
+
+  .ci-check-run-result-group-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing);
+    padding: var(--spacing-half) var(--spacing);
+
+    .ci-check-run-result-group-toggle {
+      display: flex;
+      align-items: center;
+      gap: var(--spacing-half);
+      height: auto;
+      padding: var(--spacing-half);
+      margin-left: calc(-1 * var(--spacing-half));
+      border: 0;
+      background: none;
+      color: var(--text-secondary-color);
+      font-size: var(--font-size-sm);
+
+      &:hover {
+        background-color: var(--box-hover-background-color);
+      }
     }
   }
 
