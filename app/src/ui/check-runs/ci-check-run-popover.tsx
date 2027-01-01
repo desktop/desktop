@@ -58,7 +58,6 @@ import {
   getAgentMergeActionLabel,
   getAgentMergeErrorKind,
   getAgentMergeErrorMessage,
-  parseAgentMergeEnrollment,
 } from '../../lib/agent-merge'
 
 const BlankSlateImage = encodePathAsUrl(
@@ -859,54 +858,66 @@ export class AgentMergeRow extends React.PureComponent<
       capabilities,
       saved !== null
     )
+    const showTitle =
+      pullRequestClosed || !this.state.unassigned || enrollment !== null
+    const unsavedBadge = !expanded && this.hasUnsavedChanges()
+    const subtitleActions =
+      selectedActions ??
+      saved?.allowed_actions ??
+      (canWatch && typeof capabilities !== 'string'
+        ? getDefaultAgentMergeActions(
+            capabilities.agentMerge?.availableActions ?? null
+          )
+        : null)
     return renderAgentMergeRow(
       <span className="agent-merge-status">
         <span role="status">
           {this.state.unassigned && (
             <span>Copilot unassigned from this pull request.</span>
           )}
-          {(pullRequestClosed ||
-            !this.state.unassigned ||
-            enrollment !== null) && <span>{status}</span>}
-          {canWatch && (
-            <span>
-              Copilot can monitor this pull request for failed Actions workflows
-              and merge conflicts and fix them automatically.
-            </span>
-          )}
+          {showTitle && <span className="agent-merge-title">{status}</span>}
           {permissions !== null && <span>{permissions}</span>}
           {activityMessage && <span>{activityMessage}</span>}
-          {!expanded && this.hasUnsavedChanges() && (
+          {unsavedBadge && (
             <span className="agent-merge-badge">Unsaved changes</span>
           )}
         </span>
-        {saved !== null && this.renderSavedActions(saved)}
+        {subtitleActions !== null && !pullRequestClosed && (
+          <span className="agent-merge-saved-actions">
+            {getAgentMergeActionsSentence(subtitleActions)}
+          </span>
+        )}
       </span>,
+      showTitle
+        ? `${status}${unsavedBadge ? ', Unsaved changes' : ''}`
+        : 'Copilot',
+      enrollment === null &&
+        !pullRequestClosed &&
+        ((canWatch && this.state.saveUnconfirmed === null) ||
+          this.state.submitting === 'update') ? (
+        <Button
+          className="agent-merge-watch"
+          onClick={this.onSubmit}
+          ariaDescribedBy={
+            expanded && this.getSubmission() === 'empty'
+              ? `${this.idPrefix}-selection-required`
+              : undefined
+          }
+          disabled={
+            this.state.submitting !== false ||
+            typeof this.getSubmission() === 'string'
+          }
+        >
+          {this.state.submitting === 'update'
+            ? 'Enabling agent merge…'
+            : 'Watch and fix'}
+        </Button>
+      ) : null,
       <>
-        {enrollment === null &&
-          !pullRequestClosed &&
-          ((canWatch && this.state.saveUnconfirmed === null) ||
-            this.state.submitting === 'update') && (
-            <Button
-              className="agent-merge-watch"
-              onClick={this.onSubmit}
-              ariaDescribedBy={
-                expanded && this.getSubmission() === 'empty'
-                  ? `${this.idPrefix}-selection-required`
-                  : undefined
-              }
-              disabled={
-                this.state.submitting !== false ||
-                typeof this.getSubmission() === 'string'
-              }
-            >
-              {this.state.submitting === 'update'
-                ? 'Enabling agent merge…'
-                : 'Watch and fix'}
-            </Button>
-          )}
         {sessionURL != null && (
-          <LinkButton uri={sessionURL}>View session</LinkButton>
+          <div className="agent-merge-session">
+            <LinkButton uri={sessionURL}>View session</LinkButton>
+          </div>
         )}
         {readDenial !== undefined && (
           <p>{getAgentMergeErrorMessage(readDenial, 'read')}</p>
@@ -944,36 +955,6 @@ export class AgentMergeRow extends React.PureComponent<
       this.idPrefix
     )
   }
-
-  private renderSavedActions(enrollment: IAPIAgentMergeEnrollment) {
-    const { actions, unknownActions } = parseAgentMergeEnrollment(enrollment)
-    const names = unknownActions.filter(isDisplayableSavedAction)
-    const enabled = actions.map(a => {
-      const label = getAgentMergeActionLabel(a)
-      return label.charAt(0).toLowerCase() + label.slice(1)
-    })
-    const disabled = agentMergeActions
-      .filter(a => !actions.includes(a))
-      .map(getDisabledActionSentence)
-    const unknown =
-      names.length > 0
-        ? `Other saved actions: ${toSentence(names)}.`
-        : unknownActions.length > 0
-        ? "GitHub Desktop can't show some saved actions."
-        : ''
-
-    return (
-      <span className="agent-merge-saved-actions">
-        {[
-          enabled.length > 0 ? `Copilot will ${toSentence(enabled)}.` : '',
-          ...disabled,
-          unknown,
-        ]
-          .filter(sentence => sentence !== '')
-          .join(' ')}
-      </span>
-    )
-  }
 }
 
 const defaultActionsHelp =
@@ -989,16 +970,22 @@ function getDefaultAgentMergeActions(
   return offered.includes('fix_ci') ? ['fix_ci'] : offered.slice(0, 1)
 }
 
-/** GitHub.com's wording for an action Copilot won't take. */
-function getDisabledActionSentence(action: AgentMergeAction) {
-  switch (action) {
-    case 'fix_ci':
-      return 'Failed Actions workflow fixes are disabled.'
-    case 'resolve_merge_conflicts':
-      return 'Merge conflict resolution is disabled.'
-    case 'respond_to_reviewers':
-      return 'Review feedback fixes are disabled.'
+/** Describe what Copilot can do with the selected actions. */
+function getAgentMergeActionsSentence(selected: ReadonlyArray<string>) {
+  const phrases = agentMergeActions
+    .filter(action => selected.includes(action))
+    .map(action => {
+      const label = getAgentMergeActionLabel(action)
+      return label.charAt(0).toLowerCase() + label.slice(1)
+    })
+  const other = selected.some(
+    action => !agentMergeActions.some(known => known === action)
+  )
+  if (phrases.length === 0 && !other) {
+    return 'Copilot has no actions selected.'
   }
+  const items = other ? [...phrases, 'take other actions'] : phrases
+  return `Copilot can remotely ${toSentence(items)}.`
 }
 
 function isDisplayableSavedAction(action: unknown): action is string {
@@ -1034,6 +1021,8 @@ function getAgentMergePermissionSummary(
 
 function renderAgentMergeRow(
   status: JSX.Element,
+  label: string,
+  watch: JSX.Element | null,
   controls: JSX.Element,
   expanded: boolean,
   toggle: () => void,
@@ -1093,20 +1082,23 @@ function renderAgentMergeRow(
 
   return (
     <div className="ci-check-run-agent-merge">
-      <Button
-        className="agent-merge-disclosure"
-        ariaExpanded={expanded}
-        ariaControls={expanded ? settingsId : undefined}
-        onClick={toggle}
-      >
+      <div className="agent-merge-header">
+        <Button
+          className="agent-merge-disclosure"
+          ariaLabel={label}
+          ariaExpanded={expanded}
+          ariaControls={expanded ? settingsId : undefined}
+          onClick={toggle}
+        >
+          <Octicon
+            symbol={expanded ? octicons.chevronUp : octicons.chevronDown}
+          />
+        </Button>
         <span className="copilot-slot">
           <Octicon symbol={octicons.copilot} />
         </span>
         {status}
-        <Octicon
-          symbol={expanded ? octicons.chevronUp : octicons.chevronDown}
-        />
-      </Button>
+      </div>
       {controls}
       {writeError !== null && <p role="alert">{writeError}</p>}
       {expanded && (
@@ -1206,6 +1198,7 @@ function renderAgentMergeRow(
             </div>
           )}
           <div className="agent-merge-footer">
+            {watch}
             {(onUnassign !== undefined || operation === 'disable') && (
               <Button
                 className="agent-merge-unassign"

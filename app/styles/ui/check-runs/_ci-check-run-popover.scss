@@ -1,3 +1,9 @@
+// Checks and Copilot row titles share one size and weight.
+%ci-row-title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+}
+
 .ci-check-list-popover {
   .popover-component {
     width: 440px;
@@ -26,39 +32,54 @@
     }
   }
 
+  .ci-checks-unit-header .title {
+    @extend %ci-row-title;
+  }
+
+  // The Copilot row draws the divider, so a collapsed summary doesn't repeat it.
+  .ci-checks-unit-header:has(+ .ci-check-run-agent-merge) {
+    border-bottom: 0;
+  }
+
   @at-root .ci-check-run-agent-merge {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: var(--spacing-half) var(--spacing);
     padding: var(--spacing);
+    border-top: var(--base-border);
     border-bottom: var(--base-border);
 
-    .agent-merge-disclosure {
-      flex: 1 1 0;
+    .agent-merge-header {
+      position: relative;
+      flex-basis: 100%;
       display: flex;
-      align-items: center;
+      align-items: flex-start;
       gap: var(--spacing);
-      min-width: 0;
+      padding-right: calc(16px + var(--spacing));
+
+      > :not(.agent-merge-disclosure) {
+        position: relative;
+        pointer-events: none;
+      }
+    }
+
+    // One full-width disclosure; the visible text sits above it.
+    .agent-merge-disclosure {
+      position: absolute;
+      inset: calc(-1 * var(--spacing));
+      display: flex;
+      justify-content: flex-end;
+      align-items: flex-start;
       height: auto;
-      margin: calc(-1 * var(--spacing)) 0 calc(-1 * var(--spacing)) calc(-1 * var(--spacing));
-      padding: var(--spacing);
+      padding: calc(var(--spacing) + 8px) var(--spacing) 0;
       border: 0;
       border-radius: 0;
       background: none;
-      color: inherit;
-      text-align: start;
-      font-size: inherit;
-      white-space: normal;
+      color: var(--text-secondary-color);
 
       &:hover {
         background-color: var(--box-hover-background-color);
-      }
-
-      > .octicon {
-        flex: none;
-        margin-left: auto;
-        color: var(--text-secondary-color);
       }
     }
 
@@ -70,10 +91,19 @@
         color: var(--text-secondary-color);
       }
 
-      [role='status'] > span:first-child {
+      .agent-merge-title {
+        @extend %ci-row-title;
         color: var(--text-color);
-        font-weight: var(--font-weight-semibold);
       }
+    }
+
+    > button,
+    > .agent-merge-session {
+      margin-left: 42px;
+    }
+
+    > .agent-merge-session {
+      flex-basis: 100%;
     }
 
     > p,
@@ -136,7 +166,8 @@
       }
     }
 
-    .agent-merge-apply {
+    .agent-merge-apply,
+    .agent-merge-watch {
       margin-left: auto;
     }
 
