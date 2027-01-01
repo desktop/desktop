@@ -5,6 +5,7 @@ import {
   getAgentMergeActionLabel,
   getAgentMergeErrorKind,
   getAgentMergeErrorMessage,
+  getOfferedAgentMergeActions,
   parseAgentMergeEnrollment,
 } from '../../src/lib/agent-merge'
 import { APIError, parsedResponse } from '../../src/lib/http'
@@ -15,7 +16,51 @@ describe('getAgentMergeActionLabel', () => {
       'Fix failed Actions workflows',
       'Resolve merge conflicts',
       'Address review feedback',
+      'Address Copilot code review feedback',
+      'Address code scanning alerts',
     ])
+  })
+})
+
+describe('getOfferedAgentMergeActions', () => {
+  it("uses GitHub's order, labels and descriptions for offered actions", () => {
+    const { options, unknown } = getOfferedAgentMergeActions({
+      availableActions: ['FIX_CI', 'ADDRESS_GHAS_COMMENTS', 'NEW_ACTION'],
+      availableActionOptions: [
+        { action: 'NEW_ACTION', label: 'Do something new', description: null },
+        {
+          action: 'RESOLVE_MERGE_CONFLICTS',
+          label: 'Resolve',
+          description: 'x',
+        },
+        { action: 'FIX_CI', label: 'Fix CI', description: 'Fix it.' },
+      ],
+    })
+    assert.deepStrictEqual(options, [
+      { action: 'new_action', label: 'Do something new', description: null },
+      { action: 'fix_ci', label: 'Fix CI', description: 'Fix it.' },
+      {
+        action: 'address_ghas_comments',
+        label: 'Address code scanning alerts',
+        description: null,
+      },
+    ])
+    assert.deepStrictEqual(unknown, [])
+  })
+
+  it("falls back to Desktop's labels and reports unlabeled actions", () => {
+    const { options, unknown } = getOfferedAgentMergeActions({
+      availableActions: ['RESPOND_TO_REVIEWERS', 'FUTURE_ACTION', 'FIX_CI'],
+    })
+    assert.deepStrictEqual(
+      options.map(o => o.label),
+      ['Fix failed Actions workflows', 'Address review feedback']
+    )
+    assert.deepStrictEqual(unknown, ['FUTURE_ACTION'])
+    assert.deepStrictEqual(getOfferedAgentMergeActions(null), {
+      options: [],
+      unknown: [],
+    })
   })
 })
 

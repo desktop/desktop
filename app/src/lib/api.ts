@@ -171,6 +171,53 @@ export interface IAPIAgentMergeEnrollment {
   readonly user: { readonly id: number }
 }
 
+/** Viewer capabilities for Agent Merge, independent of REST enrollment. */
+export interface IAPIAgentMergeCapabilities {
+  /** Only true grants visibility or the corresponding permission. */
+  readonly viewerCanSeeAgentMerge: boolean | null
+  readonly viewerCanEnableAgentMerge: boolean | null
+  readonly viewerCanDisableAgentMerge: boolean | null
+  readonly agentMerge: {
+    /** GraphQL action names. Null means unknown, not an empty action list. */
+    readonly availableActions: ReadonlyArray<string> | null
+    /** GitHub's labels and descriptions for actions, in display order. */
+    readonly availableActionOptions?: ReadonlyArray<IAPIAgentMergeActionOption> | null
+  } | null
+}
+
+/** GitHub's label and description for an Agent Merge action. */
+export interface IAPIAgentMergeActionOption {
+  /** The GraphQL action name, such as `FIX_CI`. */
+  readonly action: string
+  readonly label: string
+  readonly description: string | null
+}
+
+function isAgentMergeActionOption(
+  option: unknown
+): option is IAPIAgentMergeActionOption {
+  return (
+    typeof option === 'object' &&
+    option !== null &&
+    'action' in option &&
+    typeof option.action === 'string' &&
+    'label' in option &&
+    typeof option.label === 'string' &&
+    option.label !== '' &&
+    'description' in option &&
+    (option.description === null || typeof option.description === 'string')
+  )
+}
+
+interface IAPIAgentMergeCapabilitiesResponse {
+  readonly data?: {
+    readonly repository?: {
+      readonly pullRequest?: IAPIAgentMergeCapabilities | null
+    } | null
+  } | null
+  readonly errors?: ReadonlyArray<{ readonly message: string }>
+}
+
 /** Information needed to clone a repository. */
 export interface IAPIRepositoryCloneInfo {
   /** Canonical clone URL of the repository. */
@@ -1352,6 +1399,110 @@ export class API {
       return null
     }
     return parsedResponse<IAPIAgentMergeEnrollment>(response)
+  }
+
+  /**
+   * Read the viewer's Agent Merge capabilities for a pull request.
+   *
+   * Throws on an inaccessible or incomplete response, including GraphQL errors
+   * returned with HTTP 200, except that an explicit visibility denial is kept
+   * with every grant discarded. This doesn't determine enrollment or saved
+   * actions.
+   */
+  public async fetchAgentMergeCapabilities(
+    owner: string,
+    name: string,
+    prNumber: number
+  ): Promise<IAPIAgentMergeCapabilities> {
+    const query = `
+      query AgentMergeCapabilities($owner: String!, $name: String!, $number: Int!) {
+        repository(owner: $owner, name: $name) {
+          pullRequest(number: $number) {
+            viewerCanSeeAgentMerge
+            viewerCanEnableAgentMerge
+            viewerCanDisableAgentMerge
+            agentMerge {
+              availableActions
+              availableActionOptions {
+                action
+                label
+                description
+              }
+            }
+          }
+        }
+      }
+    `
+    const response = await this.ghRequest('POST', '/graphql', {
+      body: { query, variables: { owner, name, number: prNumber } },
+    })
+    const result =
+      await parsedResponse<IAPIAgentMergeCapabilitiesResponse | null>(response)
+    const errors = result?.errors
+    if (
+      errors !== undefined &&
+      (!Array.isArray(errors) ||
+        errors.some(error => typeof error?.message !== 'string'))
+    ) {
+      throw new APIError(response, {
+        message: 'GitHub returned an invalid Agent Merge error response.',
+      })
+    }
+    if (errors?.length) {
+      // A resolved denial is still trustworthy beside sibling field errors.
+      if (
+        result?.data?.repository?.pullRequest?.viewerCanSeeAgentMerge === false
+      ) {
+        return {
+          viewerCanSeeAgentMerge: false,
+          viewerCanEnableAgentMerge: null,
+          viewerCanDisableAgentMerge: null,
+          agentMerge: null,
+        }
+      }
+      throw new APIError(response, {
+        message: errors.map(error => error.message).join(', '),
+      })
+    }
+
+    const capabilities = result?.data?.repository?.pullRequest
+    const actions = capabilities?.agentMerge?.availableActions
+    if (
+      capabilities == null ||
+      [
+        capabilities.viewerCanSeeAgentMerge,
+        capabilities.viewerCanEnableAgentMerge,
+        capabilities.viewerCanDisableAgentMerge,
+      ].some(value => value !== null && typeof value !== 'boolean') ||
+      (capabilities.agentMerge !== null &&
+        actions !== null &&
+        (!Array.isArray(actions) ||
+          actions.some(action => typeof action !== 'string')))
+    ) {
+      throw new APIError(response, {
+        message: 'GitHub did not return Agent Merge capabilities.',
+      })
+    }
+
+    const agentMerge = capabilities.agentMerge
+    const options = agentMerge?.availableActionOptions
+    if (
+      agentMerge === null ||
+      options == null ||
+      (Array.isArray(options) && options.every(isAgentMergeActionOption))
+    ) {
+      return capabilities
+    }
+    // Labels are optional, so drop malformed options and use Desktop's labels.
+    return {
+      ...capabilities,
+      agentMerge: {
+        ...agentMerge,
+        availableActionOptions: Array.isArray(options)
+          ? options.filter(isAgentMergeActionOption)
+          : null,
+      },
+    }
   }
 
   /**

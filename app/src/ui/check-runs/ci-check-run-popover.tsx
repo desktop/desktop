@@ -17,6 +17,7 @@ import {
   API,
   APICheckConclusion,
   APICheckStatus,
+  IAPIAgentMergeCapabilities,
   IAPIAgentMergeEnrollment,
   IAPIWorkflowJobStep,
 } from '../../lib/api'
@@ -36,12 +37,14 @@ import {
 } from '../../lib/endpoint-capabilities'
 import { getPullRequestCommitRef, PullRequest } from '../../models/pull-request'
 import { Button } from '../lib/button'
+import { Checkbox, CheckboxValue } from '../lib/checkbox'
 import { enablePullRequestActions } from '../../lib/feature-flag'
 import { CICheckReRunButton } from './ci-check-re-run-button'
 import { CIChecksUnit } from './ci-checks-unit'
 import groupBy from 'lodash/groupBy'
 import { toSentence } from '../../lib/to_sentence'
 import {
+  agentMergeActions,
   getAgentMergeActionLabel,
   parseAgentMergeEnrollment,
 } from '../../lib/agent-merge'
@@ -106,34 +109,62 @@ interface IAgentMergeRowProps {
 
 interface IAgentMergeRowState {
   readonly enrollment: IAPIAgentMergeEnrollment | null | 'loading' | 'error'
+  readonly capabilities: IAPIAgentMergeCapabilities | 'loading' | 'unavailable'
+  readonly visibilityDenied: boolean
+  readonly expanded: boolean
 }
 
-class AgentMergeEnrollmentStatus extends React.PureComponent<
+const agentMergeIdentity = ({ account, pullRequest }: IAgentMergeRowProps) =>
+  `${getAccountKey(account)}/${account.id}/${
+    pullRequest.base.gitHubRepository.fullName
+  }/${pullRequest.pullRequestNumber}`
+
+/** Read-only Agent Merge status for the current pull request. */
+export class AgentMergeRow extends React.PureComponent<
   IAgentMergeRowProps,
   IAgentMergeRowState
 > {
-  private activeRead: Promise<IAPIAgentMergeEnrollment | null> | null = null
-  public readonly state: IAgentMergeRowState = { enrollment: 'loading' }
+  private activeRead: symbol | null = null
+
+  public readonly state: IAgentMergeRowState = {
+    enrollment: 'loading',
+    capabilities: 'loading',
+    visibilityDenied: false,
+    expanded: false,
+  }
 
   public componentDidMount() {
-    window.addEventListener('focus', this.updateEnrollment)
+    window.addEventListener('focus', this.refresh)
     window.addEventListener('blur', this.invalidateRead)
-    document.addEventListener('visibilitychange', this.updateEnrollment)
-    this.updateEnrollment()
+    document.addEventListener('visibilitychange', this.refresh)
+    this.refresh()
+  }
+
+  public componentDidUpdate(prevProps: IAgentMergeRowProps) {
+    if (agentMergeIdentity(prevProps) !== agentMergeIdentity(this.props)) {
+      this.invalidateRead()
+      this.setState({
+        enrollment: 'loading',
+        capabilities: 'loading',
+        visibilityDenied: false,
+        expanded: false,
+      })
+      this.refresh()
+    }
   }
 
   public componentWillUnmount() {
-    window.removeEventListener('focus', this.updateEnrollment)
+    window.removeEventListener('focus', this.refresh)
     window.removeEventListener('blur', this.invalidateRead)
-    document.removeEventListener('visibilitychange', this.updateEnrollment)
-    this.invalidateRead()
+    document.removeEventListener('visibilitychange', this.refresh)
+    this.activeRead = null
   }
 
   private invalidateRead = () => {
     this.activeRead = null
   }
 
-  private updateEnrollment = () => {
+  private refresh = () => {
     if (document.hidden || !document.hasFocus()) {
       this.invalidateRead()
       return
@@ -144,16 +175,19 @@ class AgentMergeEnrollmentStatus extends React.PureComponent<
       return
     }
 
-    this.setState({ enrollment: 'loading' })
+    const read = Symbol()
+    this.activeRead = read
+    // Recovering from a denial must not reveal saved scope until REST confirms it.
+    this.setState(s => ({
+      capabilities: 'loading',
+      enrollment: s.visibilityDenied ? 'loading' : s.enrollment,
+    }))
     const { account, pullRequest } = this.props
     const { owner, name } = pullRequest.base.gitHubRepository
-    const read = API.fromAccount(account).fetchAgentMergeEnrollment(
-      owner.login,
-      name,
-      pullRequest.pullRequestNumber
-    )
-    this.activeRead = read
-    read
+    const prNumber = pullRequest.pullRequestNumber
+    const api = API.fromAccount(account)
+    api
+      .fetchAgentMergeEnrollment(owner.login, name, prNumber)
       .catch<'error'>(error => {
         log.warn('Could not load Copilot agent merge enrollment', error)
         return 'error'
@@ -163,10 +197,35 @@ class AgentMergeEnrollmentStatus extends React.PureComponent<
           this.setState({ enrollment })
         }
       })
+    api
+      .fetchAgentMergeCapabilities(owner.login, name, prNumber)
+      .catch<'unavailable'>(error => {
+        log.warn('Could not load Copilot agent merge capabilities', error)
+        return 'unavailable'
+      })
+      .then(capabilities => {
+        if (this.activeRead === read) {
+          this.setState(({ visibilityDenied }) => ({
+            capabilities,
+            // Only a new explicit visibility decision supersedes a denial.
+            visibilityDenied:
+              typeof capabilities === 'string' ||
+              capabilities.viewerCanSeeAgentMerge === null
+                ? visibilityDenied
+                : !capabilities.viewerCanSeeAgentMerge,
+          }))
+        }
+      })
   }
 
+  private toggle = () => this.setState(s => ({ expanded: !s.expanded }))
+
   public render() {
-    const { enrollment } = this.state
+    const { enrollment, capabilities, visibilityDenied, expanded } = this.state
+    if (visibilityDenied) {
+      return null
+    }
+
     const status =
       enrollment === 'loading'
         ? 'Checking agent merge status…'
@@ -175,14 +234,19 @@ class AgentMergeEnrollmentStatus extends React.PureComponent<
         : enrollment === null
         ? 'Agent merge is not enabled or not available'
         : 'Agent merge is enabled for this pull request'
-    return (
+    const saved = typeof enrollment === 'string' ? null : enrollment
+    return renderAgentMergeRow(
       <div>
-        <span role="status">{status}</span>
-        {enrollment !== 'loading' &&
-          enrollment !== 'error' &&
-          enrollment !== null &&
-          this.renderSavedActions(enrollment)}
-      </div>
+        <div role="status">
+          <div>{status}</div>
+          <div>{getAgentMergePermissionSummary(capabilities)}</div>
+        </div>
+        {saved !== null && this.renderSavedActions(saved)}
+      </div>,
+      expanded,
+      this.toggle,
+      saved,
+      capabilities
     )
   }
 
@@ -208,20 +272,55 @@ class AgentMergeEnrollmentStatus extends React.PureComponent<
   }
 }
 
-function AgentMergeRow(props: IAgentMergeRowProps) {
-  const [expanded, toggle] = React.useReducer((value: boolean) => !value, false)
+function getAgentMergePermissionSummary(
+  capabilities: IAgentMergeRowState['capabilities']
+) {
+  if (capabilities === 'loading') {
+    return 'Checking agent merge permissions…'
+  }
+  if (
+    capabilities === 'unavailable' ||
+    capabilities.viewerCanSeeAgentMerge === null
+  ) {
+    return 'Agent merge permissions unavailable'
+  }
+
+  const describe = (permission: boolean | null) =>
+    permission === null ? 'unknown' : permission ? 'allowed' : 'not allowed'
+  return `GitHub-reported permissions (not eligibility): enable ${describe(
+    capabilities.viewerCanEnableAgentMerge
+  )}; disable ${describe(capabilities.viewerCanDisableAgentMerge)}.`
+}
+
+function renderAgentMergeRow(
+  status: JSX.Element,
+  expanded: boolean,
+  toggle: () => void,
+  saved: IAPIAgentMergeEnrollment | null,
+  capabilities: IAgentMergeRowState['capabilities']
+) {
+  const available =
+    typeof capabilities !== 'string' &&
+    capabilities.viewerCanSeeAgentMerge === true
+      ? capabilities.agentMerge?.availableActions ?? null
+      : null
+  const actions = agentMergeActions.filter(action =>
+    available === null
+      ? saved?.allowed_actions.includes(action)
+      : available.includes(action.toUpperCase())
+  )
 
   return (
     <div className="ci-check-run-agent-merge">
       <span className="copilot-slot">
         <Octicon symbol={octicons.copilot} />
       </span>
-      <AgentMergeEnrollmentStatus {...props} />
+      {status}
       <Button
-        ariaLabel="About agent merge"
-        tooltip="About agent merge"
+        ariaLabel="Agent merge details"
+        tooltip="Agent merge details"
         ariaExpanded={expanded}
-        ariaControls={expanded ? 'agent-merge-description' : undefined}
+        ariaControls={expanded ? 'agent-merge-settings' : undefined}
         onClick={toggle}
       >
         <Octicon
@@ -229,10 +328,42 @@ function AgentMergeRow(props: IAgentMergeRowProps) {
         />
       </Button>
       {expanded && (
-        <p id="agent-merge-description">
-          With agent merge, Copilot can help fix failing checks and address
-          review feedback as it comes in.
-        </p>
+        <div id="agent-merge-settings">
+          <p>
+            With agent merge, Copilot can help fix failing checks and address
+            review feedback as it comes in.
+          </p>
+          {saved !== null && (
+            <fieldset disabled={true}>
+              <legend>Actions (read-only)</legend>
+              {available === null ? (
+                <p>
+                  {capabilities === 'loading'
+                    ? 'Checking available actions…'
+                    : 'Available actions could not be determined.'}
+                </p>
+              ) : available.length === 0 ? (
+                <p>No actions are available for this pull request.</p>
+              ) : available.some(
+                  action =>
+                    !actions.some(known => known.toUpperCase() === action)
+                ) ? (
+                <p>Some available actions aren't shown in GitHub Desktop.</p>
+              ) : null}
+              {actions.map(action => (
+                <Checkbox
+                  key={action}
+                  label={getAgentMergeActionLabel(action)}
+                  value={
+                    saved.allowed_actions.includes(action)
+                      ? CheckboxValue.On
+                      : CheckboxValue.Off
+                  }
+                />
+              ))}
+            </fieldset>
+          )}
+        </div>
       )}
     </div>
   )
@@ -660,9 +791,7 @@ export class CICheckRunPopover extends React.PureComponent<
             {this.renderHeader()}
             {showAgentMerge && (
               <AgentMergeRow
-                key={`${getAccountKey(account)}/${baseRepository.fullName}/${
-                  pullRequest.pullRequestNumber
-                }`}
+                key={agentMergeIdentity({ account, pullRequest })}
                 account={account}
                 pullRequest={pullRequest}
               />

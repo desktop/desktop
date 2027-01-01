@@ -1,4 +1,4 @@
-import { IAPIAgentMergeEnrollment } from './api'
+import { IAPIAgentMergeCapabilities, IAPIAgentMergeEnrollment } from './api'
 import { APIError } from './http'
 import { HttpStatusCode } from './http-status-code'
 
@@ -7,12 +7,16 @@ export type AgentMergeAction =
   | 'fix_ci'
   | 'resolve_merge_conflicts'
   | 'respond_to_reviewers'
+  | 'respond_to_copilot_code_reviews'
+  | 'address_ghas_comments'
 
 /** The agent merge actions, in display order. */
 export const agentMergeActions: ReadonlyArray<AgentMergeAction> = [
   'fix_ci',
   'resolve_merge_conflicts',
   'respond_to_reviewers',
+  'respond_to_copilot_code_reviews',
+  'address_ghas_comments',
 ]
 
 /** Get the user-facing label for an agent merge action, matching GitHub.com. */
@@ -24,7 +28,54 @@ export function getAgentMergeActionLabel(action: AgentMergeAction): string {
       return 'Resolve merge conflicts'
     case 'respond_to_reviewers':
       return 'Address review feedback'
+    case 'respond_to_copilot_code_reviews':
+      return 'Address Copilot code review feedback'
+    case 'address_ghas_comments':
+      return 'Address code scanning alerts'
   }
+}
+
+/** An offered agent merge action, ready to show. */
+export interface IAgentMergeActionOption {
+  /** The REST action name: the lowercased GraphQL name, such as `fix_ci`. */
+  readonly action: string
+  readonly label: string
+  readonly description: string | null
+}
+
+/**
+ * Get the offered actions in GitHub's order with GitHub's labels. Actions
+ * without an option use Desktop's label; the rest are returned as unknown
+ * GraphQL names.
+ */
+export function getOfferedAgentMergeActions(
+  agentMerge: IAPIAgentMergeCapabilities['agentMerge']
+) {
+  const offered = agentMerge?.availableActions ?? []
+  const options = new Array<IAgentMergeActionOption>()
+  for (const {
+    action,
+    label,
+    description,
+  } of agentMerge?.availableActionOptions ?? []) {
+    const name = action.toLowerCase()
+    if (offered.includes(action) && !options.some(o => o.action === name)) {
+      options.push({ action: name, label, description })
+    }
+  }
+  const rest = offered.filter(
+    action => !options.some(o => o.action === action.toLowerCase())
+  )
+  for (const action of agentMergeActions) {
+    if (rest.includes(action.toUpperCase())) {
+      const label = getAgentMergeActionLabel(action)
+      options.push({ action, label, description: null })
+    }
+  }
+  const unknown = rest.filter(
+    action => !options.some(o => o.action === action.toLowerCase())
+  )
+  return { options, unknown: [...new Set(unknown)] }
 }
 
 /** A pull request's enabled Copilot agent merge enrollment. */
