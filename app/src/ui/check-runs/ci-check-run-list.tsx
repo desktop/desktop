@@ -221,7 +221,11 @@ export class CICheckRunList extends React.PureComponent<
             </Button>
             {i === 0 && this.props.groupActions}
           </div>
-          {isOpen && <div id={id}>{this.renderListItems(checks)}</div>}
+          {isOpen && (
+            <div id={id} className="ci-check-run-result-group-checks">
+              {this.renderListItems(checks)}
+            </div>
+          )}
         </div>
       )
     })

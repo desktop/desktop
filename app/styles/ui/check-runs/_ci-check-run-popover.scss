@@ -190,6 +190,17 @@
     }
   }
 
+  // Rows draw the line below themselves, so an open group adds the line
+  // above its first row. Collapsed headings have no lines.
+  .ci-check-run-result-group-checks {
+    border-top: var(--base-border);
+  }
+
+  // The Copilot row or the foldout edge draws the final line.
+  .ci-check-run-result-group:last-child .ci-check-run-result-group-checks > :last-child {
+    border-bottom: 0;
+  }
+
   .ci-check-run-list-container {
     overflow-y: auto;
     overflow-x: hidden;
