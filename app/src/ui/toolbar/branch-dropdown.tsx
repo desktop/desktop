@@ -34,6 +34,7 @@ import { PopupType } from '../../models/popup'
 import { generateBranchContextMenuItems } from '../branches/branch-list-item-context-menu'
 import { showContextualMenu } from '../../lib/menu-item'
 import { Emoji } from '../../lib/emoji'
+import { Account } from '../../models/account'
 
 interface IBranchDropdownProps {
   readonly dispatcher: Dispatcher
@@ -74,6 +75,9 @@ interface IBranchDropdownProps {
   readonly shouldNudge: boolean
 
   readonly showCIStatusPopover: boolean
+
+  /** The repository's signed-in account. */
+  readonly account: Account | null
 
   /** Map from the emoji shortcut (e.g., :+1:) to the image's local path. */
   readonly emoji: Map<string, Emoji>
@@ -543,6 +547,7 @@ export class BranchDropdown extends React.Component<
 
     return (
       <CICheckRunPopover
+        account={this.props.account}
         pullRequest={
           hasPullRequestButton && this.openedFromPullRequestButton
             ? pr

@@ -1,5 +1,5 @@
 import assert from 'node:assert'
-import { afterEach, beforeEach, describe, it } from 'node:test'
+import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 import * as React from 'react'
 import { ToolbarDropdown } from '../../../src/ui/toolbar/dropdown'
 import { BranchDropdown } from '../../../src/ui/toolbar/branch-dropdown'
@@ -16,7 +16,15 @@ import { BranchesTab } from '../../../src/models/branches-tab'
 import { IRepositoryState } from '../../../src/lib/app-state'
 import { Dispatcher } from '../../../src/ui/dispatcher'
 import { fireEvent, render, waitFor, within } from '../../helpers/ui/render'
-import { APICheckConclusion, APICheckStatus } from '../../../src/lib/api'
+import {
+  API,
+  APICheckConclusion,
+  APICheckStatus,
+  IAPIAgentMergeEnrollment,
+} from '../../../src/lib/api'
+import { Account } from '../../../src/models/account'
+import { createMockAPI } from '../../helpers/mock-api'
+import { deferred } from '../../helpers/copilot-assisted-commit'
 import {
   ICombinedRefCheck,
   IRefCheck,
@@ -135,11 +143,17 @@ describe('Current branch pull request button', () => {
   function toolbar(
     currentPullRequest: PullRequest | null,
     checks: ICombinedRefCheck | null = null,
-    initiallyOpen = false
+    { initiallyOpen = false, account = disabledAccount } = {}
   ) {
     const repository = new Repository('/tmp/test-repo', 1, remote, false)
     const repositoryState = createMinimalRepositoryState({ kind: 'idle' })
-    function Toolbar() {
+    function Toolbar({
+      currentPullRequest,
+      account,
+    }: {
+      readonly currentPullRequest: PullRequest | null
+      readonly account: Account
+    }) {
       const [open, setOpen] = React.useState(initiallyOpen)
       return (
         <BranchDropdown
@@ -160,24 +174,110 @@ describe('Current branch pull request button', () => {
           isLoadingPullRequests={false}
           shouldNudge={false}
           showCIStatusPopover={open}
+          account={account}
           emoji={new Map()}
           enableFocusTrap={true}
           underlineLinks={false}
         />
       )
     }
-    return render(<Toolbar />)
+    const view = render(
+      <Toolbar currentPullRequest={currentPullRequest} account={account} />
+    )
+    return {
+      ...view,
+      update: (nextPR: PullRequest, nextAccount = account) =>
+        view.rerender(
+          <Toolbar currentPullRequest={nextPR} account={nextAccount} />
+        ),
+    }
   }
 
   const name = 'Show checks for pull request #42 Update docs'
   // jsdom 31 omits the space between the number and the status icon's label.
   const badgeName = /^#42 ?Checks: Successful$/
+  const loading = 'Checking agent merge status…'
+  const watching = 'Agent merge is enabled for this pull request'
+  const notFound = 'Agent merge is not enabled or not available'
+  const savedActions = /saved actions/i
+  const disclosure = { name: 'About agent merge' }
+  const disabledAccount = new Account(
+    'viewer',
+    remote.endpoint,
+    '',
+    [],
+    '',
+    1,
+    '',
+    undefined,
+    undefined,
+    false
+  )
+  const enabledAccount = new Account(
+    'viewer',
+    remote.endpoint,
+    '',
+    [],
+    '',
+    1,
+    '',
+    undefined,
+    undefined,
+    true
+  )
+  const otherAccount = new Account(
+    'other',
+    remote.endpoint,
+    '',
+    [],
+    '',
+    2,
+    '',
+    undefined,
+    undefined,
+    true
+  )
+  const enrollment: IAPIAgentMergeEnrollment = {
+    allowed_actions: ['fix_ci'],
+    created_at: '',
+    updated_at: '',
+    user: { id: 1 },
+  }
+  const requests: Array<readonly [Account, string, string, number]> = []
+  let fetchEnrollment: () => Promise<IAPIAgentMergeEnrollment | null>
+  let focused = true
+  let hidden = false
+
+  function setFocus(value: boolean) {
+    focused = value
+    fireEvent(window, new Event(value ? 'focus' : 'blur'))
+  }
+
+  function setHidden(value: boolean) {
+    hidden = value
+    fireEvent(document, new Event('visibilitychange'))
+  }
 
   const development = __DEV__
   beforeEach(() => {
+    focused = true
+    hidden = false
+    mock.method(document, 'hasFocus', () => focused)
+    mock.getter(document, 'hidden', () => hidden)
     Object.assign(globalThis, { __DEV__: true })
+    requests.length = 0
+    fetchEnrollment = async () => null
+    mock.method(API, 'fromAccount', (account: Account) =>
+      createMockAPI({
+        fetchAgentMergeEnrollment: (owner, name, prNumber) => {
+          requests.push([account, owner, name, prNumber])
+          return fetchEnrollment()
+        },
+      })
+    )
   })
   afterEach(() => {
+    mock.restoreAll()
     Object.assign(globalThis, { __DEV__: development })
   })
 
@@ -196,18 +296,267 @@ describe('Current branch pull request button', () => {
       null
     )
     assert.ok(dialog.getByText('Checks Summary'))
+    setFocus(false)
+    setFocus(true)
+    assert.strictEqual(requests.length, 0)
+    assert.strictEqual(dialog.queryByRole('button', disclosure), null)
     assert.ok(dialog.getByText('Checks will appear here when available'))
     fireEvent.click(button)
     assert.strictEqual(view.queryByText('Checks Summary'), null)
   })
 
+  it('reads enrollment only after opening Checks and keeps the explanation usable', async () => {
+    const pending = deferred<IAPIAgentMergeEnrollment>()
+    fetchEnrollment = () => pending.promise
+    const view = toolbar(pr, successfulChecks, {
+      account: enabledAccount,
+    })
+    assert.strictEqual(requests.length, 0)
+    fireEvent.click(view.getByRole('button', { name }))
+    const dialog = within(view.getByRole('dialog'))
+    assert.deepStrictEqual(requests, [[enabledAccount, 'owner', 'repo', 42]])
+    assert.ok(dialog.getByText(loading))
+    assert.strictEqual(dialog.queryByText(savedActions), null)
+    const toggle = dialog.getByRole('button', disclosure)
+    const explanation = /Copilot can help fix failing checks/
+    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
+    assert.strictEqual(dialog.queryByText(explanation), null)
+
+    fireEvent.click(toggle)
+    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'true')
+    assert.strictEqual(
+      toggle.getAttribute('aria-controls'),
+      dialog.getByText(explanation).id
+    )
+    assert.ok(dialog.getByRole('button', { name: /checks have passed/ }))
+
+    fireEvent.click(toggle)
+    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
+    assert.strictEqual(dialog.queryByText(explanation), null)
+    assert.strictEqual(requests.length, 1)
+    assert.ok(dialog.getByRole('button', { name: /checks have passed/ }))
+    pending.resolve(enrollment)
+    const status = dialog.getByRole('status')
+    assert.ok(await within(status).findByText(watching))
+    const summary = dialog.getByText(
+      'Saved actions: Fix failed Actions workflows.'
+    )
+    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false')
+    assert.strictEqual(dialog.queryByText(explanation), null)
+    assert.ok(status.parentElement?.contains(summary))
+    assert.strictEqual(status.contains(summary), false)
+  })
+
+  for (const [actions, summary] of [
+    [
+      ['respond_to_reviewers', 'future_action', 'fix_ci'],
+      "Saved actions: Fix failed Actions workflows and Address review feedback. Other saved actions aren't shown in GitHub Desktop.",
+    ],
+    [['future_action'], "GitHub Desktop can't show the saved actions."],
+    [[], 'Saved actions: None.'],
+  ] as const) {
+    it(`shows confirmed saved scope for ${
+      actions.join(', ') || 'no actions'
+    }`, async () => {
+      fetchEnrollment = async () => ({
+        ...enrollment,
+        allowed_actions: actions,
+      })
+      const view = toolbar(pr, null, { account: enabledAccount })
+      fireEvent.click(view.getByRole('button', { name }))
+      assert.ok(await view.findByText(summary))
+      assert.ok(within(view.getByRole('status')).getByText(watching))
+    })
+  }
+
+  it('starts collapsed when reopening a PR with no checks', () => {
+    const view = toolbar(pr, null, { account: enabledAccount })
+    const button = view.getByRole('button', { name })
+    fireEvent.click(button)
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.ok(view.getByRole('button', { ...disclosure, expanded: true }))
+
+    fireEvent.click(button)
+    fireEvent.click(button)
+    assert.ok(view.getByRole('button', { ...disclosure, expanded: false }))
+    assert.ok(view.getByText('Checks will appear here when available'))
+    assert.strictEqual(requests.length, 2)
+  })
+
+  it('distinguishes fork refs and reads the base repository enrollment', async () => {
+    const fork = new GitHubRepository(
+      'repo',
+      new Owner('contributor', remote.endpoint, 2),
+      2,
+      false,
+      'https://github.com/contributor/repo'
+    )
+    const forkPR = new PullRequest(
+      pr.created,
+      pr.title,
+      pr.pullRequestNumber,
+      new PullRequestRef('main', pr.head.sha, fork),
+      pr.base,
+      pr.author,
+      pr.draft,
+      pr.body
+    )
+    const view = toolbar(forkPR, null, { account: enabledAccount })
+    fireEvent.click(view.getByRole('button', { name }))
+    const dialog = within(
+      view.getByRole('dialog', {
+        name: 'Checks for pull request #42 Update docs',
+      })
+    )
+    assert.deepStrictEqual(requests, [[enabledAccount, 'owner', 'repo', 42]])
+    assert.ok(await dialog.findByText(notFound))
+    assert.strictEqual(dialog.queryByText(savedActions), null)
+  })
+
+  it('clears saved scope after changing PR and ignores late enrollments after changing account', async () => {
+    const second = deferred<IAPIAgentMergeEnrollment>()
+    const third = deferred<IAPIAgentMergeEnrollment>()
+    fetchEnrollment = async () => enrollment
+    const view = toolbar(pr, null, { account: enabledAccount })
+    fireEvent.click(view.getByRole('button', { name }))
+    assert.ok(await view.findByText(savedActions))
+    const nextPR = new PullRequest(
+      pr.created,
+      pr.title,
+      43,
+      pr.head,
+      pr.base,
+      pr.author,
+      pr.draft,
+      pr.body
+    )
+    fetchEnrollment = () => second.promise
+    view.update(nextPR)
+    assert.ok(view.getByText(loading))
+    assert.strictEqual(view.queryByText(watching), null)
+    assert.strictEqual(view.queryByText(savedActions), null)
+
+    fetchEnrollment = () => third.promise
+    view.update(pr)
+    second.resolve(enrollment)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(view.getByText(loading))
+    assert.strictEqual(view.queryByText(savedActions), null)
+
+    fetchEnrollment = async () => null
+    view.update(pr, otherAccount)
+    assert.deepStrictEqual(requests, [
+      [enabledAccount, 'owner', 'repo', 42],
+      [enabledAccount, 'owner', 'repo', 43],
+      [enabledAccount, 'owner', 'repo', 42],
+      [otherAccount, 'owner', 'repo', 42],
+    ])
+    third.resolve(enrollment)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(await view.findByText(notFound))
+    assert.strictEqual(view.queryByText(watching), null)
+    assert.strictEqual(view.queryByText(savedActions), null)
+  })
+
+  it('refreshes once on return and ignores an older response for the same PR', async () => {
+    const first = deferred<IAPIAgentMergeEnrollment>()
+    fetchEnrollment = () => first.promise
+    const view = toolbar(pr, null, { account: enabledAccount })
+    const button = view.getByRole('button', { name })
+    fireEvent.click(button)
+    setFocus(false)
+    setHidden(true)
+    setFocus(true)
+    assert.strictEqual(requests.length, 1)
+    fetchEnrollment = async () => null
+    setHidden(false)
+    setFocus(true)
+    assert.ok(await view.findByText(notFound))
+    first.resolve(enrollment)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(view.getByText(notFound))
+    assert.strictEqual(view.queryByText(savedActions), null)
+    fireEvent.click(button)
+    setFocus(false)
+    setFocus(true)
+    assert.strictEqual(requests.length, 2)
+  })
+
+  it('defers background identity changes until the latest account regains focus', async () => {
+    const view = toolbar(pr, null, { account: enabledAccount })
+    fireEvent.click(view.getByRole('button', { name }))
+    assert.ok(await view.findByText(notFound))
+    setFocus(false)
+    view.update(pr, otherAccount)
+    setHidden(true)
+    setHidden(false)
+    assert.strictEqual(requests.length, 1)
+    fetchEnrollment = async () => enrollment
+    setFocus(true)
+    view.update(pr, otherAccount)
+    assert.ok(await view.findByText(watching))
+    assert.deepStrictEqual(requests, [
+      [enabledAccount, 'owner', 'repo', 42],
+      [otherAccount, 'owner', 'repo', 42],
+    ])
+  })
+
+  it('clears saved scope on refresh, shows a read failure, and retries on focus', async () => {
+    fetchEnrollment = async () => enrollment
+    const view = toolbar(pr, successfulChecks, { account: enabledAccount })
+    fireEvent.click(view.getByRole('button', { name }))
+    assert.ok(await view.findByText(savedActions))
+    fetchEnrollment = async () => {
+      throw new Error('network failed')
+    }
+    setFocus(false)
+    setFocus(true)
+    assert.ok(view.getByText(loading))
+    assert.strictEqual(view.queryByText(savedActions), null)
+    assert.ok(await view.findByText('Could not load agent merge status'))
+    assert.strictEqual(view.queryByText(savedActions), null)
+    assert.ok(view.getByRole('button', { name: /checks have passed/ }))
+    fetchEnrollment = async () => enrollment
+    setFocus(false)
+    setFocus(true)
+    assert.ok(view.getByText(loading))
+    assert.ok(await view.findByText(watching))
+    assert.ok(view.getByText(savedActions))
+    assert.strictEqual(requests.length, 3)
+  })
+
+  it('does not read enrollment with an account for another endpoint', () => {
+    const enterpriseAccount = new Account(
+      'viewer',
+      'https://ghe.example.com/api/v3',
+      '',
+      [],
+      '',
+      1,
+      '',
+      undefined,
+      undefined,
+      true
+    )
+    const view = toolbar(pr, successfulChecks, { account: enterpriseAccount })
+    fireEvent.click(view.getByRole('button', { name }))
+    const dialog = within(view.getByRole('dialog'))
+    assert.strictEqual(requests.length, 0)
+    assert.strictEqual(dialog.queryByRole('button', disclosure), null)
+    assert.ok(dialog.getByRole('button', { name: /checks have passed/ }))
+  })
+
   it('anchors externally opened checks to the standalone button', async () => {
-    const view = toolbar(pr, successfulChecks, true)
+    const view = toolbar(pr, successfulChecks, {
+      initiallyOpen: true,
+      account: enabledAccount,
+    })
     assert.ok(!view.queryByRole('button', { name: badgeName }))
     const button = view.getByRole('button', { name })
     assert.strictEqual(button.getAttribute('aria-expanded'), 'true')
     const dialog = within(view.getByRole('dialog'))
     assert.strictEqual(dialog.queryByText('#42 Update docs'), null)
+    assert.strictEqual(requests.length, 0)
     await waitFor(() =>
       assert.ok(view.getByRole('dialog').style.getPropertyValue('left'))
     )
@@ -215,7 +564,9 @@ describe('Current branch pull request button', () => {
   })
 
   it('initially focuses the Checks summary', async () => {
-    const view = toolbar(pr, successfulChecks)
+    const view = toolbar(pr, successfulChecks, {
+      account: enabledAccount,
+    })
     const button = view.getByRole('button', { name })
     button.focus()
     fireEvent.click(button)
@@ -381,12 +732,15 @@ describe('Current branch pull request button', () => {
     })
     process.env = { ...env, GITHUB_DESKTOP_PREVIEW_FEATURES: '0' }
     Object.assign(globalThis, { __DEV__: false })
-    const view = toolbar(pr, successfulChecks)
+    const view = toolbar(pr, successfulChecks, {
+      account: enabledAccount,
+    })
     assert.strictEqual(view.queryByRole('button', { name }), null)
     const badge = view.getByRole('button', { name: badgeName })
     fireEvent.click(badge)
     const dialog = within(view.getByRole('dialog'))
     assert.strictEqual(dialog.queryByText('#42 Update docs'), null)
+    assert.strictEqual(requests.length, 0)
     assert.strictEqual(
       dialog.queryByRole('link', { name: 'View on GitHub' }),
       null
@@ -469,6 +823,7 @@ describe('ToolbarDropdown focus trap', () => {
         isLoadingPullRequests={false}
         shouldNudge={false}
         showCIStatusPopover={false}
+        account={null}
         emoji={new Map()}
         enableFocusTrap={true}
         underlineLinks={false}

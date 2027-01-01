@@ -17,6 +17,34 @@
     max-height: inherit;
   }
 
+  .ci-check-run-agent-merge {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: var(--spacing);
+    padding: var(--spacing);
+    border-bottom: var(--base-border);
+
+    > p {
+      grid-column: 2 / -1;
+    }
+
+    > p,
+    .agent-merge-saved-actions {
+      margin: 0;
+      color: var(--text-secondary-color);
+    }
+
+    .copilot-slot {
+      display: grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      border: var(--base-border);
+      border-radius: 50%;
+    }
+  }
+
   .ci-check-run-list-header {
     background-color: var(--box-alt-background-color);
     border-bottom: var(--base-border);

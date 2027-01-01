@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { GitHubRepository } from '../../models/github-repository'
 import { Repository } from '../../models/repository'
+import { Account, getAccountKey } from '../../models/account'
 import type { Disposable } from 'event-kit'
 import { Dispatcher } from '../dispatcher'
 import {
@@ -13,8 +14,10 @@ import {
 } from '../../lib/ci-checks/ci-checks'
 import { Octicon, syncClockwise } from '../octicons'
 import {
+  API,
   APICheckConclusion,
   APICheckStatus,
+  IAPIAgentMergeEnrollment,
   IAPIWorkflowJobStep,
 } from '../../lib/api'
 import {
@@ -32,11 +35,16 @@ import {
   supportsRerunningIndividualOrFailedChecks,
 } from '../../lib/endpoint-capabilities'
 import { getPullRequestCommitRef, PullRequest } from '../../models/pull-request'
+import { Button } from '../lib/button'
 import { enablePullRequestActions } from '../../lib/feature-flag'
 import { CICheckReRunButton } from './ci-check-re-run-button'
 import { CIChecksUnit } from './ci-checks-unit'
 import groupBy from 'lodash/groupBy'
 import { toSentence } from '../../lib/to_sentence'
+import {
+  getAgentMergeActionLabel,
+  parseAgentMergeEnrollment,
+} from '../../lib/agent-merge'
 
 const BlankSlateImage = encodePathAsUrl(
   __dirname,
@@ -76,6 +84,9 @@ interface ICICheckRunPopoverProps {
   /** Pull request identity to show when opened from the toolbar PR item. */
   readonly pullRequest?: PullRequest
 
+  /** The repository's signed-in account. */
+  readonly account: Account | null
+
   readonly anchor: HTMLElement | null
 
   /** Callback for when popover closes */
@@ -86,6 +97,145 @@ interface ICICheckRunPopoverState {
   readonly checkRuns: ReadonlyArray<IRefCheck>
   readonly checkRunSummary: string
   readonly loadingActionWorkflows: boolean
+}
+
+interface IAgentMergeRowProps {
+  readonly account: Account
+  readonly pullRequest: PullRequest
+}
+
+interface IAgentMergeRowState {
+  readonly enrollment: IAPIAgentMergeEnrollment | null | 'loading' | 'error'
+}
+
+class AgentMergeEnrollmentStatus extends React.PureComponent<
+  IAgentMergeRowProps,
+  IAgentMergeRowState
+> {
+  private activeRead: Promise<IAPIAgentMergeEnrollment | null> | null = null
+  public readonly state: IAgentMergeRowState = { enrollment: 'loading' }
+
+  public componentDidMount() {
+    window.addEventListener('focus', this.updateEnrollment)
+    window.addEventListener('blur', this.invalidateRead)
+    document.addEventListener('visibilitychange', this.updateEnrollment)
+    this.updateEnrollment()
+  }
+
+  public componentWillUnmount() {
+    window.removeEventListener('focus', this.updateEnrollment)
+    window.removeEventListener('blur', this.invalidateRead)
+    document.removeEventListener('visibilitychange', this.updateEnrollment)
+    this.invalidateRead()
+  }
+
+  private invalidateRead = () => {
+    this.activeRead = null
+  }
+
+  private updateEnrollment = () => {
+    if (document.hidden || !document.hasFocus()) {
+      this.invalidateRead()
+      return
+    }
+
+    // Focus and visibility can both signal the same return to the foreground.
+    if (this.activeRead !== null) {
+      return
+    }
+
+    this.setState({ enrollment: 'loading' })
+    const { account, pullRequest } = this.props
+    const { owner, name } = pullRequest.base.gitHubRepository
+    const read = API.fromAccount(account).fetchAgentMergeEnrollment(
+      owner.login,
+      name,
+      pullRequest.pullRequestNumber
+    )
+    this.activeRead = read
+    read
+      .catch<'error'>(error => {
+        log.warn('Could not load Copilot agent merge enrollment', error)
+        return 'error'
+      })
+      .then(enrollment => {
+        if (this.activeRead === read) {
+          this.setState({ enrollment })
+        }
+      })
+  }
+
+  public render() {
+    const { enrollment } = this.state
+    const status =
+      enrollment === 'loading'
+        ? 'Checking agent merge status…'
+        : enrollment === 'error'
+        ? 'Could not load agent merge status'
+        : enrollment === null
+        ? 'Agent merge is not enabled or not available'
+        : 'Agent merge is enabled for this pull request'
+    return (
+      <div>
+        <span role="status">{status}</span>
+        {enrollment !== 'loading' &&
+          enrollment !== 'error' &&
+          enrollment !== null &&
+          this.renderSavedActions(enrollment)}
+      </div>
+    )
+  }
+
+  private renderSavedActions(enrollment: IAPIAgentMergeEnrollment) {
+    const { actions, unknownActions } = parseAgentMergeEnrollment(enrollment)
+    const known =
+      actions.length > 0
+        ? `Saved actions: ${toSentence(actions.map(getAgentMergeActionLabel))}.`
+        : unknownActions.length > 0
+        ? "GitHub Desktop can't show the saved actions."
+        : 'Saved actions: None.'
+    const unknown =
+      actions.length > 0 && unknownActions.length > 0
+        ? " Other saved actions aren't shown in GitHub Desktop."
+        : ''
+
+    return (
+      <p className="agent-merge-saved-actions">
+        {known}
+        {unknown}
+      </p>
+    )
+  }
+}
+
+function AgentMergeRow(props: IAgentMergeRowProps) {
+  const [expanded, toggle] = React.useReducer((value: boolean) => !value, false)
+
+  return (
+    <div className="ci-check-run-agent-merge">
+      <span className="copilot-slot">
+        <Octicon symbol={octicons.copilot} />
+      </span>
+      <AgentMergeEnrollmentStatus {...props} />
+      <Button
+        ariaLabel="About agent merge"
+        tooltip="About agent merge"
+        ariaExpanded={expanded}
+        ariaControls={expanded ? 'agent-merge-description' : undefined}
+        onClick={toggle}
+      >
+        <Octicon
+          symbol={expanded ? octicons.chevronUp : octicons.chevronDown}
+        />
+      </Button>
+      {expanded && (
+        <p id="agent-merge-description">
+          With agent merge, Copilot can help fix failing checks and address
+          review feedback as it comes in.
+        </p>
+      )}
+    </div>
+  )
 }
 
 /** The CI Check Runs Popover. */
@@ -479,7 +629,12 @@ export class CICheckRunPopover extends React.PureComponent<
   }
 
   public render() {
-    const { pullRequest } = this.props
+    const { pullRequest, account } = this.props
+    const baseRepository = pullRequest?.base.gitHubRepository
+    const showAgentMerge =
+      pullRequest !== undefined &&
+      account?.isCopilotDesktopEnabled === true &&
+      account.endpoint === baseRepository?.endpoint
 
     return (
       <div className="ci-check-list-popover">
@@ -503,6 +658,15 @@ export class CICheckRunPopover extends React.PureComponent<
             {pullRequest !== undefined &&
               this.renderPullRequestHeader(pullRequest)}
             {this.renderHeader()}
+            {showAgentMerge && (
+              <AgentMergeRow
+                key={`${getAccountKey(account)}/${baseRepository.fullName}/${
+                  pullRequest.pullRequestNumber
+                }`}
+                account={account}
+                pullRequest={pullRequest}
+              />
+            )}
             {pullRequest === undefined && this.renderList()}
           </div>
         </Popover>
