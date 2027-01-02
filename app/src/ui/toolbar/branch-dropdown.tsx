@@ -107,17 +107,8 @@ export class BranchDropdown extends React.Component<
 > {
   public readonly state: IBranchDropdownState = { checksAnchor: null }
   private openedFromPullRequestButton = false
-  private checkRunPopover = React.createRef<CICheckRunPopover>()
 
-  /** Whether Branches may open; otherwise Checks asks to discard its draft. */
-  public canOpenBranches() {
-    return (
-      !this.props.showCIStatusPopover ||
-      this.checkRunPopover.current?.requestDismiss() !== false
-    )
-  }
-
-  /** Close Checks if open, or let it ask to discard its draft first. */
+  /** Close Checks if open. */
   public closeChecksIfOpen() {
     return !this.props.showCIStatusPopover || this.closePopover()
   }
@@ -324,9 +315,7 @@ export class BranchDropdown extends React.Component<
   private onMouseEnter = (): void => {
     if (dragAndDropManager.isDragOfTypeInProgress(DragType.Commit)) {
       dragAndDropManager.emitEnterDragZone('branch-button')
-      if (this.canOpenBranches()) {
-        this.props.dispatcher.showFoldout({ type: FoldoutType.Branch })
-      }
+      this.props.dispatcher.showFoldout({ type: FoldoutType.Branch })
     }
   }
 
@@ -573,10 +562,6 @@ export class BranchDropdown extends React.Component<
     ) {
       return false
     }
-    if (this.checkRunPopover.current?.requestDismiss() === false) {
-      return false
-    }
-
     this.openedFromPullRequestButton = false
     this.props.dispatcher.setShowCIStatusPopover(false)
     return true
@@ -620,9 +605,7 @@ export class BranchDropdown extends React.Component<
         localRepository={this.props.repository}
         branchName={currentBranchName}
         anchor={hasPullRequestButton ? null : checksAnchor}
-        ref={this.checkRunPopover}
         closePopover={this.closePopover}
-        isBehindDialog={!this.props.enableFocusTrap}
         pauseFocusTrap={!this.props.enableFocusTrap || isBranchesOpen}
       />
     )

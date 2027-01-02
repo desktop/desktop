@@ -41,8 +41,6 @@ import {
   IRefCheck,
 } from '../../../src/lib/ci-checks/ci-checks'
 import { CIChecksUnit } from '../../../src/ui/check-runs/ci-checks-unit'
-import { dragAndDropManager } from '../../../src/lib/drag-and-drop-manager'
-import { DragType } from '../../../src/models/drag-drop'
 import { Foldout, FoldoutType } from '../../../src/lib/app-state'
 import { PopupType } from '../../../src/models/popup'
 import { updateMenuState } from '../../../src/lib/menu-update'
@@ -921,9 +919,9 @@ describe('Current branch pull request button', () => {
         checked: true,
       })
     )
-    const applyButton = view.getByRole('button', { name: 'Apply' })
-    assert.strictEqual(applyButton.getAttribute('aria-disabled'), 'true')
-    fireEvent.click(applyButton)
+    const saveButton = view.getByRole('button', { name: 'Save changes' })
+    assert.strictEqual(saveButton.getAttribute('aria-disabled'), null)
+    fireEvent.click(saveButton)
     assert.strictEqual(updates.length, 0)
     fireEvent.click(
       view.getByRole('checkbox', { name: 'Fix failed Actions workflows' })
@@ -969,10 +967,7 @@ describe('Current branch pull request button', () => {
         await view.findByRole('checkbox', { name: 'Address review feedback' })
       )
       fireEvent.click(view.getByRole('button', disclosure))
-      assert.match(
-        view.getByRole('status').textContent ?? '',
-        /Unsaved changes/
-      )
+      assert.ok(view.getByText('1 unsaved change'))
       const nextPR = new PullRequest(
         pr.created,
         pr.title,
@@ -991,7 +986,7 @@ describe('Current branch pull request button', () => {
         />
       )
       await view.findByText(watching)
-      assert.strictEqual(view.queryByText('Unsaved changes'), null)
+      assert.strictEqual(view.queryByText('1 unsaved change'), null)
       fireEvent.click(view.getByRole('button', disclosure))
       assert.ok(
         await view.findByRole('group', { name: /^Actions(?! \(read-only\))/ })
@@ -1395,7 +1390,7 @@ describe('Current branch pull request button', () => {
   })
 
   const watchAndFix = { name: 'Watch and fix' }
-  const selectionRequired = 'Select at least one action.'
+  const selectionRequired = 'Choose at least one action'
   const canEnroll = { ...capabilities, viewerCanEnableAgentMerge: true }
 
   async function openUnenrolledRow(props = {}) {
@@ -1443,12 +1438,12 @@ describe('Current branch pull request button', () => {
     const action = { name: 'Address review feedback' }
     fireEvent.click(await view.findByRole('checkbox', action))
     const footer = view
-      .getByRole('button', { name: 'Apply' })
+      .getByRole('button', { name: 'Save 1 change' })
       .closest('.agent-merge-footer')
     assert.ok(footer !== null)
     assert.deepStrictEqual(
       [...footer.querySelectorAll('button')].map(b => b.textContent),
-      ['Unassign Copilot', 'Apply']
+      ['Unassign Copilot', 'Save 1 change']
     )
     assert.strictEqual(view.queryByText(/Changes are local/), null)
 
@@ -1456,7 +1451,7 @@ describe('Current branch pull request button', () => {
     setFocus(false)
     setFocus(true)
     await view.findByText(cannotWatch)
-    assert.strictEqual(view.queryByRole('button', { name: 'Apply' }), null)
+    assert.strictEqual(view.queryByRole('button', apply), null)
     assert.ok(view.getByRole('group', checklist).matches(':disabled'))
     assert.strictEqual(
       view.getByRole('checkbox', action).matches(':checked'),
@@ -1567,7 +1562,7 @@ describe('Current branch pull request button', () => {
     assert.ok(again.getByRole('button', { ...disclosure, expanded: false }))
   })
 
-  it('guides focus to an action only for an empty selection and blocks enrollment', async () => {
+  it('explains an empty selection inline, focuses the first action and clears it', async () => {
     fetchCapabilities = async () => canEnroll
     const view = toolbar(pr, successfulChecks, { account: enabledAccount })
     fireEvent.click(view.getByRole('button', { name }))
@@ -1575,37 +1570,36 @@ describe('Current branch pull request button', () => {
     const toggle = view.getByRole('button', disclosure)
     toggle.focus()
     fireEvent.click(toggle)
+    assert.ok(toggle === document.activeElement, 'expanding keeps focus')
     const button = view.getByRole('button', watchAndFix)
-    assert.strictEqual(button.getAttribute('aria-disabled'), null)
     const first = view.getByRole('checkbox', {
       name: 'Fix failed Actions workflows',
       checked: true,
     })
-    assert.ok(toggle === document.activeElement, 'expanding keeps focus')
     fireEvent.click(first)
-    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
-    assert.strictEqual(
-      first.getAttribute('aria-describedby'),
-      button.getAttribute('aria-describedby')
-    )
-    assert.strictEqual(
-      document.getElementById(button.getAttribute('aria-describedby') ?? '')
-        ?.textContent,
-      selectionRequired
-    )
+    assert.strictEqual(button.getAttribute('aria-disabled'), null)
+    assert.strictEqual(view.queryByText(selectionRequired), null)
+
     fireEvent.click(button)
     assert.strictEqual(updates.length, 0)
-
-    fireEvent.click(toggle)
-    fireEvent.click(toggle)
-    const refocused = view.getByRole('checkbox', {
-      name: 'Fix failed Actions workflows',
-    })
-    assert.ok(refocused === document.activeElement, 'first action has focus')
-    fireEvent.click(refocused)
-    assert.strictEqual(view.queryByText(selectionRequired), null)
+    const error = view.getByText(selectionRequired)
     assert.strictEqual(
-      view.getByRole('button', watchAndFix).getAttribute('aria-disabled'),
+      view.getByRole('group').getAttribute('aria-describedby'),
+      error.id
+    )
+    assert.strictEqual(first.getAttribute('aria-invalid'), 'true')
+    assert.ok(
+      (first.getAttribute('aria-describedby') ?? '')
+        .split(' ')
+        .includes(error.id)
+    )
+    assert.ok(first === document.activeElement, 'first action has focus')
+
+    fireEvent.click(first)
+    assert.strictEqual(view.queryByText(selectionRequired), null)
+    assert.strictEqual(first.getAttribute('aria-invalid'), null)
+    assert.strictEqual(
+      view.getByRole('group').getAttribute('aria-describedby'),
       null
     )
   })
@@ -1620,18 +1614,16 @@ describe('Current branch pull request button', () => {
     fireEvent.click(
       view.getByRole('checkbox', { name: 'Fix failed Actions workflows' })
     )
-    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
     fireEvent.click(
       view.getByRole('checkbox', { name: 'Address review feedback' })
     )
-    assert.strictEqual(button.getAttribute('aria-disabled'), null)
 
     const pending = deferred<IAPIAgentMergeEnrollment>()
     updateEnrollment = () => pending.promise
     fireEvent.click(button)
     fireEvent.click(button)
     const busy = view.getByRole('button', { name: 'Enabling agent merge…' })
-    assert.strictEqual(busy.getAttribute('aria-disabled'), 'true')
+    assert.strictEqual(busy.getAttribute('aria-disabled'), null)
     assert.ok(view.getByRole('group').matches(':disabled'))
     assert.deepStrictEqual(updates, [[remote, 42, ['respond_to_reviewers']]])
     assert.strictEqual(view.queryByText(watching), null)
@@ -1953,63 +1945,101 @@ describe('Current branch pull request button', () => {
     )
   })
 
-  const apply = { name: 'Apply' }
-  const noChanges = 'No changes to apply.'
+  const apply = { name: /^Save (changes|\d+ changes?)$/ }
 
-  it('only shows unsaved changes while collapsed and clears them after a revert or save', async () => {
+  it('counts changes on Save and keeps the draft while collapsed with a reminder', async () => {
     const view = await openEnrolledRow(['fix_ci'])
     const details = view.getByRole('button', disclosure)
-    const unsaved = 'Unsaved changes'
     const fix = { name: 'Fix failed Actions workflows' }
     const review = { name: 'Address review feedback' }
+    const reminder = () => view.container.querySelector('.agent-merge-unsaved')
+    assert.ok(view.getByRole('button', { name: 'Save changes' }))
 
-    // Removing the final action is dirty even though it cannot be applied.
+    fireEvent.click(view.getByRole('checkbox', review))
+    assert.ok(view.getByRole('button', { name: 'Save 1 change' }))
     fireEvent.click(view.getByRole('checkbox', fix))
-    assert.strictEqual(view.queryByText(unsaved), null)
-    fireEvent.click(details)
-    assert.match(view.getByRole('status').textContent ?? '', /Unsaved changes/)
-    fireEvent.click(details)
+    assert.ok(view.getByRole('button', { name: 'Save 2 changes' }))
     fireEvent.click(view.getByRole('checkbox', fix))
+    assert.ok(view.getByRole('button', { name: 'Save 1 change' }))
+    assert.strictEqual(reminder(), null, 'No reminder while expanded')
+
     fireEvent.click(details)
-    assert.strictEqual(view.queryByText(unsaved), null)
+    assert.strictEqual(reminder()?.textContent, '1 unsaved change')
+    assert.strictEqual(details.getAttribute('aria-describedby'), reminder()?.id)
+    assert.ok(
+      !reminder()?.closest('[role="status"]'),
+      'The reminder is not a live region'
+    )
+    fireEvent.click(details)
+    assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
+
+    // Returning to the saved selection clears the count and reminder.
+    fireEvent.click(view.getByRole('checkbox', review))
+    assert.ok(view.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(details)
+    assert.strictEqual(reminder(), null)
+    assert.strictEqual(details.getAttribute('aria-describedby'), null)
 
     fireEvent.click(details)
     fireEvent.click(view.getByRole('checkbox', review))
-    const pending = deferred<IAPIAgentMergeEnrollment>()
-    updateEnrollment = () => pending.promise
-    fireEvent.click(view.getByRole('button', apply))
-    fireEvent.click(details)
-    assert.ok(view.getByText(unsaved))
-
     const saved = {
       ...enrollment,
       allowed_actions: ['fix_ci', 'respond_to_reviewers'],
     }
     fetchEnrollment = async () => saved
-    pending.resolve(saved)
+    updateEnrollment = async () => saved
+    const save = view.getByRole('button', { name: 'Save 1 change' })
+    save.focus()
+    fireEvent.click(save)
     await view.findByText(/Copilot can remotely .*address review feedback/)
-    assert.strictEqual(view.queryByText(unsaved), null)
+    await waitFor(() =>
+      assert.strictEqual(
+        document.activeElement,
+        view.getByRole('button', { name: 'Save changes' })
+      )
+    )
+    assert.ok(
+      view.getByRole('status').textContent?.includes('Copilot settings saved')
+    )
+    fireEvent.click(details)
+    assert.strictEqual(reminder(), null)
   })
 
-  it('keeps unsaved unenrolled changes while refreshing, then clears them when enrollment changes', async () => {
+  it('announces that there is nothing to save without writing', async () => {
+    const view = await openEnrolledRow(['fix_ci'])
+    const save = view.getByRole('button', { name: 'Save changes' })
+    assert.strictEqual(save.getAttribute('aria-disabled'), null)
+    fireEvent.click(save)
+    assert.deepStrictEqual(updates, [])
+    assert.ok(
+      view.getByRole('status').textContent?.includes('No changes to save')
+    )
+  })
+
+  it('keeps pre-enrollment selections while collapsed and clears them on enrollment', async () => {
     const view = await openUnenrolledRow()
-    fireEvent.click(
-      view.getByRole('checkbox', { name: 'Address review feedback' })
+    const review = { name: 'Address review feedback' }
+    fireEvent.click(view.getByRole('checkbox', review))
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.strictEqual(
+      view.container.querySelector('.agent-merge-unsaved'),
+      null,
+      'Nothing is saved yet to differ from'
     )
     fireEvent.click(view.getByRole('button', disclosure))
-    const unsaved = 'Unsaved changes'
-    assert.ok(view.getByText(unsaved))
+    assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
 
     const pending = deferred<IAPIAgentMergeEnrollment>()
     fetchEnrollment = () => pending.promise
     setFocus(false)
     setFocus(true)
     assert.ok(view.getByText(loading))
-    assert.ok(view.getByText(unsaved))
+    assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
 
     pending.resolve(enrollment)
     await view.findByText(watching)
-    assert.strictEqual(view.queryByText(unsaved), null)
+    await view.findByRole('group', { name: /^Actions(?! \(read-only\))/ })
+    assert.ok(view.getByRole('checkbox', { ...review, checked: false }))
   })
 
   async function openDraftInChecks() {
@@ -2034,7 +2064,6 @@ describe('Current branch pull request button', () => {
   }
 
   const checks = { name: 'Checks for pull request #42 Update docs' }
-  const discardPrompt = { name: 'Discard unsaved agent merge changes?' }
 
   it('only opens Agent merge from the Branch menu for an eligible current PR', async t => {
     const { view, review } = await openDraftInChecks()
@@ -2123,12 +2152,9 @@ describe('Current branch pull request button', () => {
     state.selectedState = selectPullRequest(pr)
     assertMenuEnabled(true)
     fireEvent.click(review)
+    // Checks closes over a draft without asking, discarding it.
     activate()
-    assert.strictEqual(showPopup.mock.callCount(), 0)
-    const prompt = within(view.getByRole('alertdialog', discardPrompt))
-    fireEvent.click(prompt.getByRole('button', { name: 'Discard' }))
     assert.strictEqual(view.queryByRole('dialog', checks), null)
-    activate()
     assert.deepStrictEqual(
       showPopup.mock.calls.map(call => call.arguments),
       [[{ type: PopupType.AgentMerge, repository, pullRequest: pr }]]
@@ -2243,203 +2269,6 @@ describe('Current branch pull request button', () => {
     assert.ok(view.queryByRole('dialog', checks) === null)
   })
 
-  it('asks before an explicit dismissal discards unsaved actions', async () => {
-    const { view, trigger, review } = await openDraftInChecks()
-    fireEvent.click(review)
-
-    // Toolbar trigger: Keep editing retains the draft and refocuses it.
-    fireEvent.click(trigger)
-    const keep = { name: 'Keep editing' }
-    const prompt = within(view.getByRole('alertdialog', discardPrompt))
-    assert.ok(view.getByRole('dialog', checks))
-    assert.ok(document.activeElement === prompt.getByRole('button', keep))
-    fireEvent.click(prompt.getByRole('button', keep))
-    assert.ok(view.queryByRole('alertdialog') === null)
-    assert.ok(
-      view.getByRole('checkbox', {
-        name: 'Address review feedback',
-        checked: true,
-      })
-    )
-    assert.strictEqual(document.activeElement?.tagName, 'INPUT')
-
-    // Escape asks instead of closing; a second Escape keeps editing.
-    fireEvent.keyDown(document.activeElement ?? document.body, {
-      key: 'Escape',
-    })
-    assert.ok(view.getByRole('alertdialog', discardPrompt))
-    assert.ok(view.getByRole('dialog', checks))
-    fireEvent.keyDown(document.activeElement ?? document.body, {
-      key: 'Escape',
-    })
-    assert.ok(view.queryByRole('alertdialog') === null)
-    assert.ok(view.getByRole('dialog', checks))
-
-    // Escape after focus falls to the body still asks without closing.
-    view.getByRole('checkbox', { name: 'Address review feedback' }).blur()
-    fireEvent.keyDown(document.body, { key: 'Escape' })
-    const fromBody = within(view.getByRole('alertdialog', discardPrompt))
-    assert.ok(view.getByRole('dialog', checks))
-    fireEvent.click(fromBody.getByRole('button', keep))
-
-    // Opening the branch dropdown asks before closing Checks.
-    const branch = view.container.querySelector('.branch-button button')
-    assert.ok(branch !== null)
-    fireEvent.click(branch)
-    assert.ok(view.getByRole('alertdialog', discardPrompt))
-    assert.ok(view.getByRole('dialog', checks))
-    fireEvent.click(view.getByRole('button', keep))
-
-    // The toolbar overlay asks; Discard closes and does not write.
-    const overlay = trigger
-      .closest('.toolbar-dropdown')
-      ?.querySelector('.overlay')
-    assert.ok(overlay)
-    fireEvent.click(overlay)
-    const discard = within(view.getByRole('alertdialog', discardPrompt))
-    fireEvent.click(discard.getByRole('button', { name: 'Discard' }))
-    assert.ok(view.queryByRole('dialog', checks) === null)
-    assert.deepStrictEqual(updates, [])
-
-    fireEvent.click(trigger)
-    await view.findByText(watching)
-    assert.ok(view.getByRole('button', { ...disclosure, expanded: true }))
-    assert.ok(
-      view.getByRole('checkbox', {
-        name: 'Address review feedback',
-        checked: false,
-      })
-    )
-  })
-
-  it('clears a discard prompt once the draft is clean and keeps focus while saving', async () => {
-    const { view, trigger, review } = await openDraftInChecks()
-    fireEvent.click(review)
-    fireEvent.click(trigger)
-    assert.ok(view.getByRole('alertdialog', discardPrompt))
-    fireEvent.click(review)
-    assert.ok(view.queryByRole('alertdialog') === null)
-    fireEvent.click(review)
-    assert.ok(view.queryByRole('alertdialog') === null)
-    assert.strictEqual(document.activeElement?.tagName === 'BUTTON', false)
-
-    updateEnrollment = () => deferred<IAPIAgentMergeEnrollment>().promise
-    fireEvent.click(view.getByRole('button', apply))
-    fireEvent.click(trigger)
-    const prompt = within(view.getByRole('alertdialog', discardPrompt))
-    fireEvent.click(prompt.getByRole('button', { name: 'Keep editing' }))
-    assert.ok(document.activeElement === view.getByRole('button', disclosure))
-  })
-
-  it('asks before Branches opens from the menu and leaves clean Checks alone', async () => {
-    const { view, review } = await openDraftInChecks()
-    const showFoldout = mock.fn(async () => {})
-    // The App's own menu handler, which Cmd/Ctrl+B reaches through
-    // the native menu accelerator.
-    const app = Object.assign(Object.create(App.prototype), {
-      props: { dispatcher: createMockDispatcher({ showFoldout }) },
-      state: {
-        errorCount: 0,
-        currentFoldout: null,
-        selectedState: { type: SelectionType.Repository },
-      },
-      branchDropdown: view.branchRef,
-    })
-    const showBranchesFromMenu = () =>
-      act(() => {
-        App.prototype['onMenuEvent'].call(app, 'show-branches')
-      })
-
-    showBranchesFromMenu()
-    assert.strictEqual(showFoldout.mock.callCount(), 1)
-    assert.ok(view.queryByRole('alertdialog') === null)
-    assert.ok(view.getByRole('dialog', checks))
-
-    fireEvent.click(review)
-    showBranchesFromMenu()
-    assert.strictEqual(showFoldout.mock.callCount(), 1)
-    const prompt = within(view.getByRole('alertdialog', discardPrompt))
-    fireEvent.click(prompt.getByRole('button', { name: 'Keep editing' }))
-    assert.ok(view.getByRole('dialog', checks))
-    assert.ok(
-      view.getByRole('checkbox', {
-        name: 'Address review feedback',
-        checked: true,
-      })
-    )
-  })
-
-  it('asks before a dragged commit opens Branches over unsaved Checks', async () => {
-    const { view, review } = await openDraftInChecks()
-    const branchButton = view.container.querySelector(
-      '.branch-toolbar-button button'
-    )
-    assert.ok(branchButton !== null)
-    dragAndDropManager.setDragData({ type: DragType.Commit, commits: [] })
-    dragAndDropManager.dragStarted()
-    try {
-      fireEvent.click(review)
-      fireEvent.mouseEnter(branchButton)
-      assert.deepStrictEqual(foldouts, [])
-      assert.ok(view.getByRole('alertdialog', discardPrompt))
-
-      const prompt = within(view.getByRole('alertdialog', discardPrompt))
-      fireEvent.click(prompt.getByRole('button', { name: 'Keep editing' }))
-      fireEvent.click(review)
-      fireEvent.mouseEnter(branchButton)
-      assert.strictEqual(foldouts.length, 1)
-      assert.ok(view.getByRole('dialog', checks))
-    } finally {
-      dragAndDropManager.dragEnded(undefined)
-      dragAndDropManager.setDragData(null)
-    }
-  })
-
-  it('asks about unsaved Checks once the dialog that asked for Branches closes', async () => {
-    const { view, review } = await openDraftInChecks()
-    const showFoldout = mock.fn(async () => {})
-    // The commit message dialog's "switch branches" link.
-    const app = Object.assign(Object.create(App.prototype), {
-      props: { dispatcher: createMockDispatcher({ showFoldout }) },
-      state: { currentPopup: { type: PopupType.CommitMessage } },
-      branchDropdown: view.branchRef,
-      showBranchesAfterPopup: false,
-    })
-    const switchBranchesFromDialog = () =>
-      App.prototype['showFoldoutAfterPopup'].call(app, {
-        type: FoldoutType.Branch,
-      })
-    // A dialog closes, then leaves the DOM once its exit transition ends.
-    const closeDialog = () => {
-      app.state = { currentPopup: null }
-    }
-    const dialogExited = () =>
-      act(() => {
-        App.prototype['showBranchesAfterPopupExited'].call(app)
-      })
-
-    fireEvent.click(review)
-    switchBranchesFromDialog()
-    // A dialog that is still showing keeps the request queued.
-    dialogExited()
-    closeDialog()
-    assert.strictEqual(view.queryAllByRole('alertdialog').length, 0)
-
-    dialogExited()
-    assert.strictEqual(showFoldout.mock.callCount(), 0)
-    const prompt = within(view.getByRole('alertdialog', discardPrompt))
-    fireEvent.click(prompt.getByRole('button', { name: 'Keep editing' }))
-
-    // Activating the link while the dialog animates out still waits for it.
-    fireEvent.click(review)
-    switchBranchesFromDialog()
-    assert.strictEqual(showFoldout.mock.callCount(), 0)
-    dialogExited()
-    assert.strictEqual(showFoldout.mock.callCount(), 1)
-    dialogExited()
-    assert.strictEqual(showFoldout.mock.callCount(), 1)
-  })
-
   it('keeps Branches in front of clean Checks after a dialog closes', async () => {
     const { view } = await openDraftInChecks()
     view.setBehindDialog(false, true)
@@ -2448,43 +2277,6 @@ describe('Current branch pull request button', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
     fireEvent.keyDown(document.body, { key: 'Escape' })
     assert.ok(view.getByRole('dialog', checks))
-  })
-
-  it('lets a dialog in front of Checks own Escape without discarding', async () => {
-    const { view, review } = await openDraftInChecks()
-    fireEvent.click(review)
-    const dialog = document.body.appendChild(document.createElement('dialog'))
-    const cancel = dialog.appendChild(document.createElement('button'))
-    try {
-      view.setBehindDialog(true)
-      fireEvent.keyDown(cancel, { key: 'Escape' })
-      fireEvent.keyDown(document.body, { key: 'Escape' })
-      assert.ok(view.queryByRole('alertdialog') === null)
-      assert.ok(view.getByRole('dialog', checks))
-
-      // Resuming the trap keeps focus where the dialog returned it.
-      review.focus()
-      view.setBehindDialog(false)
-      await new Promise(resolve => setTimeout(resolve, 0))
-      assert.ok(document.activeElement === review)
-
-      // A dialog that is still closing keeps a repeated Escape.
-      fireEvent.keyDown(cancel, { key: 'Escape' })
-      assert.ok(view.queryByRole('alertdialog') === null)
-
-      review.blur()
-      fireEvent.keyDown(document.body, { key: 'Escape' })
-      assert.ok(view.getByRole('alertdialog', discardPrompt))
-      assert.ok(view.getByRole('dialog', checks))
-      assert.ok(
-        view.getByRole('checkbox', {
-          name: 'Address review feedback',
-          checked: true,
-        })
-      )
-    } finally {
-      dialog.remove()
-    }
   })
 
   async function openEnrolledRow(
@@ -2654,9 +2446,8 @@ describe('Current branch pull request button', () => {
       view.getByRole('link', { name: 'Manage on GitHub' }).getAttribute('href'),
       `${remote.htmlURL}/pull/42`
     )
-    const button = view.getByRole('button', apply)
-    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
-    assert.ok(view.getByText(noChanges))
+    const button = view.getByRole('button', { name: 'Save changes' })
+    assert.strictEqual(button.getAttribute('aria-disabled'), null)
 
     fireEvent.click(
       view.getByRole('checkbox', { name: 'Fix failed Actions workflows' })
@@ -2664,8 +2455,7 @@ describe('Current branch pull request button', () => {
     fireEvent.click(
       view.getByRole('checkbox', { name: 'Address review feedback' })
     )
-    assert.strictEqual(button.getAttribute('aria-disabled'), null)
-    assert.strictEqual(view.queryByText(noChanges), null)
+    assert.strictEqual(button.textContent, 'Save 2 changes')
     assert.ok(
       view.getByText(
         'Copilot can remotely fix failed Actions workflows, resolve merge conflicts, and take other actions.'
@@ -2677,8 +2467,8 @@ describe('Current branch pull request button', () => {
     updateEnrollment = () => pending.promise
     fireEvent.click(button)
     fireEvent.click(button)
-    const busy = view.getByRole('button', { name: 'Applying…' })
-    assert.strictEqual(busy.getAttribute('aria-disabled'), 'true')
+    const busy = view.getByRole('button', { name: 'Saving…' })
+    assert.strictEqual(busy.getAttribute('aria-disabled'), null)
     assert.ok(view.getByRole('group').matches(':disabled'))
     const next = [
       'resolve_merge_conflicts',
@@ -2701,7 +2491,10 @@ describe('Current branch pull request button', () => {
       )
     )
     await waitFor(() => assert.strictEqual(requests.length, 2))
-    assert.ok(await view.findByText(noChanges))
+    assert.ok(await view.findByRole('button', { name: 'Save changes' }))
+    assert.ok(
+      view.getByRole('status').textContent?.includes('Copilot settings saved')
+    )
     assert.strictEqual(updates.length, 1)
   })
 
@@ -2724,11 +2517,11 @@ describe('Current branch pull request button', () => {
     const fix = { name: 'Fix failed Actions workflows' }
     fireEvent.click(view.getByRole('checkbox', fix))
     fireEvent.click(view.getByRole('checkbox', fix))
-    const button = view.getByRole('button', apply)
-    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
-    assert.ok(view.getByText(noChanges))
-    fireEvent.click(button)
+    fireEvent.click(view.getByRole('button', { name: 'Save changes' }))
     assert.strictEqual(updates.length, 0)
+    assert.ok(
+      view.getByRole('status').textContent?.includes('No changes to save')
+    )
   })
 
   for (const [label, saved, kept] of [
@@ -2776,9 +2569,10 @@ describe('Current branch pull request button', () => {
         assert.ok(view.queryByRole('alert') === null, 'Alert still shown')
       )
       assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
-      assert.strictEqual(
-        view.getByRole('button', apply).getAttribute('aria-disabled'),
-        kept ? null : 'true'
+      assert.ok(
+        view.getByRole('button', {
+          name: kept ? 'Save 1 change' : 'Save changes',
+        })
       )
       assert.strictEqual(updates.length, 1)
       if (kept) {
@@ -2828,7 +2622,7 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(updates.length, 1)
 
     fireEvent.click(view.getByRole('button', disclosure))
-    assert.ok(view.getByText('Unsaved changes'))
+    assert.ok(view.getByText(/^\d+ unsaved changes?$/))
     assert.ok(view.getByRole('button', { name: 'Try again' }))
   })
 
@@ -2981,36 +2775,38 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(updates.length, 1)
   })
 
-  it('explains an empty saved list without treating it as a draft', async () => {
+  it('explains an empty saved list only when Save is pressed', async () => {
     const view = await openEnrolledRow([])
-    const button = view.getByRole('button', apply)
-    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
-    assert.ok(view.getByText(selectionRequired))
+    const button = view.getByRole('button', { name: 'Save changes' })
+    assert.strictEqual(view.queryByText(selectionRequired), null)
     fireEvent.click(button)
     assert.strictEqual(updates.length, 0)
+    assert.ok(view.getByText(selectionRequired))
     fireEvent.click(view.getByRole('button', disclosure))
-    assert.strictEqual(view.queryByText('Unsaved changes'), null)
+    assert.strictEqual(
+      view.container.querySelector('.agent-merge-unsaved'),
+      null
+    )
   })
 
-  it('announces when the last action is deselected without moving focus or writing', async () => {
+  it('keeps focus when the last action is deselected until Save is pressed', async () => {
     const view = await openEnrolledRow(['respond_to_reviewers'])
     const checkbox = view.getByRole('checkbox', { checked: true })
     checkbox.focus()
     fireEvent.click(checkbox)
-    const message = view.getByText(selectionRequired)
-    assert.strictEqual(
-      message.closest('[aria-live="polite"]')?.textContent,
-      selectionRequired
-    )
     assert.ok(checkbox === document.activeElement, 'focus stays on the action')
-    const button = view.getByRole('button', apply)
-    assert.strictEqual(button.getAttribute('aria-disabled'), 'true')
-    fireEvent.click(button)
+    assert.strictEqual(view.queryByText(selectionRequired), null)
+    fireEvent.click(view.getByRole('button', { name: 'Save 1 change' }))
     assert.strictEqual(updates.length, 0)
+    assert.ok(view.getByText(selectionRequired))
+    assert.ok(
+      document.activeElement === view.getAllByRole('checkbox')[0],
+      'focus moves to the first action'
+    )
 
     fireEvent.click(checkbox)
-    assert.ok(view.getByText(noChanges))
     assert.strictEqual(view.queryByText(selectionRequired), null)
+    assert.ok(view.getByRole('button', { name: 'Save changes' }))
   })
 
   for (const allowed_actions of [null, undefined, 'fix_ci']) {
@@ -3591,7 +3387,7 @@ describe('Current branch pull request button', () => {
     )
   }
 
-  it('enrolls from the Agent merge dialog and asks before closing over a draft', async t => {
+  it('enrolls from the Agent merge dialog and closes without asking', async t => {
     updateEnrollment = async () => enrollment
     let dismissed = 0
     const view = await renderAgentMergeDialog(t, () => dismissed++)
@@ -3611,11 +3407,6 @@ describe('Current branch pull request button', () => {
     )
     const close = () =>
       fireEvent.click(view.getByText('Close', { selector: '[type=submit]' }))
-    close()
-    await view.findByText('Discard unsaved agent merge changes?')
-    assert.strictEqual(dismissed, 0)
-    fireEvent.click(view.getByRole('button', { name: 'Keep editing' }))
-    assert.strictEqual(dismissed, 0)
 
     fetchEnrollment = async () => enrollment
     fireEvent.click(view.getByRole('button', watchAndFix))
@@ -3623,12 +3414,12 @@ describe('Current branch pull request button', () => {
     assert.deepStrictEqual(updates, [
       [remote, 42, ['fix_ci', 'respond_to_reviewers']],
     ])
-    await view.findByRole('button', { name: 'Apply' })
+    await view.findByRole('button', { name: 'Save changes' })
     close()
     assert.strictEqual(dismissed, 1)
   })
 
-  it('discards a dialog draft only after confirmation', async t => {
+  it('closes the dialog over a draft without asking or saving', async t => {
     let dismissed = 0
     const view = await renderAgentMergeDialog(t, () => dismissed++)
     fireEvent.click(
@@ -3636,54 +3427,16 @@ describe('Current branch pull request button', () => {
         name: 'Fix failed Actions workflows',
       })
     )
-    // The header close button ignores clicks while the dialog appears.
-    const discard = await waitFor(() => {
-      fireEvent.click(view.getByLabelText('Close', { selector: '.close' }))
-      return view.getByRole('button', { name: 'Discard' })
-    })
-    assert.strictEqual(dismissed, 0)
-    fireEvent.click(discard)
-    await waitFor(() => assert.strictEqual(dismissed, 1))
+    fireEvent.click(view.getByText('Close', { selector: '[type=submit]' }))
+    assert.strictEqual(dismissed, 1)
     assert.deepStrictEqual(updates, [])
   })
 
-  it('keeps editing in the dialog when an Agent merge row is behind it', async t => {
-    const view = await renderAgentMergeDialog(
-      t,
-      () => {},
-      <AgentMergeRow
-        {...rowProps}
-        account={enabledAccount}
-        pullRequest={pr}
-        isBehindDialog={true}
-        inDialog={true}
-      />
-    )
-    const dialog = within(view.getByRole('dialog'))
-    const fix = { name: 'Fix failed Actions workflows' }
-    fireEvent.click(await dialog.findByRole('checkbox', fix))
-    fireEvent.click(dialog.getByText('Close', { selector: '[type=submit]' }))
-    fireEvent.click(await dialog.findByRole('button', { name: 'Keep editing' }))
-    await waitFor(() =>
-      assert.strictEqual(
-        document.activeElement,
-        dialog.getByRole('checkbox', fix)
-      )
-    )
-  })
-
   it('keeps element IDs unique when Checks and the dialog both show a row', async t => {
-    const checksRow = React.createRef<AgentMergeRow>()
     const view = await renderAgentMergeDialog(
       t,
       () => {},
-      <AgentMergeRow
-        {...rowProps}
-        ref={checksRow}
-        account={enabledAccount}
-        pullRequest={pr}
-        isBehindDialog={true}
-      />
+      <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
     )
     const fix = { name: 'Fix failed Actions workflows' }
     await waitFor(() =>
@@ -3697,12 +3450,12 @@ describe('Current branch pull request button', () => {
     for (const checkbox of await view.findAllByRole('checkbox', fix)) {
       fireEvent.click(checkbox)
     }
-    act(() => {
-      checksRow.current?.requestDismiss()
-    })
-    fireEvent.click(view.getByText('Close', { selector: '[type=submit]' }))
-    await waitFor(() =>
-      assert.strictEqual(view.getAllByRole('alertdialog').length, 2)
+    for (const watch of view.getAllByRole('button', watchAndFix)) {
+      fireEvent.click(watch)
+    }
+    assert.strictEqual(
+      view.getAllByText('Choose at least one action').length,
+      2
     )
 
     const rows = document.querySelectorAll('.ci-check-run-agent-merge')
@@ -3716,7 +3469,7 @@ describe('Current branch pull request button', () => {
           (element.getAttribute(name) ?? '').split(' ').filter(id => id)
         )
       )
-      // At least the settings disclosure and the discard prompt.
+      // At least the settings disclosure and the selection error.
       assert.ok(referenced.length >= 2)
       for (const id of referenced) {
         assert.ok(row.querySelector(`[id="${id}"]`), `${id} is in its row`)

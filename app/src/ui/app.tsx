@@ -1015,7 +1015,7 @@ export class App extends React.Component<IAppProps, IAppState> {
   private onPopupExited = () =>
     window.setTimeout(() => this.showBranchesAfterPopupExited(), 0)
 
-  /** Opens Branches a closed dialog asked for, through the Checks guard. */
+  /** Opens Branches that a closed dialog asked for. */
   private showBranchesAfterPopupExited() {
     if (this.showBranchesAfterPopup && !this.isShowingModal) {
       this.showBranchesAfterPopup = false
@@ -1024,8 +1024,8 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   /**
-   * Defers Branches from a dialog until it has closed, so a Checks discard
-   * prompt isn't hidden behind it, even while the dialog animates out.
+   * Defers Branches from a dialog until it has closed, so Branches doesn't
+   * open behind it while the dialog animates out.
    */
   private showFoldoutAfterPopup(foldout: Foldout) {
     if (foldout.type === FoldoutType.Branch) {
@@ -1035,15 +1035,7 @@ export class App extends React.Component<IAppProps, IAppState> {
     return this.showFoldout(foldout)
   }
 
-  /** Shows a foldout, letting Checks keep unsaved changes before Branches. */
   private showFoldout(foldout: Foldout) {
-    if (
-      foldout.type === FoldoutType.Branch &&
-      this.branchDropdown.current?.canOpenBranches() === false
-    ) {
-      return
-    }
-
     return this.props.dispatcher.showFoldout(foldout)
   }
 

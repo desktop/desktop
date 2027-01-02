@@ -32,6 +32,9 @@ interface ICheckboxProps {
    * information than a label that a the user might need */
   readonly ariaDescribedBy?: string
 
+  /** Whether the checkbox is part of a selection that failed validation. */
+  readonly ariaInvalid?: boolean
+
   readonly className?: string
 }
 
@@ -126,6 +129,7 @@ export class Checkbox extends React.Component<ICheckboxProps, ICheckboxState> {
           ref={this.onInputRef}
           disabled={this.props.disabled}
           aria-describedby={this.props.ariaDescribedBy}
+          aria-invalid={this.props.ariaInvalid}
           aria-labelledby={this.props.ariaLabelledBy}
         />
         {this.renderLabel()}
