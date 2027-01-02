@@ -222,10 +222,38 @@ interface IAPIAgentMergeCapabilitiesResponse {
 }
 
 /** Server-composed Agent Merge activity for the signed-in viewer. */
+/** How GitHub asks clients to present Agent Merge status. */
+export type AgentMergePresentationKind =
+  | 'UNKNOWN'
+  | 'NEUTRAL'
+  | 'SUCCESS'
+  | 'WARNING'
+  | 'CRITICAL'
+  | 'BUSY'
+
+const agentMergePresentationKinds: ReadonlyArray<AgentMergePresentationKind> = [
+  'UNKNOWN',
+  'NEUTRAL',
+  'SUCCESS',
+  'WARNING',
+  'CRITICAL',
+  'BUSY',
+]
+
+function getAgentMergePresentationKind(
+  value: { kind?: unknown } | null
+): AgentMergePresentationKind {
+  return (
+    agentMergePresentationKinds.find(kind => kind === value?.kind) ?? 'UNKNOWN'
+  )
+}
+
 export interface IAPIAgentMergeActivity {
   readonly message: string | null
+  readonly kind: AgentMergePresentationKind
   readonly expiresAt: number | null
   readonly expiredMessage: string | null
+  readonly expiredKind: AgentMergePresentationKind
   readonly sessionURL: string | null
 }
 
@@ -1533,9 +1561,9 @@ export class API {
           pullRequest(number: $number) {
             viewerCanSeeAgentMerge
             agentMerge { status {
-              presentation { message }
+              presentation { message kind }
               expiresAt
-              expiredPresentation { message }
+              expiredPresentation { message kind }
               activeSession { id url }
             } }
           }
@@ -1552,9 +1580,9 @@ export class API {
             viewerCanSeeAgentMerge: boolean | null
             agentMerge: {
               status: {
-                presentation: { message: string } | null
+                presentation: { message: string; kind?: unknown } | null
                 expiresAt: string | null
-                expiredPresentation: { message: string } | null
+                expiredPresentation: { message: string; kind?: unknown } | null
                 activeSession: { id: string; url: string } | null
               } | null
             } | null
@@ -1605,8 +1633,10 @@ export class API {
 
     return {
       message: presentation?.message ?? null,
+      kind: getAgentMergePresentationKind(presentation),
       expiresAt: status.expiresAt === null ? null : expiresAt,
       expiredMessage: expiredPresentation?.message ?? null,
+      expiredKind: getAgentMergePresentationKind(expiredPresentation),
       sessionURL: trusted ? url.href : null,
     }
   }

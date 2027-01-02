@@ -295,8 +295,10 @@ describe('Current branch pull request button', () => {
   const activityRequests: typeof requests = []
   const activity: IAPIAgentMergeActivity = {
     message: 'Copilot is fixing a check.',
+    kind: 'BUSY',
     expiresAt: null,
     expiredMessage: 'Copilot activity expired.',
+    expiredKind: 'NEUTRAL',
     sessionURL: 'https://github.com/owner/repo/sessions/session-42',
   }
   const capabilities: IAPIAgentMergeCapabilities = {

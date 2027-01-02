@@ -366,9 +366,15 @@ describe('API', () => {
     describe('fetchAgentMergeActivity', () => {
       const sessionURL = 'https://github.com/Octo/Repo/sessions/session-123'
       const status = {
-        presentation: { message: 'Copilot is fixing a failing check.' },
+        presentation: {
+          message: 'Copilot is fixing a failing check.',
+          kind: 'BUSY',
+        },
         expiresAt: '2026-12-17T23:59:00Z',
-        expiredPresentation: { message: 'Refreshing Copilot activity.' },
+        expiredPresentation: {
+          message: 'Refreshing Copilot activity.',
+          kind: 'A_NEWER_KIND',
+        },
         activeSession: { id: 'session-123', url: sessionURL },
       }
       const activity = (
@@ -391,8 +397,10 @@ describe('API', () => {
           await api.fetchAgentMergeActivity('octo', 'repo', 42),
           {
             message: status.presentation.message,
+            kind: 'BUSY',
             expiresAt: Date.parse(status.expiresAt),
             expiredMessage: status.expiredPresentation.message,
+            expiredKind: 'UNKNOWN',
             sessionURL,
           }
         )
@@ -402,6 +410,7 @@ describe('API', () => {
         assert.ok(body && 'query' in body && typeof body.query === 'string')
         assert.match(body.query, /pullRequest\(number: \$number\)/)
         assert.match(body.query, /activeSession\s*{\s*id url\s*}/)
+        assert.match(body.query, /presentation\s*{\s*message kind\s*}/)
         assert.doesNotMatch(
           body.query,
           /\b(availableActions|activityChannel)\b/
@@ -443,8 +452,10 @@ describe('API', () => {
           await api.fetchAgentMergeActivity('octo', 'repo', 42),
           {
             message: status.presentation.message,
+            kind: 'BUSY',
             expiresAt: null,
             expiredMessage: null,
+            expiredKind: 'UNKNOWN',
             sessionURL: null,
           }
         )

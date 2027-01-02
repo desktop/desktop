@@ -472,6 +472,7 @@ export class AgentMergeRow extends React.PureComponent<
             ...value,
             expiresAt: null,
             message: value.expiredMessage,
+            kind: value.expiredKind,
             sessionURL: null,
           },
         },
