@@ -482,6 +482,21 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(view.queryByRole('link', { name: 'View session' }), null)
   })
 
+  it('shows no status line or session link without a message', async () => {
+    fetchActivity = async () => ({ ...activity, message: null })
+    const view = render(
+      <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
+    )
+    await new Promise(resolve => setImmediate(resolve))
+
+    assert.ok(view.getByRole('button', disclosure))
+    assert.strictEqual(
+      view.container.querySelector('.agent-merge-activity'),
+      null
+    )
+    assert.strictEqual(view.queryByRole('link', { name: 'View session' }), null)
+  })
+
   it('drops an old account activity response after switching accounts', async () => {
     const pending = deferred<IAPIAgentMergeActivity>()
     fetchActivity = () => pending.promise
@@ -1426,7 +1441,15 @@ describe('Current branch pull request button', () => {
     fireEvent.click(view.getByRole('button', disclosure))
     const action = { name: 'Address review feedback' }
     fireEvent.click(await view.findByRole('checkbox', action))
-    assert.ok(view.getByRole('button', { name: 'Apply' }))
+    const footer = view
+      .getByRole('button', { name: 'Apply' })
+      .closest('.agent-merge-footer')
+    assert.ok(footer !== null)
+    assert.deepStrictEqual(
+      [...footer.querySelectorAll('button')].map(b => b.textContent),
+      ['Unassign Copilot', 'Apply']
+    )
+    assert.strictEqual(view.queryByText(/Changes are local/), null)
 
     fetchCapabilities = async () => ({ ...granted, state: 'CLOSED' })
     setFocus(false)

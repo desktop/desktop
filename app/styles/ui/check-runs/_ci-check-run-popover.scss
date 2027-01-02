@@ -149,8 +149,7 @@
     }
 
     .agent-merge-settings > p,
-    .agent-merge-saved-actions,
-    .agent-merge-helper {
+    .agent-merge-saved-actions {
       margin: 0;
       color: var(--text-secondary-color);
     }
@@ -184,17 +183,13 @@
 
     .agent-merge-footer {
       display: flex;
-      justify-content: space-between;
+      justify-content: flex-end;
+      gap: var(--spacing-half);
       margin-top: var(--spacing);
 
       &:empty {
         display: none;
       }
-    }
-
-    .agent-merge-apply,
-    .agent-merge-watch {
-      margin-left: auto;
     }
 
     .agent-merge-unassign {

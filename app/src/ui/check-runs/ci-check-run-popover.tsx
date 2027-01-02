@@ -928,19 +928,15 @@ export class AgentMergeRow extends React.PureComponent<
             )}
           </span>
         )}
-        {(activityMessage || sessionURL != null) && (
+        {activityMessage && (
           <span className="agent-merge-activity">
-            {activityMessage && (
-              <>
-                <Octicon
-                  className={`agent-merge-activity-${activityKind.toLowerCase()}${
-                    activityKind === 'BUSY' ? ' spin' : ''
-                  }`}
-                  symbol={agentMergeActivityIcons[activityKind]}
-                />
-                <span role="status">{activityMessage}</span>
-              </>
-            )}
+            <Octicon
+              className={`agent-merge-activity-${activityKind.toLowerCase()}${
+                activityKind === 'BUSY' ? ' spin' : ''
+              }`}
+              symbol={agentMergeActivityIcons[activityKind]}
+            />
+            <span role="status">{activityMessage}</span>
             {sessionURL != null && (
               <LinkButton uri={sessionURL}>View session</LinkButton>
             )}
@@ -1313,12 +1309,6 @@ function renderAgentMergeRow(
                   />
                 )
               })}
-              {editable && saved !== null && (
-                <p className="agent-merge-helper">
-                  Changes are local until applied. A refresh may discard the
-                  draft.
-                </p>
-              )}
             </fieldset>
           )}
           {readOnlySavedActions.length > 0 && (
