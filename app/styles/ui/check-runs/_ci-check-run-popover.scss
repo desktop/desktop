@@ -97,13 +97,39 @@
       }
     }
 
-    > button,
-    > .agent-merge-session {
+    > button {
       margin-left: 42px;
     }
 
-    > .agent-merge-session {
-      flex-basis: 100%;
+    // Shown collapsed; the link sits beside the disclosure, not inside it.
+    .agent-merge-status .agent-merge-activity {
+      display: flex;
+      align-items: center;
+      gap: var(--spacing-half);
+
+      span {
+        display: inline;
+      }
+
+      a {
+        pointer-events: auto;
+      }
+
+      .octicon {
+        flex-shrink: 0;
+      }
+
+      .agent-merge-activity-success {
+        color: var(--status-success-color);
+      }
+
+      .agent-merge-activity-warning {
+        color: var(--status-pending-color);
+      }
+
+      .agent-merge-activity-critical {
+        color: var(--status-error-color);
+      }
     }
 
     > p,

@@ -12,11 +12,12 @@ import {
   getCheckStatusCountMap,
   FailingCheckConclusions,
 } from '../../lib/ci-checks/ci-checks'
-import { Octicon, syncClockwise } from '../octicons'
+import { Octicon, OcticonSymbol, syncClockwise } from '../octicons'
 import {
   API,
   APICheckConclusion,
   APICheckStatus,
+  AgentMergePresentationKind,
   IAPIAgentMergeActivity,
   IAPIAgentMergeCapabilities,
   IAPIAgentMergeEnrollment,
@@ -864,6 +865,7 @@ export class AgentMergeRow extends React.PureComponent<
       ? presentation?.expiredMessage
       : presentation?.message
     const sessionURL = expired ? null : presentation?.sessionURL
+    const activityKind = presentation?.kind ?? 'UNKNOWN'
     const readDenial = [enrollmentError, capabilitiesError].find(
       kind => kind !== null && !isRecoverable(kind)
     )
@@ -912,7 +914,6 @@ export class AgentMergeRow extends React.PureComponent<
           )}
           <span className="agent-merge-title">{status}</span>
           {permissions !== null && <span>{permissions}</span>}
-          {activityMessage && <span>{activityMessage}</span>}
           {unsavedBadge && (
             <span className="agent-merge-badge">Unsaved changes</span>
           )}
@@ -924,6 +925,24 @@ export class AgentMergeRow extends React.PureComponent<
               typeof capabilities === 'string'
                 ? []
                 : getOfferedAgentMergeActions(capabilities.agentMerge).options
+            )}
+          </span>
+        )}
+        {(activityMessage || sessionURL != null) && (
+          <span className="agent-merge-activity">
+            {activityMessage && (
+              <>
+                <Octicon
+                  className={`agent-merge-activity-${activityKind.toLowerCase()}${
+                    activityKind === 'BUSY' ? ' spin' : ''
+                  }`}
+                  symbol={agentMergeActivityIcons[activityKind]}
+                />
+                <span role="status">{activityMessage}</span>
+              </>
+            )}
+            {sessionURL != null && (
+              <LinkButton uri={sessionURL}>View session</LinkButton>
             )}
           </span>
         )}
@@ -953,11 +972,6 @@ export class AgentMergeRow extends React.PureComponent<
         </Button>
       ) : null,
       <>
-        {sessionURL != null && (
-          <div className="agent-merge-session">
-            <LinkButton uri={sessionURL}>View session</LinkButton>
-          </div>
-        )}
         {readDenial !== undefined && (
           <p>{getAgentMergeErrorMessage(readDenial, 'read')}</p>
         )}
@@ -994,6 +1008,18 @@ export class AgentMergeRow extends React.PureComponent<
       this.idPrefix
     )
   }
+}
+
+const agentMergeActivityIcons: Record<
+  AgentMergePresentationKind,
+  OcticonSymbol
+> = {
+  UNKNOWN: octicons.info,
+  NEUTRAL: octicons.info,
+  SUCCESS: octicons.check,
+  WARNING: octicons.alert,
+  CRITICAL: octicons.stop,
+  BUSY: syncClockwise,
 }
 
 /** Actions that may be preselected; newer review and GHAS actions never are. */

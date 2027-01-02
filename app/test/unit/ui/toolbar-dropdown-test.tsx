@@ -418,15 +418,30 @@ describe('Current branch pull request button', () => {
       view.getByRole('button', disclosure).getAttribute('aria-expanded'),
       'false'
     )
-    assert.ok(view.getByText('Copilot is fixing a check.'))
+    const message = view.getByText('Copilot is fixing a check.')
+    const link = view.getByRole('link', { name: 'View session' })
+    assert.strictEqual(link.getAttribute('href'), activity.sessionURL)
+    const line = message.closest('.agent-merge-activity')
+    assert.ok(line !== null)
+    assert.ok(line.contains(link), 'View session is inline in the status')
+    assert.ok(line.querySelector('.agent-merge-activity-busy.spin'))
     assert.strictEqual(
-      view.getByRole('link', { name: 'View session' }).getAttribute('href'),
-      activity.sessionURL
+      line.querySelector('svg')?.getAttribute('aria-hidden'),
+      'true',
+      'The icon is decorative'
+    )
+    assert.ok(!view.getByRole('button', disclosure).contains(link))
+    const title = view.container.querySelector('.agent-merge-title')
+    assert.ok(
+      title &&
+        title.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'The status line follows the title'
     )
     advanceTimersBy(999)
     assert.ok(view.getByText('Copilot is fixing a check.'))
     advanceTimersBy(1)
     assert.ok(view.getByText('Copilot activity expired.'))
+    assert.ok(view.container.querySelector('.agent-merge-activity-neutral'))
     assert.strictEqual(view.queryByText('Copilot is fixing a check.'), null)
     assert.strictEqual(view.queryByRole('link', { name: 'View session' }), null)
   })
