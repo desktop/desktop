@@ -27,6 +27,7 @@ import {
   suppressCertificateErrorFor,
 } from './suppress-certificate-error'
 import { HttpStatusCode } from './http-status-code'
+import { parseHTTPURL } from './http-url'
 import { CopilotError, parseCopilotPaymentRequiredError } from './copilot-error'
 import { BypassReasonType } from '../ui/secret-scanning/bypass-push-protection-dialog'
 
@@ -218,6 +219,42 @@ interface IAPIAgentMergeCapabilitiesResponse {
     } | null
   } | null
   readonly errors?: ReadonlyArray<{ readonly message: string }>
+}
+
+/** Server-composed Agent Merge activity for the signed-in viewer. */
+/** How GitHub asks clients to present Agent Merge status. */
+export type AgentMergePresentationKind =
+  | 'UNKNOWN'
+  | 'NEUTRAL'
+  | 'SUCCESS'
+  | 'WARNING'
+  | 'CRITICAL'
+  | 'BUSY'
+
+const agentMergePresentationKinds: ReadonlyArray<AgentMergePresentationKind> = [
+  'UNKNOWN',
+  'NEUTRAL',
+  'SUCCESS',
+  'WARNING',
+  'CRITICAL',
+  'BUSY',
+]
+
+function getAgentMergePresentationKind(
+  value: { kind?: unknown } | null
+): AgentMergePresentationKind {
+  return (
+    agentMergePresentationKinds.find(kind => kind === value?.kind) ?? 'UNKNOWN'
+  )
+}
+
+export interface IAPIAgentMergeActivity {
+  readonly message: string | null
+  readonly kind: AgentMergePresentationKind
+  readonly expiresAt: number | null
+  readonly expiredMessage: string | null
+  readonly expiredKind: AgentMergePresentationKind
+  readonly sessionURL: string | null
 }
 
 /** Information needed to clone a repository. */
@@ -1509,6 +1546,98 @@ export class API {
           ? options.filter(isAgentMergeActionOption)
           : null,
       },
+    }
+  }
+
+  /** Read viewer-authorized activity independently of enrollment and settings. */
+  public async fetchAgentMergeActivity(
+    owner: string,
+    name: string,
+    prNumber: number
+  ): Promise<IAPIAgentMergeActivity | null> {
+    const query = `
+      query AgentMergeActivity($owner: String!, $name: String!, $number: Int!) {
+        repository(owner: $owner, name: $name) {
+          pullRequest(number: $number) {
+            viewerCanSeeAgentMerge
+            agentMerge { status {
+              presentation { message kind }
+              expiresAt
+              expiredPresentation { message kind }
+              activeSession { id url }
+            } }
+          }
+        }
+      }
+    `
+    const response = await this.ghRequest('POST', '/graphql', {
+      body: { query, variables: { owner, name, number: prNumber } },
+    })
+    const result = await parsedResponse<{
+      data?: {
+        repository?: {
+          pullRequest?: {
+            viewerCanSeeAgentMerge: boolean | null
+            agentMerge: {
+              status: {
+                presentation: { message: string; kind?: unknown } | null
+                expiresAt: string | null
+                expiredPresentation: { message: string; kind?: unknown } | null
+                activeSession: { id: string; url: string } | null
+              } | null
+            } | null
+          } | null
+        } | null
+      } | null
+      errors?: unknown
+    } | null>(response)
+    if (
+      result?.errors !== undefined &&
+      (!Array.isArray(result.errors) || result.errors.length > 0)
+    ) {
+      throw new APIError(response, {
+        message: 'GitHub could not resolve Agent Merge activity.',
+      })
+    }
+
+    const pr = result?.data?.repository?.pullRequest
+    const status = pr?.agentMerge?.status
+    if (pr?.viewerCanSeeAgentMerge !== true || status == null) {
+      return null
+    }
+    const { presentation, expiredPresentation, activeSession } = status
+    const expiresAt =
+      typeof status.expiresAt === 'string' ? Date.parse(status.expiresAt) : NaN
+    if (
+      (status.expiresAt !== null && !Number.isFinite(expiresAt)) ||
+      [presentation, expiredPresentation].some(
+        value => value !== null && typeof value?.message !== 'string'
+      )
+    ) {
+      throw new APIError(response, {
+        message: 'GitHub returned an invalid Agent Merge presentation.',
+      })
+    }
+
+    const url = activeSession && parseHTTPURL(activeSession.url)
+    const path = url?.pathname.match(/^\/([^/]+\/[^/]+)\/sessions\/([\w-]+)$/)
+    const trusted =
+      url?.protocol === 'https:' &&
+      url.origin === parseHTTPURL(getHTMLURL(this.endpoint))?.origin &&
+      path?.[1].toLowerCase() === `${owner}/${name}`.toLowerCase() &&
+      path[2] === activeSession?.id &&
+      url.href === `${url.origin}${url.pathname}`
+    if (activeSession != null && !trusted) {
+      log.warn('GitHub returned an invalid Agent Merge session URL.')
+    }
+
+    return {
+      message: presentation?.message ?? null,
+      kind: getAgentMergePresentationKind(presentation),
+      expiresAt: status.expiresAt === null ? null : expiresAt,
+      expiredMessage: expiredPresentation?.message ?? null,
+      expiredKind: getAgentMergePresentationKind(expiredPresentation),
+      sessionURL: trusted ? url.href : null,
     }
   }
 
