@@ -819,8 +819,9 @@ describe('Current branch pull request button', () => {
     }
     assert.ok(
       view.getByText(
-        'Copilot can remotely resolve merge conflicts, address review feedback, and take other actions.'
-      )
+        'Copilot can remotely fix failed Actions workflows, resolve merge conflicts, and take other actions.'
+      ),
+      'The subtitle keeps the saved actions'
     )
     fireEvent.click(view.getByRole('button', disclosure))
     fireEvent.click(view.getByRole('button', disclosure))
@@ -1709,9 +1710,13 @@ describe('Current branch pull request button', () => {
         .split(' ')
         .includes(tooltip?.id ?? '')
     )
-    fireEvent.click(view.getByRole('checkbox', { name: 'Do something new' }))
+    view.unmount()
+    const enrolled = await openEnrolledRow(
+      ['fix_ci', 'new_action'],
+      await fetchCapabilities()
+    )
     assert.ok(
-      view.getByText(
+      enrolled.getByText(
         'Copilot can remotely fix failed Actions workflows and do something new.'
       )
     )
@@ -1738,24 +1743,26 @@ describe('Current branch pull request button', () => {
         checked: false,
       })
     )
-    assert.ok(view.getByText('Copilot can remotely address review feedback.'))
-    fireEvent.click(
-      view.getByRole('checkbox', {
-        name: 'Address Copilot code review feedback',
-      })
+    view.unmount()
+    const granted = await fetchCapabilities()
+    const both = await openEnrolledRow(
+      ['respond_to_copilot_code_reviews', 'respond_to_reviewers'],
+      granted
     )
-    assert.ok(view.getByText('Copilot can remotely address review feedback.'))
-    fireEvent.click(
-      view.getByRole('checkbox', { name: 'Address review feedback' })
+    assert.ok(both.getByText('Copilot can remotely address review feedback.'))
+    both.unmount()
+    const copilotOnly = await openEnrolledRow(
+      ['respond_to_copilot_code_reviews'],
+      granted
     )
     assert.ok(
-      view.getByText(
+      copilotOnly.getByText(
         'Copilot can remotely address Copilot code review feedback.'
       )
     )
   })
 
-  it('describes the selected actions and updates while editing', async () => {
+  it('keeps the pre-enrollment subtitle while editing the checklist', async () => {
     fetchCapabilities = async () => ({
       ...canEnroll,
       agentMerge: {
@@ -1770,34 +1777,20 @@ describe('Current branch pull request button', () => {
       <AgentMergeRow {...rowProps} account={enabledAccount} pullRequest={pr} />
     )
     await view.findByText(canWatch)
-    fireEvent.click(view.getByRole('button', disclosure))
     const subtitle = () =>
       view.container.querySelector('.agent-merge-saved-actions')?.textContent
-    assert.strictEqual(
-      subtitle(),
-      'Copilot can remotely fix failed Actions workflows.'
-    )
-    fireEvent.click(
-      view.getByRole('checkbox', { name: 'Resolve merge conflicts' })
-    )
-    assert.strictEqual(
-      subtitle(),
-      'Copilot can remotely fix failed Actions workflows and resolve merge conflicts.'
-    )
-    fireEvent.click(
-      view.getByRole('checkbox', { name: 'Address review feedback' })
-    )
-    assert.strictEqual(
-      subtitle(),
-      'Copilot can remotely fix failed Actions workflows, resolve merge conflicts, and address review feedback.'
-    )
-    fireEvent.click(
-      view.getByRole('checkbox', { name: 'Fix failed Actions workflows' })
-    )
-    assert.strictEqual(
-      subtitle(),
-      'Copilot can remotely resolve merge conflicts and address review feedback.'
-    )
+    const initial = 'Choose what Copilot should handle.'
+    assert.strictEqual(subtitle(), initial, 'Shown in the collapsed row')
+    fireEvent.click(view.getByRole('button', disclosure))
+    assert.strictEqual(subtitle(), initial)
+    for (const name of [
+      'Resolve merge conflicts',
+      'Address review feedback',
+      'Fix failed Actions workflows',
+    ]) {
+      fireEvent.click(view.getByRole('checkbox', { name }))
+      assert.strictEqual(subtitle(), initial)
+    }
   })
 
   for (const [label, result, message] of [
@@ -2535,9 +2528,7 @@ describe('Current branch pull request button', () => {
     await waitFor(() => assert.ok(watch === document.activeElement))
     assert.ok(view.getByText(canWatch))
     assert.ok(view.getByText(unassigned).matches('.sr-only'))
-    assert.ok(
-      view.getByText('Copilot can remotely fix failed Actions workflows.')
-    )
+    assert.ok(view.getByText('Choose what Copilot should handle.'))
     assert.ok(
       view.getByRole('checkbox', {
         name: 'Fix failed Actions workflows',
@@ -2675,6 +2666,12 @@ describe('Current branch pull request button', () => {
     )
     assert.strictEqual(button.getAttribute('aria-disabled'), null)
     assert.strictEqual(view.queryByText(noChanges), null)
+    assert.ok(
+      view.getByText(
+        'Copilot can remotely fix failed Actions workflows, resolve merge conflicts, and take other actions.'
+      ),
+      'Editing leaves the saved subtitle'
+    )
 
     const pending = deferred<IAPIAgentMergeEnrollment>()
     updateEnrollment = () => pending.promise
@@ -2689,6 +2686,12 @@ describe('Current branch pull request button', () => {
       'respond_to_reviewers',
     ]
     assert.deepStrictEqual(updates, [[remote, 42, next]])
+    assert.ok(
+      view.getByText(
+        'Copilot can remotely fix failed Actions workflows, resolve merge conflicts, and take other actions.'
+      ),
+      'Applying leaves the saved subtitle'
+    )
 
     fetchEnrollment = async () => ({ ...enrollment, allowed_actions: next })
     pending.resolve({ ...enrollment, allowed_actions: next })
@@ -2863,7 +2866,7 @@ describe('Current branch pull request button', () => {
     assert.strictEqual(view.queryByRole('button', { name: 'Try again' }), null)
     assert.ok(
       view.getByText(
-        /Copilot can remotely fix failed Actions workflows, resolve merge conflicts, address review feedback/
+        'Copilot can remotely fix failed Actions workflows, resolve merge conflicts, and take other actions.'
       )
     )
     assert.ok(
@@ -2957,7 +2960,7 @@ describe('Current branch pull request button', () => {
     assert.ok(view.getByRole('checkbox', { ...review, checked: true }))
     assert.ok(
       view.getByText(
-        /Copilot can remotely fix failed Actions workflows, resolve merge conflicts, address review feedback/
+        'Copilot can remotely fix failed Actions workflows, resolve merge conflicts, and take other actions.'
       )
     )
   })

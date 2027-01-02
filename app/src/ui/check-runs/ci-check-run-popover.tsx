@@ -898,14 +898,18 @@ export class AgentMergeRow extends React.PureComponent<
       saved !== null
     )
     const unsavedBadge = !expanded && this.hasUnsavedChanges()
-    const subtitleActions =
-      selectedActions ??
-      saved?.allowed_actions ??
-      ((canWatch || unassigning) && typeof capabilities !== 'string'
-        ? getDefaultAgentMergeActions(
-            capabilities.agentMerge?.availableActions ?? null
-          )
-        : null)
+    // The subtitle reflects only what GitHub has saved, never the checklist.
+    const offered =
+      typeof capabilities === 'string'
+        ? []
+        : getOfferedAgentMergeActions(capabilities.agentMerge).options
+    const subtitle = pullRequestClosed
+      ? null
+      : saved !== null
+      ? getAgentMergeActionsSentence(saved.allowed_actions, offered)
+      : canWatch || unassigning
+      ? getUnenrolledAgentMergeSubtitle()
+      : null
     return renderAgentMergeRow(
       <span className="agent-merge-status">
         <span role="status">
@@ -918,15 +922,8 @@ export class AgentMergeRow extends React.PureComponent<
             <span className="agent-merge-badge">Unsaved changes</span>
           )}
         </span>
-        {subtitleActions !== null && !pullRequestClosed && (
-          <span className="agent-merge-saved-actions">
-            {getAgentMergeActionsSentence(
-              subtitleActions,
-              typeof capabilities === 'string'
-                ? []
-                : getOfferedAgentMergeActions(capabilities.agentMerge).options
-            )}
-          </span>
+        {subtitle !== null && (
+          <span className="agent-merge-saved-actions">{subtitle}</span>
         )}
         {activityMessage && (
           <span className="agent-merge-activity">
@@ -1035,6 +1032,11 @@ function getDefaultAgentMergeActions(
     )
   )
   return offered.includes('fix_ci') ? ['fix_ci'] : offered.slice(0, 1)
+}
+
+/** The subtitle before Copilot is assigned; it ignores the checklist. */
+function getUnenrolledAgentMergeSubtitle() {
+  return 'Choose what Copilot should handle.'
 }
 
 /**
