@@ -12,11 +12,12 @@ import {
   getCheckStatusCountMap,
   FailingCheckConclusions,
 } from '../../lib/ci-checks/ci-checks'
-import { Octicon, syncClockwise } from '../octicons'
+import { Octicon, OcticonSymbol, syncClockwise } from '../octicons'
 import {
   API,
   APICheckConclusion,
   APICheckStatus,
+  AgentMergePresentationKind,
   IAPIAgentMergeActivity,
   IAPIAgentMergeCapabilities,
   IAPIAgentMergeEnrollment,
@@ -49,6 +50,7 @@ import { CICheckReRunButton } from './ci-check-re-run-button'
 import { CIChecksUnit } from './ci-checks-unit'
 import groupBy from 'lodash/groupBy'
 import { toSentence } from '../../lib/to_sentence'
+import { createUniqueId, releaseUniqueId } from '../lib/id-pool'
 import {
   AgentMergeAction,
   AgentMergeErrorKind,
@@ -57,8 +59,11 @@ import {
   getAgentMergeActionLabel,
   getAgentMergeErrorKind,
   getAgentMergeErrorMessage,
-  parseAgentMergeEnrollment,
+  getOfferedAgentMergeActions,
+  IAgentMergeActionOption,
 } from '../../lib/agent-merge'
+import { Tooltip, TooltipDirection } from '../lib/tooltip'
+import { createObservableRef } from '../lib/observable-ref'
 
 const BlankSlateImage = encodePathAsUrl(
   __dirname,
@@ -106,9 +111,6 @@ interface ICICheckRunPopoverProps {
   /** Callback for when popover closes */
   readonly closePopover: (event?: MouseEvent) => void
 
-  /** Whether a dialog in front of Checks owns focus and Escape. */
-  readonly isBehindDialog?: boolean
-
   /** Whether something in front of Checks owns focus. */
   readonly pauseFocusTrap?: boolean
 }
@@ -124,10 +126,8 @@ interface IAgentMergeRowProps {
   readonly localRepository: Repository
   readonly account: Account
   readonly pullRequest: PullRequest
-  /** Completes a dismissal after the user confirms discarding the draft. */
-  readonly onDiscard: () => void
-  /** Whether a dialog in front of Checks owns Escape. */
-  readonly isBehindDialog?: boolean
+  /** Whether the row is a dialog's content: expanded and never hidden. */
+  readonly inDialog?: boolean
 }
 
 interface IAgentMergeDraftBasis {
@@ -154,7 +154,10 @@ interface IAgentMergeRowState {
   readonly writeError: string | null
   /** Whether the saved actions may be stale until a refresh reads them. */
   readonly enrollmentPending: boolean
-  readonly confirmingDiscard: boolean
+  /** Whether Watch and fix or Save changes was pressed with nothing checked. */
+  readonly selectionRequired: boolean
+  /** A polite confirmation such as "Copilot settings saved". */
+  readonly notice: string | null
   readonly enrollmentError: AgentMergeErrorKind | null
   readonly capabilitiesError: AgentMergeErrorKind | null
   /** The complete action list sent by an unconfirmed save. */
@@ -166,6 +169,14 @@ const isRecoverable = (kind: AgentMergeErrorKind | null) =>
   kind === 'unavailable'
 
 type AgentMergeIdentity = Pick<IAgentMergeRowProps, 'account' | 'pullRequest'>
+/** Copilot row open/closed choices per pull request for this app session. */
+const copilotRowChoices = new Map<string, boolean>()
+
+/** Forget remembered Copilot row choices; used between tests. */
+export function clearCopilotRowChoices() {
+  copilotRowChoices.clear()
+}
+
 const agentMergeIdentity = ({ account, pullRequest }: AgentMergeIdentity) =>
   `${getAccountKey(account)}/${account.id}/${
     pullRequest.base.gitHubRepository.fullName
@@ -178,8 +189,12 @@ export class AgentMergeRow extends React.PureComponent<
 > {
   private activeRead: symbol | null = null
   private activeWrite: symbol | null = null
+  private focusAfterUnassign = false
+  private focusAfterSave = false
   private activityExpiry: ReturnType<typeof setTimeout> | undefined
   private readonly firstAction = React.createRef<Checkbox>()
+  /** Prefixes this row's element IDs so Checks and the dialog can coexist. */
+  private readonly idPrefix = createUniqueId('agent-merge')
 
   public readonly state: IAgentMergeRowState = {
     activity: null,
@@ -187,21 +202,23 @@ export class AgentMergeRow extends React.PureComponent<
     capabilities: 'loading',
     pullRequestClosed: false,
     visibilityDenied: false,
-    expanded: false,
+    expanded:
+      this.props.inDialog === true ||
+      copilotRowChoices.get(agentMergeIdentity(this.props)) === true,
     selectedActions: null,
     draftBasis: null,
     submitting: false,
     unassigned: false,
     writeError: null,
     enrollmentPending: false,
-    confirmingDiscard: false,
+    selectionRequired: false,
+    notice: null,
     enrollmentError: null,
     capabilitiesError: null,
     saveUnconfirmed: null,
   }
 
   public componentDidMount() {
-    window.addEventListener('keydown', this.onKeyDown, true)
     window.addEventListener('focus', this.refresh)
     window.addEventListener('blur', this.invalidateRead)
     document.addEventListener('visibilitychange', this.refresh)
@@ -217,11 +234,14 @@ export class AgentMergeRow extends React.PureComponent<
         capabilities: 'loading',
         pullRequestClosed: false,
         visibilityDenied: false,
-        expanded: false,
+        expanded:
+          copilotRowChoices.get(agentMergeIdentity(this.props)) === true,
         selectedActions: null,
         submitting: false,
         unassigned: false,
         writeError: null,
+        selectionRequired: false,
+        notice: null,
         enrollmentError: null,
         capabilitiesError: null,
         saveUnconfirmed: null,
@@ -240,8 +260,6 @@ export class AgentMergeRow extends React.PureComponent<
     ) {
       // Keep a draft only while fresh reads confirm what it was staged against.
       this.setState({ selectedActions: null })
-    } else if (this.state.confirmingDiscard && !this.hasUnsavedChanges()) {
-      this.setState({ confirmingDiscard: false })
     } else if (
       this.state.saveUnconfirmed !== null &&
       this.activeRead !== null &&
@@ -249,14 +267,52 @@ export class AgentMergeRow extends React.PureComponent<
     ) {
       this.reconcileSave(this.state.saveUnconfirmed)
     }
+    if (this.focusAfterUnassign) {
+      this.moveFocusAfterUnassign()
+    }
+    if (this.focusAfterSave) {
+      this.moveFocusAfterSave()
+    }
+  }
+
+  /** Keep focus on Save changes while a successful save's refresh re-renders it. */
+  private moveFocusAfterSave() {
+    const save = document.getElementById(`${this.idPrefix}-save`)
+    const active = document.activeElement
+    if (save !== null && (active === null || active === document.body)) {
+      save.focus()
+    }
+    if (!this.isReading()) {
+      this.focusAfterSave = false
+    }
+  }
+
+  /**
+   * Keep focus in the row after Unassign removes its button: on Watch and fix
+   * once it's back in the expanded row, otherwise on the disclosure.
+   */
+  private moveFocusAfterUnassign() {
+    const watch = document.getElementById(`${this.idPrefix}-watch`)
+    const disclosure = document.getElementById(`${this.idPrefix}-disclosure`)
+    const active = document.activeElement
+    const target = this.state.expanded && watch !== null ? watch : disclosure
+    if (
+      target !== null &&
+      (active === null || active === document.body || active === disclosure)
+    ) {
+      target.focus()
+    }
+    if (watch !== null || !this.state.expanded || !this.isReading()) {
+      this.focusAfterUnassign = false
+    }
   }
 
   public componentWillUnmount() {
-    window.removeEventListener('keydown', this.onKeyDown, true)
     window.removeEventListener('focus', this.refresh)
     window.removeEventListener('blur', this.invalidateRead)
     document.removeEventListener('visibilitychange', this.refresh)
     clearTimeout(this.activityExpiry)
+    releaseUniqueId(this.idPrefix)
     this.activeRead = null
     this.activeWrite = null
   }
@@ -280,70 +336,6 @@ export class AgentMergeRow extends React.PureComponent<
   private onTryAgain = () => {
     this.invalidateRead()
     this.refresh()
-  }
-
-  private hasUnsavedChanges() {
-    const { selectedActions, draftBasis } = this.state
-    return (
-      selectedActions !== null &&
-      draftBasis?.identity === agentMergeIdentity(this.props) &&
-      this.getSelectionChange(
-        draftBasis.savedActions ?? [],
-        selectedActions
-      ) !== 'unchanged'
-    )
-  }
-
-  /** Whether the popover may close now; otherwise asks to discard the draft. */
-  public requestDismiss() {
-    const confirmingDiscard = this.hasUnsavedChanges()
-    this.setState({ confirmingDiscard })
-    return !confirmingDiscard
-  }
-
-  private onKeyDown = (event: KeyboardEvent) => {
-    const { target } = event
-    if (
-      event.key !== 'Escape' ||
-      this.props.isBehindDialog === true ||
-      !this.hasUnsavedChanges()
-    ) {
-      return
-    }
-    // A dialog still closing in front of Checks keeps Escape.
-    const inDialog =
-      target instanceof Element && target.closest('dialog') !== null
-    if (
-      inDialog ||
-      target === document.body ||
-      (target instanceof Element &&
-        target.closest('.ci-check-list-popover') !== null)
-    ) {
-      event.preventDefault()
-      event.stopPropagation()
-      if (inDialog) {
-        return
-      }
-      return this.state.confirmingDiscard
-        ? this.onKeepEditing()
-        : this.requestDismiss()
-    }
-  }
-
-  private onKeepEditing = () => {
-    this.setState({ confirmingDiscard: false, expanded: true }, () => {
-      const row = document.querySelector('.ci-check-run-agent-merge')
-      const target =
-        row?.querySelector<HTMLElement>('fieldset:enabled input:enabled') ??
-        row?.querySelector<HTMLElement>('button')
-      target?.focus()
-    })
-  }
-
-  private onDiscard = () => {
-    this.setState({ selectedActions: null, confirmingDiscard: false }, () =>
-      this.props.onDiscard()
-    )
   }
 
   private refresh = () => {
@@ -438,7 +430,6 @@ export class AgentMergeRow extends React.PureComponent<
               pullRequestClosed: closed,
               selectedActions: closed ? null : previous.selectedActions,
               draftBasis: closed ? null : previous.draftBasis,
-              confirmingDiscard: !closed && previous.confirmingDiscard,
               // Only a new explicit visibility decision supersedes a denial.
               visibilityDenied: denied,
               saveUnconfirmed: clearSave ? null : previous.saveUnconfirmed,
@@ -533,6 +524,12 @@ export class AgentMergeRow extends React.PureComponent<
     this.setState(
       s => ({ expanded: !s.expanded }),
       () => {
+        if (this.props.inDialog !== true) {
+          copilotRowChoices.set(
+            agentMergeIdentity(this.props),
+            this.state.expanded
+          )
+        }
         if (
           this.state.expanded &&
           !this.state.submitting &&
@@ -583,7 +580,7 @@ export class AgentMergeRow extends React.PureComponent<
     )
   }
 
-  private onActionChange = (action: AgentMergeAction) => () => {
+  private onActionChange = (action: string) => () => {
     const { enrollment, capabilities } = this.state
     if (
       !this.canEditActions() ||
@@ -595,14 +592,50 @@ export class AgentMergeRow extends React.PureComponent<
       return
     }
     this.setState(({ selectedActions }) => {
-      const selected = selectedActions ?? enrollment?.allowed_actions ?? []
+      const selected = selectedActions ?? this.getBaseSelection()
       return {
         selectedActions: selected.includes(action)
           ? selected.filter(saved => saved !== action)
           : [...selected, action],
         draftBasis: this.getDraftBasis(),
+        selectionRequired: false,
+        notice: null,
       }
     })
+  }
+
+  /** How many offered checkboxes differ from the saved actions. */
+  private getChangeCount() {
+    const { enrollment, capabilities, selectedActions } = this.state
+    if (
+      typeof enrollment === 'string' ||
+      enrollment === null ||
+      selectedActions === null ||
+      typeof capabilities === 'string'
+    ) {
+      return 0
+    }
+    const offered = (capabilities.agentMerge?.availableActions ?? []).map(a =>
+      a.toLowerCase()
+    )
+    return offered.filter(
+      a =>
+        enrollment.allowed_actions.includes(a) !== selectedActions.includes(a)
+    ).length
+  }
+
+  /** Saved actions, or GitHub.com's default actions before enrollment. */
+  private getBaseSelection(): ReadonlyArray<string> {
+    const { enrollment, capabilities } = this.state
+    return typeof enrollment === 'string'
+      ? []
+      : enrollment !== null
+      ? enrollment.allowed_actions
+      : typeof capabilities === 'string'
+      ? []
+      : getDefaultAgentMergeActions(
+          capabilities.agentMerge?.availableActions ?? null
+        )
   }
 
   private getSubmission() {
@@ -615,7 +648,7 @@ export class AgentMergeRow extends React.PureComponent<
       return 'pending'
     }
     const saved = enrollment?.allowed_actions ?? []
-    const selected = selectedActions ?? saved
+    const selected = selectedActions ?? this.getBaseSelection()
     return selected.length === 0
       ? 'empty'
       : this.getSelectionChange(saved, selected)
@@ -629,11 +662,15 @@ export class AgentMergeRow extends React.PureComponent<
     saved: ReadonlyArray<string>,
     selected: ReadonlyArray<string>
   ) {
+    const { capabilities } = this.state
+    const offered =
+      typeof capabilities === 'string'
+        ? []
+        : getOfferedAgentMergeActions(capabilities.agentMerge).options
+    const order = new Set([...offered.map(o => o.action), ...selected])
     const actions = [
       ...saved.filter(a => selected.includes(a)),
-      ...agentMergeActions.filter(
-        a => selected.includes(a) && !saved.includes(a)
-      ),
+      ...[...order].filter(a => selected.includes(a) && !saved.includes(a)),
     ]
     return actions.length === saved.length &&
       actions.every(a => saved.includes(a))
@@ -648,15 +685,36 @@ export class AgentMergeRow extends React.PureComponent<
     if (
       this.activeWrite !== null ||
       this.activeRead === null ||
-      typeof actions === 'string' ||
       !this.canEditActions()
     ) {
+      return
+    }
+    if (actions === 'empty') {
+      // Focus lands on a checkbox described by the error, announcing it once.
+      this.setState(
+        { expanded: true, selectionRequired: true, notice: null },
+        () => this.firstAction.current?.focus()
+      )
+      return
+    }
+    if (actions === 'unchanged') {
+      return this.setState({ notice: 'No changes to save' })
+    }
+    if (actions === 'pending') {
       return
     }
 
     const write = Symbol()
     this.activeWrite = write
-    this.setState({ submitting: 'update', writeError: null, unassigned: false })
+    // Keep one-click defaults visible if the write can't be confirmed.
+    this.setState(({ selectedActions, draftBasis }) => ({
+      submitting: 'update',
+      writeError: null,
+      notice: null,
+      unassigned: false,
+      selectedActions: selectedActions ?? actions,
+      draftBasis: selectedActions === null ? this.getDraftBasis() : draftBasis,
+    }))
     const { dispatcher, localRepository, pullRequest } = this.props
     const result = await dispatcher
       .updateAgentMergeEnrollment(
@@ -691,12 +749,16 @@ export class AgentMergeRow extends React.PureComponent<
     }
     // Earlier reads may predate the write; only a fresh read may replace it.
     this.invalidateRead()
+    const updating = this.state.enrollment !== null
     this.setState({
       submitting: false,
       enrollment: Array.isArray(result.allowed_actions) ? result : 'loading',
       selectedActions: null,
+      notice: updating ? 'Copilot settings saved' : null,
     })
     this.refresh()
+    // The refresh briefly replaces Save changes; return focus once it's back.
+    this.focusAfterSave = updating && document.activeElement === document.body
   }
 
   private canUnassign() {
@@ -725,6 +787,7 @@ export class AgentMergeRow extends React.PureComponent<
     this.setState({
       submitting: 'disable',
       writeError: null,
+      notice: null,
       saveUnconfirmed: null,
     })
     const { dispatcher, localRepository, pullRequest } = this.props
@@ -743,6 +806,7 @@ export class AgentMergeRow extends React.PureComponent<
     }
     this.activeWrite = null
     this.invalidateRead()
+    this.focusAfterUnassign = result === true
     this.setState({
       submitting: false,
       selectedActions: null,
@@ -769,7 +833,9 @@ export class AgentMergeRow extends React.PureComponent<
       capabilitiesError,
     } = this.state
     if (visibilityDenied) {
-      return null
+      return this.props.inDialog === true ? (
+        <p role="status">Agent merge is not available for this pull request.</p>
+      ) : null
     }
     const presentation =
       typeof capabilities !== 'string' &&
@@ -783,53 +849,114 @@ export class AgentMergeRow extends React.PureComponent<
       ? presentation?.expiredMessage
       : presentation?.message
     const sessionURL = expired ? null : presentation?.sessionURL
+    const activityKind = presentation?.kind ?? 'UNKNOWN'
     const readDenial = [enrollmentError, capabilitiesError].find(
       kind => kind !== null && !isRecoverable(kind)
     )
 
+    // After unassigning, show the pre-enrollment row while GitHub confirms it.
+    const unassigning = this.state.unassigned && enrollment === 'loading'
+    const canWatch =
+      enrollment === null &&
+      this.canEditActions() &&
+      typeof capabilities !== 'string' &&
+      getDefaultAgentMergeActions(
+        capabilities.agentMerge?.availableActions ?? null
+      ).length > 0
     const status = pullRequestClosed
       ? 'Copilot cannot watch this pull request'
+      : unassigning
+      ? 'Copilot can watch this pull request'
       : enrollment === 'loading'
       ? 'Checking agent merge status…'
       : enrollment === 'error'
       ? 'Could not load agent merge status'
       : enrollment === null
-      ? 'Agent merge is not enabled or not available'
-      : 'Agent merge is enabled for this pull request'
+      ? canWatch
+        ? 'Copilot can watch this pull request'
+        : 'Agent merge is not enabled or not available'
+      : 'Copilot is watching this pull request'
     const saved = typeof enrollment === 'string' ? null : enrollment
+    const permissions = getAgentMergePermissionSummary(
+      capabilities,
+      saved !== null
+    )
+    const changeCount = this.getChangeCount()
+    const reminder =
+      !expanded && changeCount > 0
+        ? `${changeCount} unsaved ${changeCount === 1 ? 'change' : 'changes'}`
+        : null
+    // The subtitle reflects only what GitHub has saved, never the checklist.
+    const offered =
+      typeof capabilities === 'string'
+        ? []
+        : getOfferedAgentMergeActions(capabilities.agentMerge).options
+    const subtitle = pullRequestClosed
+      ? null
+      : saved !== null
+      ? getAgentMergeActionsSentence(saved.allowed_actions, offered)
+      : canWatch || unassigning
+      ? getUnenrolledAgentMergeSubtitle()
+      : null
     return renderAgentMergeRow(
-      <div>
-        <div role="status">
+      <span className="agent-merge-status">
+        <span role="status">
           {this.state.unassigned && (
-            <div>Copilot unassigned from this pull request.</div>
+            <span className="sr-only">Copilot unassigned</span>
           )}
-          {(pullRequestClosed ||
-            !this.state.unassigned ||
-            enrollment !== null) && <div>{status}</div>}
-          <div>{getAgentMergePermissionSummary(capabilities)}</div>
-          {activityMessage && <div>{activityMessage}</div>}
-          {!expanded && this.hasUnsavedChanges() && <div>Unsaved changes</div>}
-        </div>
-        {sessionURL != null && (
-          <LinkButton uri={sessionURL}>View session</LinkButton>
+          {this.state.notice !== null && (
+            <span className="sr-only">{this.state.notice}</span>
+          )}
+          <span className="agent-merge-title">{status}</span>
+          {permissions !== null && <span>{permissions}</span>}
+        </span>
+        {subtitle !== null && (
+          <span className="agent-merge-saved-actions">{subtitle}</span>
         )}
+        {activityMessage && (
+          <span className="agent-merge-activity">
+            <Octicon
+              className={`agent-merge-activity-${activityKind.toLowerCase()}${
+                activityKind === 'BUSY' ? ' spin' : ''
+              }`}
+              symbol={agentMergeActivityIcons[activityKind]}
+            />
+            <span role="status">{activityMessage}</span>
+            {sessionURL != null && (
+              <LinkButton uri={sessionURL}>View session</LinkButton>
+            )}
+          </span>
+        )}
+        {reminder !== null && (
+          <span id={`${this.idPrefix}-unsaved`} className="agent-merge-unsaved">
+            {reminder}
+          </span>
+        )}
+      </span>,
+      status,
+      reminder !== null,
+      enrollment === null &&
+        !pullRequestClosed &&
+        ((canWatch && this.state.saveUnconfirmed === null) ||
+          this.state.submitting === 'update') ? (
+        <Button
+          id={`${this.idPrefix}-watch`}
+          className="agent-merge-watch"
+          onClick={this.onSubmit}
+        >
+          {this.state.submitting === 'update'
+            ? 'Enabling agent merge…'
+            : 'Watch and fix'}
+        </Button>
+      ) : null,
+      <>
         {readDenial !== undefined && (
           <p>{getAgentMergeErrorMessage(readDenial, 'read')}</p>
         )}
         {this.canRetryRead() && (
           <Button onClick={this.onTryAgain}>Try again</Button>
         )}
-        {saved !== null && this.renderSavedActions(saved)}
-        {this.state.confirmingDiscard && this.hasUnsavedChanges() && (
-          <div role="alertdialog" aria-labelledby="agent-merge-discard">
-            <p id="agent-merge-discard">Discard unsaved agent merge changes?</p>
-            <Button onClick={this.onKeepEditing} autoFocus={true}>
-              Keep editing
-            </Button>
-            <Button onClick={this.onDiscard}>Discard</Button>
-          </div>
-        )}
-      </div>,
+      </>,
       expanded,
       this.toggle,
       saved,
@@ -841,36 +968,81 @@ export class AgentMergeRow extends React.PureComponent<
       this.onActionChange,
       this.state.submitting,
       this.state.writeError,
-      this.getSubmission(),
+      this.state.selectionRequired && this.getSubmission() === 'empty',
+      changeCount,
       this.onSubmit,
       this.canUnassign() ? this.onUnassign : undefined,
-      getPullRequestURL(this.props.pullRequest)
+      getPullRequestURL(this.props.pullRequest),
+      this.idPrefix
     )
   }
+}
 
-  private renderSavedActions(enrollment: IAPIAgentMergeEnrollment) {
-    const { actions, unknownActions } = parseAgentMergeEnrollment(enrollment)
-    const names = unknownActions.filter(isDisplayableSavedAction)
-    const known =
-      actions.length > 0
-        ? `Saved actions: ${toSentence(actions.map(getAgentMergeActionLabel))}.`
-        : names.length > 0
-        ? `Saved actions: ${toSentence(names)}.`
-        : unknownActions.length > 0
-        ? "GitHub Desktop can't show the saved actions."
-        : 'Saved actions: None.'
-    const unknown =
-      actions.length > 0 && names.length > 0
-        ? ` Other saved actions: ${toSentence(names)}.`
-        : ''
+const agentMergeActivityIcons: Record<
+  AgentMergePresentationKind,
+  OcticonSymbol
+> = {
+  UNKNOWN: octicons.info,
+  NEUTRAL: octicons.info,
+  SUCCESS: octicons.check,
+  WARNING: octicons.alert,
+  CRITICAL: octicons.stop,
+  BUSY: syncClockwise,
+}
 
-    return (
-      <p className="agent-merge-saved-actions">
-        {known}
-        {unknown}
-      </p>
+/** Actions that may be preselected; newer review and GHAS actions never are. */
+const defaultableAgentMergeActions: ReadonlyArray<AgentMergeAction> = [
+  'fix_ci',
+  'resolve_merge_conflicts',
+  'respond_to_reviewers',
+]
+
+/** GitHub.com's default: fix failed workflows, else the first offered action. */
+function getDefaultAgentMergeActions(
+  available: ReadonlyArray<string> | null
+): ReadonlyArray<AgentMergeAction> {
+  const offered = (available ?? []).flatMap(offer =>
+    defaultableAgentMergeActions.filter(
+      action => action.toUpperCase() === offer
     )
+  )
+  return offered.includes('fix_ci') ? ['fix_ci'] : offered.slice(0, 1)
+}
+
+/** The subtitle before Copilot is assigned; it ignores the checklist. */
+function getUnenrolledAgentMergeSubtitle() {
+  return 'Choose what Copilot should handle.'
+}
+
+/**
+ * Describe what Copilot can do with the selected actions, using GitHub's
+ * labels where available. Like GitHub.com, review feedback is mentioned once.
+ */
+function getAgentMergeActionsSentence(
+  selected: ReadonlyArray<string>,
+  options: ReadonlyArray<IAgentMergeActionOption>
+) {
+  const labels = new Map<string, string>([
+    ...agentMergeActions.map(a => [a, getAgentMergeActionLabel(a)] as const),
+    ...options.map(o => [o.action, o.label] as const),
+  ])
+  const phrases = [...labels.keys()]
+    .filter(
+      action =>
+        selected.includes(action) &&
+        (action !== 'respond_to_copilot_code_reviews' ||
+          !selected.includes('respond_to_reviewers'))
+    )
+    .map(action => {
+      const label = labels.get(action) ?? action
+      return label.charAt(0).toLowerCase() + label.slice(1)
+    })
+  const other = selected.some(action => !labels.has(action))
+  if (phrases.length === 0 && !other) {
+    return 'Copilot has no actions selected.'
   }
+  const items = other ? [...phrases, 'take other actions'] : phrases
+  return `Copilot can remotely ${toSentence(items)}.`
 }
 
 function isDisplayableSavedAction(action: unknown): action is string {
@@ -878,7 +1050,8 @@ function isDisplayableSavedAction(action: unknown): action is string {
 }
 
 function getAgentMergePermissionSummary(
-  capabilities: IAgentMergeRowState['capabilities']
+  capabilities: IAgentMergeRowState['capabilities'],
+  enrolled: boolean
 ) {
   if (capabilities === 'loading') {
     return 'Checking agent merge permissions…'
@@ -890,15 +1063,61 @@ function getAgentMergePermissionSummary(
     return 'Agent merge permissions unavailable'
   }
 
-  const describe = (permission: boolean | null) =>
-    permission === null ? 'unknown' : permission ? 'allowed' : 'not allowed'
-  return `GitHub-reported permissions (not eligibility): enable ${describe(
-    capabilities.viewerCanEnableAgentMerge
-  )}; disable ${describe(capabilities.viewerCanDisableAgentMerge)}.`
+  const { viewerCanEnableAgentMerge: enable, viewerCanDisableAgentMerge } =
+    capabilities
+  // Only an explicit grant allows a change, so unknown permissions block it.
+  const disable = !enrolled || viewerCanDisableAgentMerge === true
+  return enable === true
+    ? disable
+      ? null
+      : "You can't unassign Copilot from this pull request."
+    : disable
+    ? "You can't change Copilot's actions on this pull request."
+    : "You can't change or unassign Copilot on this pull request."
+}
+
+interface IAgentMergeOptionProps {
+  /** GitHub's description, shown in a tooltip that describes the checkbox. */
+  readonly description: string | null
+}
+
+/** An action in the checklist, described by a tooltip on its checkbox. */
+class AgentMergeOption extends React.Component<IAgentMergeOptionProps> {
+  private readonly wrapper = React.createRef<HTMLDivElement>()
+  private readonly input = createObservableRef<HTMLInputElement>()
+
+  public componentDidMount() {
+    const input = this.wrapper.current?.querySelector('input')
+    if (input) {
+      this.input(input)
+    }
+  }
+
+  public render() {
+    const { description, children } = this.props
+    return (
+      <div className="agent-merge-option" ref={this.wrapper}>
+        {children}
+        {description !== null && description !== '' && (
+          <Tooltip
+            target={this.input}
+            direction={TooltipDirection.NORTH_EAST}
+            openOnFocus={true}
+          >
+            {description}
+          </Tooltip>
+        )}
+      </div>
+    )
+  }
 }
 
 function renderAgentMergeRow(
   status: JSX.Element,
+  label: string,
+  hasReminder: boolean,
+  watch: JSX.Element | null,
+  controls: JSX.Element,
   expanded: boolean,
   toggle: () => void,
   saved: IAPIAgentMergeEnrollment | null,
@@ -907,73 +1126,93 @@ function renderAgentMergeRow(
   editable: boolean,
   selectedActions: ReadonlyArray<string> | null,
   firstAction: React.Ref<Checkbox>,
-  onActionChange: (action: AgentMergeAction) => () => void,
+  onActionChange: (action: string) => () => void,
   operation: IAgentMergeRowState['submitting'],
   writeError: string | null,
-  submission: ReadonlyArray<string> | 'pending' | 'empty' | 'unchanged',
+  selectionRequired: boolean,
+  changeCount: number,
   onSubmit: () => void,
   onUnassign: (() => void) | undefined,
-  pullRequestURL: string | null
+  pullRequestURL: string | null,
+  idPrefix: string
 ) {
+  const settingsId = `${idPrefix}-settings`
+  const readOnlyId = `${idPrefix}-read-only`
   const submitting = operation !== false
-  const available =
+  const agentMerge =
     typeof capabilities !== 'string' &&
     capabilities.viewerCanSeeAgentMerge === true
-      ? capabilities.agentMerge?.availableActions ?? null
+      ? capabilities.agentMerge
       : null
-  const selected = selectedActions ?? saved?.allowed_actions ?? []
-  const actions = agentMergeActions.filter(action =>
-    available === null
-      ? saved?.allowed_actions.includes(action) || selected.includes(action)
-      : available.includes(action.toUpperCase()) ||
-        (!editable && selectedActions?.includes(action) === true)
-  )
+  const available = agentMerge?.availableActions ?? null
+  const selected =
+    selectedActions ??
+    saved?.allowed_actions ??
+    getDefaultAgentMergeActions(available)
+  const offered = getOfferedAgentMergeActions(agentMerge)
+  const options = [
+    ...offered.options,
+    ...agentMergeActions
+      .filter(
+        action =>
+          !offered.options.some(o => o.action === action) &&
+          (available === null
+            ? saved?.allowed_actions.includes(action) ||
+              selected.includes(action)
+            : !editable && selectedActions?.includes(action) === true)
+      )
+      .map(action => ({
+        action,
+        label: getAgentMergeActionLabel(action),
+        description: null,
+      })),
+  ]
+  const actions = options.map(o => o.action)
   const readOnlySavedActions = [
     ...new Set((saved?.allowed_actions ?? []).filter(isDisplayableSavedAction)),
   ].filter(action => !actions.some(known => known === action))
-  const selectionRequired =
-    editable && !submitting && actions.length > 0 && submission === 'empty'
-  const selectionDescription = selectionRequired
-    ? 'agent-merge-selection-required'
-    : undefined
+  const hiddenActions = offered.unknown
+    .map(action => action.toLowerCase())
+    .filter(action => !readOnlySavedActions.includes(action))
+  const selectionErrorId = `${idPrefix}-selection-required`
   const showUpdate =
+    saved !== null &&
     !pullRequestClosed &&
     (operation === 'update' || (editable && actions.length > 0))
 
   return (
     <div className="ci-check-run-agent-merge">
-      <span className="copilot-slot">
-        <Octicon symbol={octicons.copilot} />
-      </span>
-      {status}
-      <Button
-        ariaLabel="Agent merge details"
-        tooltip="Agent merge details"
-        ariaExpanded={expanded}
-        ariaControls={expanded ? 'agent-merge-settings' : undefined}
-        onClick={toggle}
-      >
-        <Octicon
-          symbol={expanded ? octicons.chevronUp : octicons.chevronDown}
-        />
-      </Button>
+      <div className="agent-merge-header">
+        <Button
+          id={`${idPrefix}-disclosure`}
+          className="agent-merge-disclosure"
+          ariaLabel={label}
+          ariaExpanded={expanded}
+          ariaControls={expanded ? settingsId : undefined}
+          ariaDescribedBy={hasReminder ? `${idPrefix}-unsaved` : undefined}
+          onClick={toggle}
+        >
+          <Octicon
+            symbol={expanded ? octicons.chevronUp : octicons.chevronDown}
+          />
+        </Button>
+        <span className="copilot-slot">
+          <Octicon symbol={octicons.copilot} />
+        </span>
+        {status}
+      </div>
+      {controls}
+      {writeError !== null && <p role="alert">{writeError}</p>}
       {expanded && (
-        <div id="agent-merge-settings">
-          <p>
-            With agent merge, Copilot can help fix failing checks and address
-            review feedback as it comes in.
-          </p>
+        <div id={settingsId} className="agent-merge-settings">
           {(saved !== null || editable || selectedActions !== null) && (
-            <fieldset disabled={!editable || submitting}>
-              <legend>
-                {editable ? 'Actions (local draft)' : 'Actions (read-only)'}
-              </legend>
-              {editable && (
-                <p>
-                  Changes are local only. A refresh may discard them if GitHub
-                  Desktop can't confirm the same actions and permissions.
-                </p>
-              )}
+            <fieldset
+              disabled={!editable || submitting}
+              aria-describedby={
+                selectionRequired ? selectionErrorId : undefined
+              }
+            >
+              <legend>{editable ? 'Actions' : 'Actions (read-only)'}</legend>
               {available === null ? (
                 <p>
                   {capabilities === 'loading'
@@ -982,31 +1221,32 @@ function renderAgentMergeRow(
                 </p>
               ) : available.length === 0 ? (
                 <p>No actions are available for this pull request.</p>
-              ) : available.some(
-                  action =>
-                    !actions.some(known => known.toUpperCase() === action) &&
-                    !readOnlySavedActions.some(
-                      saved => saved.toUpperCase() === action
-                    )
-                ) ? (
-                <p>Some available actions aren't shown in GitHub Desktop.</p>
+              ) : hiddenActions.length > 0 ? (
+                <p>
+                  Some available actions aren't shown in GitHub Desktop:{' '}
+                  {toSentence(hiddenActions)}.
+                </p>
               ) : null}
-              {actions.map(action => (
-                <Checkbox
-                  key={action}
-                  ref={action === actions[0] ? firstAction : undefined}
-                  ariaDescribedBy={
-                    action === actions[0] ? selectionDescription : undefined
-                  }
-                  label={getAgentMergeActionLabel(action)}
-                  onChange={onActionChange(action)}
-                  value={
-                    selected.includes(action)
-                      ? CheckboxValue.On
-                      : CheckboxValue.Off
-                  }
-                />
-              ))}
+              {options.map(({ action, label, description }) => {
+                return (
+                  <AgentMergeOption key={action} description={description}>
+                    <Checkbox
+                      ref={action === actions[0] ? firstAction : undefined}
+                      ariaInvalid={selectionRequired ? true : undefined}
+                      ariaDescribedBy={
+                        selectionRequired ? selectionErrorId : undefined
+                      }
+                      label={label}
+                      onChange={onActionChange(action)}
+                      value={
+                        selected.includes(action)
+                          ? CheckboxValue.On
+                          : CheckboxValue.Off
+                      }
+                    />
+                  </AgentMergeOption>
+                )
+              })}
               {readOnlySavedActions.map(action => {
                 const known = agentMergeActions.find(known => known === action)
                 return (
@@ -1018,16 +1258,19 @@ function renderAgentMergeRow(
                         : getAgentMergeActionLabel(known)
                     }
                     disabled={true}
-                    ariaDescribedBy="agent-merge-read-only"
+                    ariaDescribedBy={readOnlyId}
                     value={CheckboxValue.On}
                   />
                 )
               })}
             </fieldset>
           )}
+          <p id={selectionErrorId} className="agent-merge-error">
+            {selectionRequired ? 'Choose at least one action' : null}
+          </p>
           {readOnlySavedActions.length > 0 && (
             <div>
-              <span id="agent-merge-read-only">
+              <span id={readOnlyId}>
                 These actions are read-only in GitHub Desktop.
               </span>{' '}
               {pullRequestURL !== null && (
@@ -1035,35 +1278,33 @@ function renderAgentMergeRow(
               )}
             </div>
           )}
-          {showUpdate && (
-            <>
-              <p id="agent-merge-selection-required" aria-live="polite">
-                {selectionRequired ? 'Select at least one action.' : null}
-              </p>
+          <div className="agent-merge-footer">
+            {watch}
+            {(onUnassign !== undefined || operation === 'disable') && (
               <Button
-                onClick={onSubmit}
-                disabled={submitting || typeof submission === 'string'}
-                ariaDescribedBy={selectionDescription}
+                className="agent-merge-unassign"
+                onClick={onUnassign}
+                disabled={submitting}
               >
-                {saved === null
-                  ? operation === 'update'
-                    ? 'Enabling agent merge…'
-                    : 'Watch and fix'
-                  : operation === 'update'
-                  ? 'Applying…'
-                  : 'Apply'}
+                {operation === 'disable' ? 'Unassigning…' : 'Unassign Copilot'}
               </Button>
-              {saved !== null && !submitting && submission === 'unchanged' && (
-                <p>No changes to apply.</p>
-              )}
-            </>
-          )}
-          {(onUnassign !== undefined || operation === 'disable') && (
-            <Button onClick={onUnassign} disabled={submitting}>
-              {operation === 'disable' ? 'Unassigning…' : 'Unassign Copilot'}
-            </Button>
-          )}
-          {writeError !== null && <p role="alert">{writeError}</p>}
+            )}
+            {showUpdate && (
+              <Button
+                id={`${idPrefix}-save`}
+                className="agent-merge-apply"
+                onClick={onSubmit}
+              >
+                {operation === 'update'
+                  ? 'Saving…'
+                  : changeCount === 0
+                  ? 'Save changes'
+                  : `Save ${changeCount} ${
+                      changeCount === 1 ? 'change' : 'changes'
+                    }`}
+              </Button>
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -1076,7 +1317,6 @@ export class CICheckRunPopover extends React.PureComponent<
   ICICheckRunPopoverState
 > {
   private statusSubscription: Disposable | null = null
-  private agentMergeRow = React.createRef<AgentMergeRow>()
 
   public constructor(props: ICICheckRunPopoverProps) {
     super(props)
@@ -1092,11 +1332,6 @@ export class CICheckRunPopover extends React.PureComponent<
       checkRunSummary: this.getCombinedCheckSummary(cachedStatus),
       loadingActionWorkflows: true,
     }
-  }
-
-  /** Whether the popover may close now; otherwise asks to discard drafts. */
-  public requestDismiss() {
-    return this.agentMergeRow.current?.requestDismiss() ?? true
   }
 
   public componentDidMount() {
@@ -1501,9 +1736,6 @@ export class CICheckRunPopover extends React.PureComponent<
             {showAgentMerge && (
               <AgentMergeRow
                 key={agentMergeIdentity({ account, pullRequest })}
-                ref={this.agentMergeRow}
-                onDiscard={this.props.closePopover}
-                isBehindDialog={this.props.isBehindDialog}
                 dispatcher={this.props.dispatcher}
                 localRepository={this.props.localRepository}
                 account={account}

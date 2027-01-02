@@ -141,6 +141,7 @@ import { LocalChangesOverwrittenDialog } from './local-changes-overwritten/local
 import memoizeOne from 'memoize-one'
 import { AheadBehindStore } from '../lib/stores/ahead-behind-store'
 import {
+  getAccountForAgentMerge,
   getAccountForCopilot,
   getAccountForRepository,
 } from '../lib/get-account-for-repository'
@@ -171,6 +172,8 @@ import { getMultiCommitOperationChooseBranchStep } from '../lib/multi-commit-ope
 import { ConfirmForcePush } from './rebase/confirm-force-push'
 import { PullRequestChecksFailed } from './notifications/pull-request-checks-failed'
 import { CICheckRunRerunDialog } from './check-runs/ci-check-run-rerun-dialog'
+import { AgentMergeDialog } from './check-runs/agent-merge-dialog'
+import { getAgentMergeMenuTarget } from '../lib/menu-update'
 import { WarnForcePushDialog } from './multi-commit-operation/dialog/warn-force-push-dialog'
 import { clamp } from '../lib/clamp'
 import { generateRepositoryListContextMenu } from './repositories-list/repository-list-item-context-menu'
@@ -544,6 +547,8 @@ export class App extends React.Component<IAppProps, IAppState> {
         return this.openPullRequest()
       case 'preview-pull-request':
         return this.startPullRequest()
+      case 'show-agent-merge':
+        return this.showAgentMerge()
       case 'install-darwin-cli':
         return this.props.dispatcher.installDarwinCLI()
       case 'install-windows-cli':
@@ -758,6 +763,24 @@ export class App extends React.Component<IAppProps, IAppState> {
     const url = `${htmlURL}/${view}/${urlEncodedBranchName}`
     this.props.dispatcher.openInBrowser(url)
   }
+
+  private showAgentMerge() {
+    const target = getAgentMergeMenuTarget(this.state)
+    if (
+      target === null ||
+      this.branchDropdown.current?.closeChecksIfOpen() === false
+    ) {
+      return
+    }
+
+    return this.props.dispatcher.showPopup({
+      type: PopupType.AgentMerge,
+      ...target,
+    })
+  }
+
+  private closeChecksIfOpen = () =>
+    this.branchDropdown.current?.closeChecksIfOpen() !== false
 
   private openCurrentRepositoryWorkingDirectory() {
     const state = this.state.selectedState
@@ -992,7 +1015,7 @@ export class App extends React.Component<IAppProps, IAppState> {
   private onPopupExited = () =>
     window.setTimeout(() => this.showBranchesAfterPopupExited(), 0)
 
-  /** Opens Branches a closed dialog asked for, through the Checks guard. */
+  /** Opens Branches that a closed dialog asked for. */
   private showBranchesAfterPopupExited() {
     if (this.showBranchesAfterPopup && !this.isShowingModal) {
       this.showBranchesAfterPopup = false
@@ -1001,8 +1024,8 @@ export class App extends React.Component<IAppProps, IAppState> {
   }
 
   /**
-   * Defers Branches from a dialog until it has closed, so a Checks discard
-   * prompt isn't hidden behind it, even while the dialog animates out.
+   * Defers Branches from a dialog until it has closed, so Branches doesn't
+   * open behind it while the dialog animates out.
    */
   private showFoldoutAfterPopup(foldout: Foldout) {
     if (foldout.type === FoldoutType.Branch) {
@@ -1012,15 +1035,7 @@ export class App extends React.Component<IAppProps, IAppState> {
     return this.showFoldout(foldout)
   }
 
-  /** Shows a foldout, letting Checks keep unsaved changes before Branches. */
   private showFoldout(foldout: Foldout) {
-    if (
-      foldout.type === FoldoutType.Branch &&
-      this.branchDropdown.current?.canOpenBranches() === false
-    ) {
-      return
-    }
-
     return this.props.dispatcher.showFoldout(foldout)
   }
 
@@ -2669,6 +2684,7 @@ export class App extends React.Component<IAppProps, IAppState> {
             pullRequest={popup.pullRequest}
             checks={popup.checks}
             accounts={this.state.accounts}
+            closeChecksIfOpen={this.closeChecksIfOpen}
             onSubmit={onPopupDismissedFn}
             onDismissed={onPopupDismissedFn}
           />
@@ -2685,6 +2701,26 @@ export class App extends React.Component<IAppProps, IAppState> {
             prRef={popup.prRef}
             onDismissed={onPopupDismissedFn}
             failedOnly={popup.failedOnly}
+          />
+        )
+      }
+      case PopupType.AgentMerge: {
+        const account = getAccountForAgentMerge(
+          this.state.accounts,
+          popup.repository,
+          popup.pullRequest
+        )
+        if (account === null) {
+          return null
+        }
+        return (
+          <AgentMergeDialog
+            key="agent-merge"
+            dispatcher={this.props.dispatcher}
+            repository={popup.repository}
+            account={account}
+            pullRequest={popup.pullRequest}
+            onDismissed={onPopupDismissedFn}
           />
         )
       }

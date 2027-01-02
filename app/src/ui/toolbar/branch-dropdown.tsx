@@ -34,6 +34,7 @@ import { generateBranchContextMenuItems } from '../branches/branch-list-item-con
 import { showContextualMenu } from '../../lib/menu-item'
 import { Emoji } from '../../lib/emoji'
 import { Account } from '../../models/account'
+import { canShowAgentMerge } from '../../lib/get-account-for-repository'
 
 interface IBranchDropdownProps {
   readonly dispatcher: Dispatcher
@@ -106,14 +107,10 @@ export class BranchDropdown extends React.Component<
 > {
   public readonly state: IBranchDropdownState = { checksAnchor: null }
   private openedFromPullRequestButton = false
-  private checkRunPopover = React.createRef<CICheckRunPopover>()
 
-  /** Whether Branches may open; otherwise Checks asks to discard its draft. */
-  public canOpenBranches() {
-    return (
-      !this.props.showCIStatusPopover ||
-      this.checkRunPopover.current?.requestDismiss() !== false
-    )
+  /** Close Checks if open. */
+  public closeChecksIfOpen() {
+    return !this.props.showCIStatusPopover || this.closePopover()
   }
 
   private renderBranchFoldout = (): JSX.Element | null => {
@@ -147,6 +144,8 @@ export class BranchDropdown extends React.Component<
         onRenameBranch={this.onRenameBranch}
         onCheckoutInNewWorktree={this.onCheckoutInNewWorktree}
         onCheckoutPRInNewWorktree={this.onCheckoutPRInNewWorktree}
+        canShowAgentMerge={this.canShowAgentMerge}
+        onShowAgentMerge={this.onShowAgentMerge}
         underlineLinks={this.props.underlineLinks}
       />
     )
@@ -316,9 +315,7 @@ export class BranchDropdown extends React.Component<
   private onMouseEnter = (): void => {
     if (dragAndDropManager.isDragOfTypeInProgress(DragType.Commit)) {
       dragAndDropManager.emitEnterDragZone('branch-button')
-      if (this.canOpenBranches()) {
-        this.props.dispatcher.showFoldout({ type: FoldoutType.Branch })
-      }
+      this.props.dispatcher.showFoldout({ type: FoldoutType.Branch })
     }
   }
 
@@ -454,6 +451,27 @@ export class BranchDropdown extends React.Component<
     })
   }
 
+  private canShowAgentMerge = (pullRequest: PullRequest) =>
+    isRepositoryWithGitHubRepository(this.props.repository) &&
+    canShowAgentMerge(this.props.account, pullRequest)
+
+  private onShowAgentMerge = (pullRequest: PullRequest) => {
+    const { repository } = this.props
+    if (
+      !isRepositoryWithGitHubRepository(repository) ||
+      !this.canShowAgentMerge(pullRequest) ||
+      !this.closeChecksIfOpen()
+    ) {
+      return
+    }
+    this.props.dispatcher.closeFoldout(FoldoutType.Branch)
+    this.props.dispatcher.showPopup({
+      type: PopupType.AgentMerge,
+      repository,
+      pullRequest,
+    })
+  }
+
   private renderPullRequestButton() {
     const pr = this.props.currentPullRequest
     if (pr === null || !enablePullRequestActions()) {
@@ -544,10 +562,6 @@ export class BranchDropdown extends React.Component<
     ) {
       return false
     }
-    if (this.checkRunPopover.current?.requestDismiss() === false) {
-      return false
-    }
-
     this.openedFromPullRequestButton = false
     this.props.dispatcher.setShowCIStatusPopover(false)
     return true
@@ -591,9 +605,7 @@ export class BranchDropdown extends React.Component<
         localRepository={this.props.repository}
         branchName={currentBranchName}
         anchor={hasPullRequestButton ? null : checksAnchor}
-        ref={this.checkRunPopover}
         closePopover={this.closePopover}
-        isBehindDialog={!this.props.enableFocusTrap}
         pauseFocusTrap={!this.props.enableFocusTrap || isBranchesOpen}
       />
     )
